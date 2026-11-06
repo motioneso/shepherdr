@@ -51,7 +51,8 @@ Date: 2026-11-06. Status: design, awaiting Ben's approval.
    - finish or wait out anything it already has running (tests, background shells, builds); start nothing new;
    - commit work in progress on its branch where its project allows;
    - write a resume note (path below): what it was doing, what is done, what is next, what it was waiting on;
-   - reply that it has stopped.
+   - run `herdr-restart stopped` (or the name the builder picks) to record that it has stopped. A command, not chat
+     text, so the service never reads screens to find a reply. (My call.)
 4. The waiting screen lists every agent, grouped by space, with one of:
    - Still running X, for N min
    - Writing notes
@@ -102,12 +103,17 @@ Mockup Ben saw and confirmed: `/mnt/unity-nvme/scratch/mod-scout/.superpowers/br
 
 ## How "stopped" is decided
 
-- The agent has written its resume note and replied that it has stopped.
+- The agent has written its resume note and run the stopped command.
 - AND the service sees no run still going in its terminal: no child process of the agent still running, and the
   terminal does not show "N shell(s) still running". (Same signals the board uses for "Waiting on a background
   run".)
-- An agent that was idle before the press (waiting on Ben, done, ready to accept) still gets the message and writes
-  a short note; it stops at once.
+- An agent that was idle at an empty prompt before the press (done, ready to accept) still gets the message and
+  writes a short note; it stops at once.
+- An agent sitting on a question for Ben (a permission prompt, a choice, half-typed input) gets no typed message,
+  because typed text could answer the question. The service saves its last screen lines as its note and counts it
+  as stopped. On resume it is told what it was asking and asks again. Ben can walk away, so this never blocks the
+  reboot. (My call.)
+- The agent list is re-read until the reboot, so a helper started just before the press is included.
 
 ## Not answering
 
@@ -134,11 +140,31 @@ Mockup Ben saw and confirmed: `/mnt/unity-nvme/scratch/mod-scout/.superpowers/br
 
 - Relaunch in the same terminal (same address, so its pane, tab and task link stay).
 - Resume the CLI's own conversation where it supports it. The coordinator's `argvFor` already builds `claude
-  --resume <session>` and `codex resume <session>`. Other CLIs start fresh.
+  --resume <session>` and `codex resume <session>`. Muse has `muse resume <session-ref>`; add it. Check OpenCode.
+  A CLI with no resume starts fresh.
 - Either way, the first message is the resume note, plus: "You were stopped for a box restart. Carry on from this
   note. If you were waiting on Ben, keep waiting."
 - An agent that fails to relaunch is listed in the phone message and on the after screen.
+- Relaunch a few at a time, not all at once, to avoid a burst of usage and rate limits. (My call; batch size is the
+  builder's.)
 - After all agents are relaunched, the scheduler, Autopilot and Assistants may start work again.
+
+## Where it runs after the reboot
+
+- The Herdr window does not start at login, and Ben is often away from the box. The service relaunches agents with
+  herdr-core alone (`hc`), with no window open.
+- The board's paused state is a marker on disk that both copies of the task status rule read (the panel JS and
+  herdr-task's Python, which sends the news).
+- The after screen shows whenever Ben next opens Herdr or the phone app.
+
+## Recovery
+
+- On start the service reads `run.json` and the boot time.
+- Phase `rebooting` and the box booted after the reboot was asked for: resume.
+- Phase `rebooting` and no reboot happened (refused, or blocked by another program): show "Reboot didn't happen"
+  with "Try again" and "Cancel", and send one phone message.
+- Phase `winding-down` after a service restart with no reboot: carry on waiting.
+- Phase `resuming`: relaunch only the agents not yet back.
 
 ## Board and news during a restart
 
