@@ -516,3 +516,40 @@ export function besideRow(row, menu, width, right) {
 
 // Ends a coordinator's tab; "stop" ends its workers first.
 export const closeCoordinator = (tabId, coord, mode) => script("close", [tabId, coord.address, mode]);
+
+// The restart button (herdr-task restart, mods/tasks/bin/herdr_task/restart.py). The window only
+// calls its commands and draws the run it saves under ~/.herdr/restart/<run-id>/run.json.
+
+const RESTART_AGENTS = new Set(["claude-code", "codex", "muse", "opencode"]);
+
+// Runs `herdr-task restart <verb> [flags]`; throws the command's own message when it refuses.
+export async function restartCommand(verb, ...flags) {
+  const r = await exec("herdr-task", ["restart", verb, ...flags]);
+  if (r.code) throw new Error((r.stderr || r.stdout || "").trim() || "The restart command failed.");
+  return r.stdout;
+}
+
+// The unfinished run plus { stopped, total, ready }, or {} with none.
+export async function restartStatus() {
+  try { return JSON.parse((await restartCommand("status", "--json")) || "{}"); } catch { return {}; }
+}
+
+// The agents this box would ask to stop and the spaces they sit in: { agents, spaces }.
+export async function restartCounts() {
+  const r = await exec("hc", ["ls", "--json"]).catch(() => ({ stdout: "" }));
+  let list = [];
+  try { const d = JSON.parse(r.stdout || "[]"); list = Array.isArray(d) ? d : d.terminals ?? []; } catch { /* none */ }
+  const mine = list.filter((x) => RESTART_AGENTS.has(x.agent) && x.name !== "herdr-automations");
+  return { agents: mine.length, spaces: new Set(mine.map((x) => String(x.where ?? "").split(" / ")[0])).size };
+}
+
+// The newest run on disk, finished or not, or null.
+export async function restartLast() {
+  const r = await exec("sh", ["-c", 'f=$(ls -d "$HOME"/.herdr/restart/*/run.json 2>/dev/null | sort | tail -n1); [ -n "$f" ] && cat "$f"; true']).catch(() => null);
+  try { return r?.stdout ? JSON.parse(r.stdout) : null; } catch { return null; }
+}
+
+// Opens a restart screen: "restart-confirm", "restart-wait", "restart-force" or "restart-after".
+export function openRestart(view) {
+  openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height: view === "restart-confirm" ? 300 : 460, props: { view } });
+}

@@ -223,6 +223,19 @@ class Repo(unittest.TestCase):
             if n.endswith(".tsx"):
                 self.assertIn(f"src/screens/{n}", named, f"web/src/screens/{n} belongs to no feature")
 
+    def test_restart_screens_are_wired(self):
+        main = open(J("mods", "coordinator", "main.js")).read()
+        for view in ("restart-confirm", "restart-wait", "restart-force", "restart-after"):
+            self.assertIn(f'"{view}"', main)
+        for words in ("Restart the box?", "Start wind-down", "Not now", "Restart now anyway", "Reboot didn't happen",
+                      "Try again", "woke from their notes", "Writing notes", "Not answering"):
+            self.assertIn(words, main)
+        self.assertNotIn("--force", main)
+        chrome = open(J("mods", "workspace-chrome-shepherdr", "main.js")).read()
+        self.assertIn('"restart-confirm"', chrome)
+        self.assertTrue(os.path.isfile(J("mods", "workspace-chrome-shepherdr", "power.svg")))
+        self.assertIn("openRestart", open(J("lib", "coordinator.js")).read())
+
     def test_version_everywhere(self):
         v = re.search(r'^VERSION = "([^"]+)"', open(J("bin", "shepherdr")).read(), re.M).group(1)
         self.assertEqual(v, "3.1.2")

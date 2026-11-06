@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay } from "herdr";
 import { openSettings } from "./ui.js";
 
 function find(node, id) {
@@ -24,7 +24,38 @@ function toggleSidebar() {
   run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
+// The restart screens live in mods/coordinator. A run in progress opens the waiting screen, none the confirm.
+const restartScreen = (view, height) => openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height, props: { view } });
+async function restartOpen() {
+  const r = await exec("herdr-task", ["restart", "status", "--json"]).catch(() => ({ stdout: "" }));
+  let run = {};
+  try { run = JSON.parse(r.stdout || "{}"); } catch { /* none */ }
+  if (run.id) restartScreen("restart-wait", 460);
+  else restartScreen("restart-confirm", 300);
+}
+
+// The newest saved run, or null.
+async function lastRestart() {
+  const r = await exec("sh", ["-c", 'f=$(ls -d "$HOME"/.herdr/restart/*/run.json 2>/dev/null | sort | tail -n1); [ -n "$f" ] && cat "$f"; true']).catch(() => null);
+  try { return r?.stdout ? JSON.parse(r.stdout) : null; } catch { return null; }
+}
+
 export default class WorkspaceChrome extends View {
+  // After a restart, once per finished run (an hour at most), the "Back up" screen opens by itself.
+  init(_props, cx) {
+    if (props()?.footer) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const last = await lastRestart();
+        if (last?.phase === "done" && last.id !== shared("restart.seen") && Date.now() - (last.done_ms ?? 0) < 3600000) {
+          setShared("restart.seen", last.id);
+          restartScreen("restart-after", 460);
+        }
+        await cx.sleep(10000);
+      }
+    });
+  }
+
   button(id, label, action) {
     const t = theme();
     return div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -50,6 +81,7 @@ export default class WorkspaceChrome extends View {
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
       .when(!collapsed, el => el.child(h_flex().flex_1().gap(8).items_center().child(image("frame/welcome/herdr.png").size(20).rounded(5)).child(div().font_semibold().text_color(t.foreground).child("Herdr"))))
       .when(!collapsed, el => el.child(this.button("search", svg("mods/workspace-chrome-shepherdr/search.svg").size(15), () => run("mod.open", { name: "jump" }))))
+      .when(!collapsed, el => el.child(this.button("restart", svg("mods/workspace-chrome-shepherdr/power.svg").size(15), restartOpen)))
       // On the macOS rail the traffic lights fill the row; the agents list's » unfolds it.
       .when(!(collapsed && window()?.platform === "macos"), el => el.child(this.button("sidebar-toggle", svg("mods/workspace-chrome-shepherdr/sidebar.svg").size(15), toggleSidebar)));
   }
