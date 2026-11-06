@@ -499,6 +499,132 @@ class TimeLeft(unittest.TestCase):
         self.assertIn(templates.WORKER_MD_BEFORE_LEFT, templates.OLD_WORKERS)  # an unedited old one gets today's
 
 
+class RestartPause(unittest.TestCase):
+    """Restart guards in a throwaway run/news store; external programs can never run."""
+
+    def setUp(self):
+        from pathlib import Path
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        from herdr_task import agents, autopilot, base, launch, news, restart, tick
+        self.agents, self.ap, self.base = agents, autopilot, base
+        self.launch, self.news, self.restart, self.tick, self.mock = launch, news, restart, tick, mock
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.clock = 1_800_000_000_000
+        self.live = []
+        self.store = Store([])
+        self.store.loc["folder"] = self.tmp
+        self.store.max_running = lambda: 10
+
+        def never(*a, **k):
+            raise AssertionError("ran an external program")
+
+        for mod, name, value in (
+            (restart, "RESTART_DIR", Path(self.tmp) / "restart"),
+            (subprocess, "run", never), (restart, "phone", never),
+            (launch, "run", never), (launch, "hc_json", never),
+            (autopilot, "hc_json", never), (autopilot, "typing", lambda *a: False),
+            (autopilot, "coordinator_in", lambda *a: "assistant"),
+            (tick, "machine_hold", lambda: None), (tick, "running_count", lambda s: 0),
+            (tick, "refresh_ext", lambda *a, **k: None),
+            (news, "NEWS", os.path.join(self.tmp, ".news.json")),
+            (news, "store_files", lambda folder=None: ["fake-list"]),
+            (news, "read_list", lambda path: {"folder": self.tmp, **self.store.data}),
+            (news, "locate", lambda folder: self.store.loc),
+            (news, "Store", lambda *a, **k: self.store),
+            (news, "live_agents", lambda key: self.live), (news, "detail", lambda k: k),
+            (news, "now", lambda: self.clock), (news, "news_read", lambda *a: None),
+            (news, "held_pass", lambda *a: None), (news, "coordinator_in", lambda *a: "assistant"),
+            (news, "hc_json", lambda *a: None),
+        ):
+            self.enterContext(mock.patch.object(mod, name, value))
+        self.sent = self.enterContext(mock.patch.object(news, "news_send", return_value=True))
+        self.wakes = self.enterContext(mock.patch.object(autopilot, "news_send", return_value=True))
+
+    def task(self, **more):
+        t = {"id": 7, "title": "Work", "state": "running", "started": 1,
+             "agents": [], "space": "sp1", **more}
+        self.store.data["tasks"] = [t]
+        return t
+
+    def active(self, phase="winding-down"):
+        self.restart.save_run({"id": "r1", "phase": phase})
+
+    def test_launch_refused_during_restart(self):
+        task = self.task()
+        for phase in ("winding-down", "rebooting", "resuming"):
+            with self.subTest(phase=phase):
+                self.active(phase)
+                with self.assertRaises(self.base.Fail) as no:
+                    self.launch.launch(self.store, task, ["codex"], "sp1")
+                self.assertEqual(str(no.exception), "The box is restarting. Try again after it is back.")
+                self.assertEqual(task["agents"], [])
+
+    def test_scheduler_starts_nothing_during_restart(self):
+        task = self.task(state="queued", queue={"space": "sp1", "argv": ["codex"]})
+        with self.mock.patch.object(self.tick, "begin", return_value={"address": "t1"}) as begin:
+            for phase in ("winding-down", "rebooting", "resuming"):
+                self.active(phase)
+                self.tick.tick_store(self.store, {"started": []})
+            begin.assert_not_called()
+            self.assertNotIn("attention", task)
+            self.active("done")
+            self.tick.tick_store(self.store, {"started": []})
+            begin.assert_called_once()
+
+    def test_autopilot_quiet_during_restart(self):
+        a = {"pending": {"at": self.clock, "reasons": ["schedule"]}}
+        idle = {"state": "live", "agent": "codex", "status": "idle"}
+        with self.mock.patch.object(self.ap, "hc_json", return_value=idle), \
+                self.mock.patch.object(self.ap, "message", return_value="Wake up"):
+            for phase in ("winding-down", "rebooting", "resuming"):
+                self.active(phase)
+                self.assertIsNone(self.ap.deliver("sp1", a))
+                self.assertIn("pending", a)
+            self.wakes.assert_not_called()
+            self.active("cancelled")
+            self.assertEqual(self.ap.deliver("sp1", a), "delivered")
+            self.wakes.assert_called_once()
+
+    def test_paused_task_status(self):
+        for state in ("running", "ready", "queued", "done"):
+            for live in ([], [{"address": "t1", "status": "blocked"}]):
+                with self.subTest(state=state, live=live):
+                    task = self.task(state=state, restart_paused="r1", attention="Checks failing")
+                    self.assertEqual(self.agents.task_status(task, live),
+                                     ("queued", None, "Paused for a box restart"))
+        self.assertEqual(self.agents.PAUSED, "Paused for a box restart")
+
+    def pass_news(self):
+        self.clock += 10_000
+        self.news.news_pass({})
+        with open(self.news.NEWS) as f:
+            return json.load(f)
+
+    def test_no_news_for_paused_task_or_on_resume(self):
+        task = self.task(state="ready")
+        self.pass_news()  # initialize the list
+        task["state"] = "running"
+        state = self.pass_news()  # agent stopped: a line queued, not settled
+        self.assertTrue(state["outbox"])
+        task["restart_paused"] = "r1"
+        for state_name in ("running", "ready", "done"):
+            task["state"] = state_name
+            state = self.pass_news()
+            self.assertEqual(state["outbox"], [])
+            self.sent.assert_not_called()
+        task.pop("restart_paused")
+        task["state"] = "running"
+        self.pass_news()  # first resumed pass is only a baseline
+        self.pass_news()
+        self.sent.assert_not_called()
+        task["state"] = "ready"  # later real changes are news again
+        self.pass_news()
+        self.pass_news()
+        self.sent.assert_called_once()
+        self.assertIn('event="ready"', self.sent.call_args.args[1])
+
+
 class Store:
     """Enough of herdr_task.store.Store for the commands, in memory."""
     def __init__(self, tasks):
