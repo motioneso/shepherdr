@@ -47,13 +47,20 @@ class HerdrTask(unittest.TestCase):
 class RestartCommands(unittest.TestCase):
     def setUp(self):
         sys.path.insert(0, BIN)
-        from herdr_task import cli, restart
+        from herdr_task import base, cli, restart, store
         self.cli, self.restart = cli, restart
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         patch = mock.patch.object(restart, "RESTART_DIR", Path(tmp.name) / "restart")
         patch.start()
         self.addCleanup(patch.stop)
+        for obj, name, value in ((store, "STORE", str(Path(tmp.name) / "tasks")),
+                                 (store, "LEGACY", str(Path(tmp.name) / "legacy")),
+                                 (base, "run", mock.Mock(side_effect=AssertionError("external command"))),
+                                 (base, "hc_json", mock.Mock(side_effect=AssertionError("terminal access")))):
+            patch = mock.patch.object(obj, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
         for target in ("subprocess.Popen", "urllib.request.urlopen"):
             patch = mock.patch(target, side_effect=AssertionError("external effect"))
             patch.start()
@@ -77,6 +84,53 @@ class RestartCommands(unittest.TestCase):
         self.restart.save_run(run)
         self.assertEqual(self.command("status", "--json"), {**run, "stopped": 2, "total": 2, "ready": True})
         self.assertEqual(self.restart.active_run(), run, "status must only read the saved run")
+
+    def test_start_stopped_and_cancel(self):
+        from herdr_task import base
+        with mock.patch.object(base, "hc_json", return_value=[]):
+            run = self.command("start", "--json")
+        self.assertEqual(run["phase"], "winding-down")
+        run["agents"] = {"t1": {"status": "asked", "blocked": True}}
+        self.restart.save_run(run)
+        self.assertEqual(self.command("stopped", "t1", "--json"), {})
+        self.assertIn("stopped_ms", self.restart.active_run()["agents"]["t1"])
+        self.assertEqual(self.command("cancel", "--json"), {})
+        self.assertEqual(self.command("status", "--json"), {})
+
+    def test_force_and_retry_only_request_mocked_reboot(self):
+        from herdr_task import base
+        run = self.restart.new_run(1000)
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as requested:
+            self.assertEqual(self.command("force", "--json"), {})
+            requested.assert_called_once_with(["systemctl", "reboot"])
+            run = self.restart.active_run()
+            self.assertTrue(run["forced"])
+            self.assertEqual(run["phase"], "rebooting")
+            run["reboot_failed"] = True
+            self.restart.save_run(run)
+            requested.reset_mock()
+            self.assertEqual(self.command("retry", "--json"), {})
+            requested.assert_called_once_with(["systemctl", "reboot"])
+            self.assertNotIn("reboot_failed", self.restart.active_run())
+
+    def test_daemon_enters_its_wait_loop(self):
+        with mock.patch.object(self.restart.time, "sleep", side_effect=KeyboardInterrupt) as wait:
+            with self.assertRaises(KeyboardInterrupt):
+                self.command("daemon")
+        wait.assert_called_once_with(5)
+
+    def test_remote_restart_is_refused_before_contacting_machine(self):
+        with mock.patch.object(sys, "argv", ["herdr-task", "--on", "other", "restart", "start"]), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.cli.main(), 1)
+        self.assertIn("this machine only", err.getvalue())
+
+    def test_address_is_required_only_for_stopped(self):
+        for args in (("stopped",), ("status", "t1")):
+            with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    self.command(*args)
+                self.assertEqual(error.exception.code, 2)
 
 
 class Autopilot(unittest.TestCase):

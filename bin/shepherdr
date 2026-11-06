@@ -55,6 +55,7 @@ HC_MIN = "0.1.17"
 APP, BIN, TPL, HERDR = ".config/herdr-app", ".local/bin", ".config/herdr-core/templates", ".herdr"
 SHARE = ".local/share/shepherdr"   # the service and the web app
 UNIT = ".config/systemd/user/shepherdr.service"
+RESTART_UNIT = ".config/systemd/user/shepherdr-restart.service"
 PLIST = "Library/LaunchAgents/dev.shepherdr.service.plist"
 AGENT = "dev.shepherdr.service"
 RECORD = f"{APP}/data/shepherdr/installed.json"
@@ -356,6 +357,45 @@ RestartSec=2
 [Install]
 WantedBy=default.target
 """
+
+
+def restart_unit_text(root):
+    """The Linux user service that carries a restart through the next boot."""
+    helper = os.path.join(root, BIN, "herdr-task")
+    path = ":".join(dict.fromkeys([os.path.join(root, BIN), *os.get_exec_path()]))
+    return RESTART_UNIT, f"""[Unit]
+Description=Shepherdr: restart the box and resume agents
+After=herdr-core.service
+
+[Service]
+ExecStart={helper} restart daemon
+Environment=PATH={path}
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def install_restart_service(r, rec, home):
+    """Scratch installs write the unit only; the real home enables it for future boots."""
+    if sys.platform == "darwin":
+        return
+    rel, text = restart_unit_text(r.root)
+    data = text.encode()
+    if read(r.p(rel)) != data:
+        if r.dry:
+            say(f"  unit    {rel}")
+            return
+        atomic_write(r.p(rel), data)
+    rec.setdefault("files", {})[rel] = fsha(rel, data)
+    if not home or r.dry:
+        return
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+    ok = subprocess.run(["systemctl", "--user", "enable", "shepherdr-restart.service"], capture_output=True).returncode == 0
+    ok = ok and subprocess.run(["systemctl", "--user", "restart", "shepherdr-restart.service"], capture_output=True).returncode == 0
+    r.notes.append("the restart service is running" if ok else "couldn't start the restart service")
 
 
 def install_service(r, rec, home):
@@ -749,6 +789,7 @@ def cmd_install(a, update=False):
     rec["keys"], keys_changed = merge_keys(r, src, rec, a.keys, a.yes)
     rec["links"] = link_helpers(r, rec)
     install_service(r, rec, home)
+    install_restart_service(r, rec, home)
     if a.guard:
         install_guard(r, src, rec)
     if not a.no_hooks:
@@ -840,6 +881,7 @@ def cmd_install_web(a, update=False):
     if r.backed:
         rec["backups"] = [*rec.get("backups", []), r.backup_dir]
     install_service(r, rec, home)
+    install_restart_service(r, rec, home)
     if not a.dry_run:
         atomic_write(r.p(WEB_RECORD), (json.dumps(rec, indent=2, sort_keys=True) + "\n").encode())
     for x in r.notes:
@@ -856,6 +898,8 @@ def cmd_uninstall_web(a, root):
             subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT}"], capture_output=True)
         else:
             subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr.service"], capture_output=True)
+            if RESTART_UNIT in rec.get("files", {}):
+                subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr-restart.service"], capture_output=True)
     for name, dest in rec.get("links", {}).items():
         p = r.p(f"{BIN}/{name}")
         if os.path.islink(p) and os.path.realpath(p) == os.path.realpath(dest) and not a.dry_run:
@@ -1023,11 +1067,14 @@ def cmd_uninstall(a):
     kept = []
     files = rec.get("files", {})
     # The service stops first (only the real home's runs).
-    if root == os.path.realpath(real_home()) and not a.dry_run and (UNIT in files or PLIST in files):
+    if root == os.path.realpath(real_home()) and not a.dry_run and (UNIT in files or PLIST in files or RESTART_UNIT in files):
         if sys.platform == "darwin":
             subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT}"], capture_output=True)
         else:
-            subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr.service"], capture_output=True)
+            if UNIT in files:
+                subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr.service"], capture_output=True)
+            if RESTART_UNIT in files:
+                subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr-restart.service"], capture_output=True)
     # Mods: a folder holding only our unchanged files (and Herdr's generated ones) goes in one step.
     for m in rec.get("mods", {}):
         top = r.p(f"{APP}/mods/{m}")

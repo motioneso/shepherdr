@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import sys
 
-from .base import bundle, Fail, guard, run, STORE, sync_held, VERSION
+from .base import bundle, Fail, guard, now, run, STORE, sync_held, VERSION
+from . import restart
 from .agents import LINE_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
 from .commands import (
@@ -109,9 +110,38 @@ def remote(machine, argv):
 
 # ---- cli ------------------------------------------------------------------------------------
 
+def cmd_restart(args):
+    if args.restart == "start":
+        result = restart.start(now())
+    elif args.restart == "status":
+        result = restart.active_run()
+        if result is not None:
+            stopped = sum(rec.get("status") == "stopped" for rec in result["agents"].values())
+            total = len(result["agents"])
+            result = {**result, "stopped": stopped, "total": total,
+                      "ready": result["phase"] == "winding-down" and stopped == total}
+    elif args.restart == "stopped":
+        restart.mark_stopped(args.address)
+        result = None
+    else:
+        {"cancel": restart.cancel, "force": restart.force, "retry": restart.retry, "daemon": restart.daemon}[args.restart]()
+        result = None
+    if args.json:
+        print(json.dumps(result or {}))
+    elif result:
+        print(result["phase"])
+        if "total" in result:
+            print(f"{result['stopped']} of {result['total']} stopped")
+    elif args.restart == "status":
+        print("No restart is running")
+
+
 def main():
     argv = sys.argv[1:]
     if argv[:1] == ["--on"] and len(argv) > 1:
+        if argv[2:3] == ["restart"]:
+            print("herdr-task: Restart commands run on this machine only", file=sys.stderr)
+            return 1
         return remote(argv[1], argv[2:])
     if argv[:1] == ["--version"]:
         print(VERSION)
@@ -357,6 +387,9 @@ def main():
     c.add_argument("--space")
     c.add_argument("--parent")
     c.add_argument("--keep", action="store_true", help="add the agent beside the old one")
+    c = cmd("restart", cmd_restart, "wind down this machine's agents, restart the box and resume them", id=False)
+    c.add_argument("restart", choices=("start", "status", "stopped", "cancel", "force", "retry", "daemon"))
+    c.add_argument("address", nargs="?", help="the agent terminal for stopped")
     c = sub.add_parser("_allow")  # Codex's PermissionRequest hook (own_argv)
     c.add_argument("--command", required=True)
     c.set_defaults(fn=cmd_allow, json=False)
@@ -367,6 +400,8 @@ def main():
     c.set_defaults(fn=cmd_track, json=False)
 
     args = p.parse_args(argv)
+    if args.cmd == "restart" and (args.restart == "stopped") != bool(args.address):
+        p.error("restart stopped needs an address; other restart commands take no address")
     if not getattr(args, "fn", None):
         p.print_help()
         return 1
