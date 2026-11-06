@@ -50,6 +50,53 @@ class Restart(unittest.TestCase):
               {"address": "t3", "agent": "python3", "name": "herdr-automations"}, {"address": "t4", "agent": "codex"}]
         self.assertEqual([t["address"] for t in restart.agent_terms(ls)], ["t1", "t4"])
 
+    def test_helper_started_with_cli_is_ignored(self):
+        procs = [{"pid": 10, "ppid": 1, "start_s": 1000, "argv": ["claude"]},
+                 {"pid": 11, "ppid": 10, "start_s": 1005, "argv": ["node", "mcp-server"]},
+                 {"pid": 12, "ppid": 10, "start_s": 2000, "argv": ["bash", "-c", "pytest -q"]},
+                 {"pid": 13, "ppid": 12, "start_s": 2001, "argv": ["python3", "-m", "pytest", "-q"]}]
+        self.assertEqual(restart.busy_runs(10, 1000, procs), ["bash -c pytest -q"])
+
+    def test_no_descendants_is_idle(self):
+        self.assertEqual(restart.busy_runs(10, 1000, [{"pid": 10, "ppid": 1, "start_s": 1000, "argv": ["codex"]}]), [])
+
+    def test_busy_runs_reads_ps(self):
+        output = """    PID    PPID                  STARTED COMMAND
+     10       1 Fri Nov  6 10:00:00 2026 claude
+     11      10 Fri Nov  6 10:00:05 2026 node mcp-server
+     12      10 Fri Nov  6 10:03:00 2026 bash -c 'pytest -q'
+     13      12 Fri Nov  6 10:03:01 2026 python3 -m pytest -q
+     99       1 Fri Nov  6 10:03:00 2026 unrelated
+invalid row
+     14      10 invalid start time goes here ignored
+"""
+        started_s = restart.time.mktime(restart.time.strptime("2026-11-06 10:00:00", "%Y-%m-%d %H:%M:%S"))
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)) as ps:
+            self.assertEqual(restart.busy_runs(10, started_s), ["bash -c 'pytest -q'"])
+        self.assertEqual(ps.call_args.args[0], ["ps", "-eo", "pid,ppid,lstart,args"])
+        self.assertEqual(ps.call_args.kwargs["env"]["LC_ALL"], "C")
+        self.assertTrue(ps.call_args.kwargs["check"])
+        self.assertLessEqual(ps.call_args.kwargs["timeout"], 10)
+
+    def test_busy_runs_ps_failure_does_not_report_idle(self):
+        for error in (OSError("ps missing"), subprocess.TimeoutExpired("ps", 10),
+                      subprocess.CalledProcessError(1, "ps")):
+            with self.subTest(error=error), mock.patch.object(subprocess, "run", side_effect=error):
+                with self.assertRaises(base.Fail):
+                    restart.busy_runs(10, 1000)
+
+    def test_busy_runs_strict_threshold_and_separate_branches(self):
+        procs = [{"pid": 13, "ppid": 11, "start_s": 1121, "argv": ["pytest", "-q"]},
+                 {"pid": 12, "ppid": 10, "start_s": 1120.5, "argv": ["bash", "-c", "unity-proof.sh"]},
+                 {"pid": 11, "ppid": 10, "start_s": 1120, "argv": ["node", "mcp-server"]},
+                 {"pid": 14, "ppid": 12, "start_s": 1200, "argv": ["unity-proof.sh"]},
+                 {"pid": 99, "ppid": 1, "start_s": 1300, "argv": ["unrelated"]}]
+        # An ignored helper may still have a later busy child; the CLI row need not be present.
+        self.assertEqual(restart.busy_runs(10, 1000, procs), ["bash -c unity-proof.sh", "pytest -q"])
+
+    def test_busy_runs_empty_snapshot_is_idle(self):
+        self.assertEqual(restart.busy_runs(10, 1000, []), [])
+
     def test_second_start_refused(self):
         restart.new_run(1000)
         with self.assertRaises(base.Fail) as e:
