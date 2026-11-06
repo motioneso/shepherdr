@@ -31,6 +31,17 @@ class HerdrTask(unittest.TestCase):
         os.unlink(f.name)
         self.assertEqual(out.stdout.split(), ["True", "False"], out.stderr)
 
+    def test_codex_worker_permissions(self):
+        code = ("import sys, json; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
+                "from herdr_task.settings import argv_for;"
+                "print(json.dumps([argv_for({'agent': 'codex'}), argv_for({'agent': 'codex', 'perm': 'auto'}),"
+                " argv_for({'agent': 'codex', 'perm': 'read-only'})]))")
+        out = subprocess.run([sys.executable, "-c", code, BIN], capture_output=True, text=True)
+        bare, auto, ro = json.loads(out.stdout)
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", bare)
+        self.assertEqual(auto[-4:], ["-s", "workspace-write", "-a", "on-request"])
+        self.assertEqual(ro[-4:], ["-s", "read-only", "-a", "on-request"])
+
     @unittest.skipUnless(CI, "runs only on CI: herdr-task never runs with a changed HOME on a person's machine")
     def test_commands_start(self):
         home = tempfile.mkdtemp()
