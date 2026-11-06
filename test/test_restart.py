@@ -25,6 +25,7 @@ class Restart(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.home = self.tmp / "home"
         self.home.mkdir()
+        self.resume_polls = {}
 
         def never(*a, **k):
             raise AssertionError("ran an external program or sent a message")
@@ -338,6 +339,11 @@ class Restart(unittest.TestCase):
 
     def idle_hc(self, *args):
         self.assertEqual(args[0], "get")
+        if len(args) > 1:
+            count = self.resume_polls.get(args[1], 0)
+            self.resume_polls[args[1]] = count + 1
+            if count == 0:
+                return {"foreground": {"name": "bash"}, "status": {"state": "idle"}}
         return {"agent": "codex", "status": {"state": "idle", "app": "codex"},
                 "foreground": {"name": "codex", "pid": 20}}
 
@@ -355,6 +361,11 @@ class Restart(unittest.TestCase):
              ["codex", "resume", "-m", "gpt", "s1"]),
             ("muse", ["muse", "--model", "m1"], ["muse", "resume", "--model", "m1", "s1"]),
             ("muse", ["muse", "resume", "old"], ["muse", "resume", "s1"]),
+            ("codex", ["codex", "--no-daemon", "Do the task X"],
+             ["codex", "resume", "--no-daemon", "s1"]),
+            ("claude-code", ["claude", "--model", "sonnet", "Do the task X"],
+             ["claude", "--model", "sonnet", "--resume", "s1"]),
+            ("muse", ["muse", "Do the task X"], ["muse", "resume", "s1"]),
             ("opencode", ["opencode", "--model", "m1", "--session", "old"],
              ["opencode", "--model", "m1", "--session", "s1"]),
         ]
@@ -408,10 +419,15 @@ class Restart(unittest.TestCase):
              mock.patch.object(restart, "phone"):
             restart.resume_pass(run)
         messages = [call.args[0][3] for call in sent.call_args_list[1::2]]
-        self.assertTrue(messages[0].endswith("\nThe restart was forced while you were still running "
-                                          "pytest -q, bun build. Check that work before trusting it finished."))
+        self.assertEqual(messages[0],
+                         f"You were stopped for a box restart. Carry on from your note at {run['agents']['t1']['note']}.\n"
+                         "If you were waiting on Ben, keep waiting and ask again.\n"
+                         "The restart was forced while you were still running pytest -q, bun build. "
+                         "Check that work before trusting it finished.")
         self.assertNotIn("The restart was forced", messages[1])
         self.assertIn("The restart was forced", messages[2])
+        for call in sent.call_args_list:
+            self.assertNotIn("--force", call.args[0])
 
     def test_done_sends_phone_and_unpauses(self):
         run = self.resume_run()
@@ -461,8 +477,39 @@ class Restart(unittest.TestCase):
              mock.patch.object(base, "hc_json", side_effect=responses), \
              mock.patch.object(restart.time, "sleep") as sleep:
             self.assertTrue(restart.resume_one(rec))
-        self.assertEqual(sleep.call_args_list, [mock.call(2), mock.call(2)])
+        self.assertEqual(sleep.call_args_list, [mock.call(2)])
         self.assertEqual(sent.call_count, 2)
+
+    def test_resume_checks_shell_before_launch(self):
+        for foreground in ("codex", "vim", None):
+            with self.subTest(foreground=foreground):
+                rec = {"address": "t1", "agent": "codex", "argv": ["codex"], "session": None,
+                       "status": "stopped", "note": "/notes/t1.md"}
+                data = {"foreground": {"name": foreground}, "status": {"state": "blocked"}}
+                with mock.patch.object(base, "hc_json", return_value=data), \
+                     mock.patch.object(restart.time, "sleep"), \
+                     mock.patch.object(restart.time, "monotonic", side_effect=[0, 0, 120]), \
+                     mock.patch.object(base, "run") as sent:
+                    self.assertFalse(restart.resume_one(rec))
+                sent.assert_not_called()
+
+    def test_service_restart_during_launch_does_not_resend_command(self):
+        run = self.resume_run()
+        rec = run["agents"]["t1"]
+        with mock.patch.object(base, "hc_json", side_effect=self.idle_hc), \
+             mock.patch.object(base, "run", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                restart.resume_pass(run)
+        # The process may have died just after the send reached the terminal.
+        saved = restart.active_run()
+        self.assertNotIn(saved["agents"]["t1"]["status"], ("back", "failed"))
+        saved["forced"] = True
+        with mock.patch.object(base, "hc_json", return_value=self.idle_hc("get")), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
+             mock.patch.object(restart, "phone"):
+            restart.resume_pass(saved)
+        sent.assert_called_once_with(["hc", "send", "t1", restart.RESUME.format(note=rec["note"])])
+        self.assertEqual(saved["agents"]["t1"]["status"], "back")
 
     def test_resume_timeout_or_refused_note_is_failed(self):
         for mode in ("timeout", "note-refused", "get-error", "send-error", "empty-argv"):
@@ -471,12 +518,16 @@ class Restart(unittest.TestCase):
                        "status": "stopped", "note": "/notes/t1.md"}
                 if mode == "empty-argv":
                     rec["argv"] = []
-                idle = self.idle_hc("get") if mode == "note-refused" else None
+                responses = [{"foreground": {"name": "bash"}}]
+                if mode == "note-refused":
+                    responses.append(self.idle_hc("get"))
+                else:
+                    responses.append(None)
                 with mock.patch.object(base, "run", side_effect=[subprocess.CompletedProcess([], 0),
                                        subprocess.CompletedProcess([], 1)] if mode != "send-error" else
                                        OSError("unavailable")) as sent, \
                      mock.patch.object(base, "hc_json", side_effect=OSError("unavailable") if mode == "get-error"
-                                       else None, return_value=idle), \
+                                       else responses), \
                      mock.patch.object(restart.time, "sleep"), \
                      mock.patch.object(restart.time, "monotonic", side_effect=[0, 0, 120]):
                     self.assertFalse(restart.resume_one(rec))

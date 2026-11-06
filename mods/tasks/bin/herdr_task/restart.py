@@ -444,42 +444,51 @@ def resume_argv(rec: dict) -> list[str]:
     if not session or not argv:
         return argv
     agent = rec["agent"]
-    out = [argv[0]]
-    args = iter(argv[1:])
-    if agent in ("claude-code", "opencode"):
-        values = {"--resume", "-r", "--session-id"} if agent == "claude-code" else {"--session", "-s"}
-        bare = {"--continue", "-c", "--fork-session"} if agent == "claude-code" else {"--continue", "-c"}
-        for arg in args:
-            if arg in values:
-                # --resume can also be a bare conversation picker flag.
-                following = next(args, None)
-                if following and following.startswith("-"):
-                    out.append(following)
-            elif arg not in bare and not any(arg.startswith(flag + "=") for flag in values):
-                out.append(arg)
-        return out + ["--resume" if agent == "claude-code" else "--session", session]
+    if agent not in AGENTS:
+        return argv
+    value_flags = {"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
+                   "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
+                   "--enable", "--disable", "--local-provider", "--oss"}
+    if agent == "claude-code":
+        value_flags = {"--model", "--effort", "--settings", "--permission-mode", "--add-dir",
+                       "--mcp-config", "--append-system-prompt", "--system-prompt", "--allowedTools",
+                       "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--agent",
+                       "--agents", "--plugin-dir", "--fallback-model", "--output-format",
+                       "--input-format", "--name", "--setting-sources", "--betas", "--debug-file"}
+    session_flags = {"--resume", "-r", "--session-id"} if agent == "claude-code" else {"--session", "-s"}
     if agent in ("codex", "muse"):
-        # Flag values can precede the session, as in argvFor's Codex command.
-        value_flags = {"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
-                       "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
-                       "--enable", "--disable", "--local-provider", "--oss"}
-        old_session = False
-        for arg in args:
-            if arg in ("resume", "fork"):
-                old_session = True
-            elif arg in ("--last", "--all"):
-                continue
-            elif arg in value_flags:
-                out.append(arg)
-                value = next(args, None)
-                if value is not None:
-                    out.append(value)
-            elif old_session and not arg.startswith("-"):
-                old_session = False
-            else:
-                out.append(arg)
+        session_flags = set()
+    bare = {"--continue", "-c", "--fork-session"} if agent == "claude-code" else {"--last", "--all"}
+    if agent == "opencode":
+        bare = {"--continue", "-c"}
+    out = [argv[0]]
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        index += 1
+        if arg in session_flags:
+            if index < len(argv) and not argv[index].startswith("-"):
+                index += 1
+        elif arg in bare or any(arg.startswith(flag + "=") for flag in session_flags):
+            continue
+        elif arg in value_flags:
+            out.append(arg)
+            if index < len(argv):
+                out.append(argv[index])
+                index += 1
+        elif arg.startswith("-"):
+            out.append(arg)
+        # Other words are the old subcommand, session, or initial task prompt.
+    if agent in ("codex", "muse"):
         return [out[0], "resume", *out[1:], session]
-    return argv
+    return out + ["--resume" if agent == "claude-code" else "--session", session]
+
+
+def _checkpoint_resume(rec):
+    run = active_run()
+    if run and rec["address"] in run["agents"]:
+        run["agents"][rec["address"]] = rec
+        save_run(run)
 
 
 def resume_one(rec: dict) -> bool:
@@ -491,8 +500,17 @@ def resume_one(rec: dict) -> bool:
     if not argv:
         return False
     try:
-        if base.run(["hc", "send", rec["address"], shlex.join(argv)]).returncode:
-            return False
+        if not rec.get("launch_sent"):
+            data = base.hc_json("get", rec["address"])
+            foreground = ((data or {}).get("foreground") or {}).get("name")
+            if not foreground or os.path.basename(foreground) not in base.SHELLS:
+                return False
+            # A crash after this checkpoint must never type a launch into an agent.
+            rec.update(status="launching", launch_sent=True)
+            _checkpoint_resume(rec)
+            rec["status"] = "failed"
+            if base.run(["hc", "send", rec["address"], shlex.join(argv)]).returncode:
+                return False
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             data = base.hc_json("get", rec["address"])
@@ -518,13 +536,14 @@ def resume_pass(run: dict) -> None:
         return
     pending = [rec for rec in run["agents"].values() if rec["status"] not in ("back", "failed")]
     for rec in pending[:BATCH]:
-        rec["forced"] = bool(run.get("forced") and rec["status"] != "stopped")
+        rec.setdefault("forced", bool(run.get("forced") and rec["status"] != "stopped"))
         resume_one(rec)
         save_run(run)
     if len(pending) > BATCH:
         return
     unpause_tasks(run)
     run.update(phase="done", done_ms=base.now())
+    # Mark done before notification: recovery must not repeat a completion message.
     save_run(run)
     records = list(run["agents"].values())
     back = sum(rec["status"] == "back" for rec in records)
