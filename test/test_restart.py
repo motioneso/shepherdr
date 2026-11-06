@@ -222,7 +222,8 @@ class Restart(unittest.TestCase):
         run, _ = self.wind_down_run()
         run.update(phase="rebooting", reboot_ms=2000, reboot_failed=True)
         restart.save_run(run)
-        with mock.patch.object(restart, "boot_ms", return_value=3000):
+        with mock.patch.object(restart, "boot_ms", return_value=3000), \
+             mock.patch.object(restart, "resume_pass"):
             result = restart.step(run, 4000)
         self.assertEqual(result["phase"], "resuming")
         self.assertFalse(restart.active_run().get("reboot_failed"))

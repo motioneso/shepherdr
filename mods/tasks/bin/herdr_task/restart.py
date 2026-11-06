@@ -6,6 +6,7 @@ import logging
 import json
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import tempfile
@@ -430,9 +431,109 @@ def reboot() -> None:
         logging.getLogger(__name__).warning("Could not request the box restart")
 
 
+BATCH = 3
+RESUME = ("You were stopped for a box restart. Carry on from your note at {note}.\n"
+          "If you were waiting on Ben, keep waiting and ask again.")
+FORCED_RESUME = ("\nThe restart was forced while you were still running {runs}. "
+                 "Check that work before trusting it finished.")
+
+
+def resume_argv(rec: dict) -> list[str]:
+    argv = list(rec["argv"])
+    session = rec.get("session")
+    if not session or not argv:
+        return argv
+    agent = rec["agent"]
+    out = [argv[0]]
+    args = iter(argv[1:])
+    if agent in ("claude-code", "opencode"):
+        values = {"--resume", "-r", "--session-id"} if agent == "claude-code" else {"--session", "-s"}
+        bare = {"--continue", "-c", "--fork-session"} if agent == "claude-code" else {"--continue", "-c"}
+        for arg in args:
+            if arg in values:
+                # --resume can also be a bare conversation picker flag.
+                following = next(args, None)
+                if following and following.startswith("-"):
+                    out.append(following)
+            elif arg not in bare and not any(arg.startswith(flag + "=") for flag in values):
+                out.append(arg)
+        return out + ["--resume" if agent == "claude-code" else "--session", session]
+    if agent in ("codex", "muse"):
+        # Flag values can precede the session, as in argvFor's Codex command.
+        value_flags = {"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
+                       "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
+                       "--enable", "--disable", "--local-provider", "--oss"}
+        old_session = False
+        for arg in args:
+            if arg in ("resume", "fork"):
+                old_session = True
+            elif arg in ("--last", "--all"):
+                continue
+            elif arg in value_flags:
+                out.append(arg)
+                value = next(args, None)
+                if value is not None:
+                    out.append(value)
+            elif old_session and not arg.startswith("-"):
+                old_session = False
+            else:
+                out.append(arg)
+        return [out[0], "resume", *out[1:], session]
+    return argv
+
+
+def resume_one(rec: dict) -> bool:
+    message = RESUME.format(note=rec["note"])
+    if rec.get("forced"):
+        message += FORCED_RESUME.format(runs=", ".join(rec.get("runs") or []) or "your work")
+    rec["status"] = "failed"
+    argv = resume_argv(rec)
+    if not argv:
+        return False
+    try:
+        if base.run(["hc", "send", rec["address"], shlex.join(argv)]).returncode:
+            return False
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            data = base.hc_json("get", rec["address"])
+            if isinstance(data, dict):
+                status = data.get("status") or {}
+                state = status.get("state") if isinstance(status, dict) else status
+                app = status.get("app") if isinstance(status, dict) else None
+                foreground = (data.get("foreground") or {}).get("name")
+                is_agent = (data.get("agent") or app) == rec["agent"]
+                if is_agent and (not foreground or os.path.basename(foreground) not in base.SHELLS) and state == "idle":
+                    if base.run(["hc", "send", rec["address"], message]).returncode:
+                        return False
+                    rec["status"] = "back"
+                    return True
+            time.sleep(2)
+    except (Fail, OSError):
+        logging.getLogger(__name__).warning("Could not resume a restart agent")
+    return False
+
+
 def resume_pass(run: dict) -> None:
-    """Task 6 supplies agent relaunching; keep recovery in resuming until then."""
-    pass
+    if run["phase"] != "resuming":
+        return
+    pending = [rec for rec in run["agents"].values() if rec["status"] not in ("back", "failed")]
+    for rec in pending[:BATCH]:
+        rec["forced"] = bool(run.get("forced") and rec["status"] != "stopped")
+        resume_one(rec)
+        save_run(run)
+    if len(pending) > BATCH:
+        return
+    unpause_tasks(run)
+    run.update(phase="done", done_ms=base.now())
+    save_run(run)
+    records = list(run["agents"].values())
+    back = sum(rec["status"] == "back" for rec in records)
+    clock = time.strftime("%H:%M", time.localtime(run["done_ms"] / 1000))
+    message = f"Box back up at {clock}. {back} of {len(records)} agents working again."
+    failed = [rec.get("where") or rec["address"] for rec in records if rec["status"] == "failed"]
+    if failed:
+        message += f" Not back: {', '.join(failed)}."
+    phone(message)
 
 
 def step(run: dict, now_ms: int) -> dict:
