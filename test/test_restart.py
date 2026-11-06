@@ -1,0 +1,195 @@
+"""Restart state and snapshots, using throwaway stores and no external programs."""
+import concurrent.futures
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "mods/tasks/bin"))
+from herdr_task import base, restart  # noqa: E402
+
+
+class Restart(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+
+        def never(*a, **k):
+            raise AssertionError("ran an external program or sent a message")
+
+        for obj, name, value in (
+            (restart, "RESTART_DIR", self.tmp / "restart"),
+            (restart, "HOME_DIR", self.home),
+            (base, "run", never), (base, "hc_json", never),
+            (subprocess, "Popen", never), (urllib.request, "urlopen", never),
+        ):
+            patch = mock.patch.object(obj, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def put(self, rel, data, mtime=None):
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data)
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def test_agent_terms_keeps_only_agents(self):
+        ls = [{"address": "t1", "agent": "claude-code"}, {"address": "t2", "agent": "bash"},
+              {"address": "t3", "agent": "python3", "name": "herdr-automations"}, {"address": "t4", "agent": "codex"}]
+        self.assertEqual([t["address"] for t in restart.agent_terms(ls)], ["t1", "t4"])
+
+    def test_second_start_refused(self):
+        restart.new_run(1000)
+        with self.assertRaises(base.Fail) as e:
+            restart.new_run(2000)
+        self.assertEqual(str(e.exception), "A restart is already running")
+
+    def test_simultaneous_starts_have_one_winner(self):
+        def start():
+            try:
+                return restart.new_run(1000)["phase"]
+            except base.Fail as error:
+                return str(error)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: start(), range(2)))
+        self.assertCountEqual(results, ["winding-down", "A restart is already running"])
+        self.assertEqual(len(list(restart.RESTART_DIR.glob("*/run.json"))), 1)
+
+    def test_claude_session_from_pid_file(self):
+        self.put(".claude/sessions/42.json", json.dumps({"sessionId": "abc"}))
+        self.assertEqual(restart.session_of("claude-code", 42, "/x", 0), "abc")
+
+    def test_missing_session_is_none(self):
+        self.assertIsNone(restart.session_of("codex", 42, "/nowhere", 0))
+
+
+    def test_all_agents_but_not_automations(self):
+        self.assertEqual(restart.agent_terms([
+            {"address": "t5", "agent": "muse"}, {"address": "t6", "agent": "opencode"},
+            {"address": "t7", "agent": "codex", "name": "herdr-automations"},
+            {"address": "t8"},
+        ]), [{"address": "t5", "agent": "muse"}, {"address": "t6", "agent": "opencode"}])
+
+    def test_new_run_writes_exact_initial_state(self):
+        with mock.patch.object(restart.time, "strftime", return_value="20261106-120000"):
+            run = restart.new_run(1000)
+        self.assertEqual(run, {"id": "20261106-120000", "phase": "winding-down", "started_ms": 1000,
+                               "forced": False, "agents": {}})
+        self.assertEqual(json.loads((restart.RESTART_DIR / run["id"] / "run.json").read_text()), run)
+        self.assertTrue((restart.RESTART_DIR / run["id"] / "notes").is_dir())
+        self.assertEqual(restart.active_run(), run)
+
+    def test_active_run_is_newest_unfinished_run(self):
+        self.assertIsNone(restart.active_run())
+        for run_id, phase in (("20261106-120000", "resuming"), ("20261106-120001", "winding-down"),
+                              ("20261106-120002", "done"), ("20261106-120003", "cancelled")):
+            restart.save_run({"id": run_id, "phase": phase})
+        self.assertEqual(restart.active_run(), {"id": "20261106-120001", "phase": "winding-down"})
+
+    def test_finished_runs_allow_another_start(self):
+        for index, phase in enumerate(("done", "cancelled")):
+            with self.subTest(phase=phase):
+                restart.save_run({"id": f"20261106-11000{index}", "phase": phase})
+        with mock.patch.object(restart.time, "strftime", return_value="20261106-120000"):
+            self.assertEqual(restart.new_run(2000)["phase"], "winding-down")
+
+    def test_start_does_not_overwrite_same_second_history(self):
+        with mock.patch.object(restart.time, "strftime", return_value="20261106-120000"):
+            run = restart.new_run(1)
+            run["phase"] = "cancelled"
+            restart.save_run(run)
+            with self.assertRaises(base.Fail):
+                restart.new_run(2)
+        self.assertEqual(json.loads((restart.RESTART_DIR / run["id"] / "run.json").read_text()), run)
+
+    def test_failed_atomic_save_keeps_previous_state(self):
+        run = restart.new_run(1000)
+        path = restart.RESTART_DIR / run["id"] / "run.json"
+        before = path.read_text()
+        run["phase"] = "rebooting"
+        with mock.patch.object(restart.os, "replace", side_effect=OSError("disk error")):
+            with self.assertRaises(OSError):
+                restart.save_run(run)
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["notes", "run.json"])
+        restart.save_run(run)
+        self.assertEqual(restart.active_run()["phase"], "rebooting")
+
+    def test_record_for_keeps_agent_details_and_note_path(self):
+        run = restart.new_run(1)
+        self.put(".claude/sessions/7.json", '{"sessionId":"sid"}')
+        term = {"address": "t9", "agent": "claude-code", "where": "Project / Task"}
+        get = {"cwd": "/w", "created_ms": 5, "foreground": {"argv": ["claude", "--model", "sonnet"], "pid": 7},
+               "labels": {"herdr.task": "task-3", "herdr.space": "space-1"}}
+        rec = restart.record_for(term, get)
+        self.assertEqual(rec, {
+            "address": "t9", "where": "Project / Task", "agent": "claude-code", "cwd": "/w", "pid": 7,
+            "started_ms": 5, "argv": ["claude", "--model", "sonnet"],
+            "labels": {"herdr.task": "task-3", "herdr.space": "space-1"}, "task": "task-3",
+            "session": "sid", "status": "asked", "note": str(restart.RESTART_DIR / run["id"] / "notes/t9.md"),
+        })
+        self.assertFalse(Path(rec["note"]).exists())
+        get["labels"]["herdr.task"] = "changed"
+        self.assertEqual(rec["labels"]["herdr.task"], "task-3")
+
+    def test_record_for_without_foreground_or_task(self):
+        restart.new_run(1)
+        rec = restart.record_for({"address": "t8", "agent": "codex", "cwd": "/w"},
+                                 {"labels": {"where": "Project"}})
+        self.assertEqual((rec["cwd"], rec["where"], rec["argv"], rec["pid"], rec["started_ms"],
+                          rec["session"], rec["task"]), ("/w", "Project", [], None, 0, None, None))
+
+    def test_missing_or_malformed_sessions_are_none(self):
+        for data in ("invalid JSON", "[]", "{}", '{"sessionId":null}'):
+            self.put(".claude/sessions/42.json", data)
+            self.assertIsNone(restart.session_of("claude-code", 42, "/w", 0))
+        for agent in ("claude-code", "muse", "opencode", "unknown"):
+            self.assertIsNone(restart.session_of(agent, 99, "/nowhere", 0))
+
+    def test_codex_newest_matching_session_after_start(self):
+        prefix = ".codex/sessions/2026/11/06/rollout-2026-11-06T12-00-00-"
+        for index, cwd, mtime in ((1, "/w", 90), (2, "/w", 101), (3, "/w", 110), (4, "/other", 120)):
+            self.put(f"{prefix}00000000-0000-0000-0000-00000000000{index}.jsonl",
+                     json.dumps({"type": "session_meta", "payload": {"cwd": cwd}}) + "\n", mtime)
+        self.put(f"{prefix}broken.jsonl", "not JSON", 130)
+        self.assertEqual(restart.session_of("codex", 42, "/w", 100000), "00000000-0000-0000-0000-000000000003")
+        self.assertIsNone(restart.session_of("codex", 42, "/w", 111000))
+
+    def test_muse_newest_matching_session_after_start(self):
+        prefix = ".local/share/muse/sessions/2026/11/06/"
+        self.put(prefix + "session-old/session.jsonl", '{"record":{"cwd":"/w"}}', 90)
+        self.put(prefix + "session-a/session.jsonl", '{"record":{"cwd":"/w"}}', 101)
+        self.put(prefix + "session-b/session.jsonl", json.dumps({"content": json.dumps({"cwd": "/w"})}), 110)
+        self.put(prefix + "session-c/session.jsonl", '{"record":{"cwd":"/elsewhere"}}', 120)
+        self.assertEqual(restart.session_of("muse", 42, "/w", 100000), "session-b")
+        self.assertIsNone(restart.session_of("muse", 42, "/w", 111000))
+
+    def test_opencode_session_by_cwd_and_update_time(self):
+        path = self.home / ".local/share/opencode/opencode.db"
+        path.parent.mkdir(parents=True)
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE session (id TEXT, directory TEXT, time_updated INTEGER)")
+            db.executemany("INSERT INTO session VALUES (?, ?, ?)", [
+                ("ses_old", "/w", 90000), ("ses_a", "/w", 101000), ("ses_b", "/w", 110000),
+                ("ses_c", "/other", 120000),
+            ])
+        before = path.read_bytes()
+        self.assertEqual(restart.session_of("opencode", 42, "/w", 100000), "ses_b")
+        self.assertIsNone(restart.session_of("opencode", 42, "/w", 111000))
+        self.assertEqual(path.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
