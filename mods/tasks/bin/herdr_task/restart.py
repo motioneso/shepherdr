@@ -437,6 +437,7 @@ def resume_pass(run: dict) -> None:
 
 def step(run: dict, now_ms: int) -> dict:
     ready = False
+    failure_message = None
     if run["phase"] == "winding-down":
         ready = poll(run, now_ms)["ready"]
         if not ready:
@@ -455,14 +456,17 @@ def step(run: dict, now_ms: int) -> dict:
         elif run["phase"] == "rebooting":
             if boot_ms() > run["reboot_ms"]:
                 run["phase"] = "resuming"
+                run.pop("reboot_failed", None)
                 save_run(run)
                 resume_pass(run)
             elif now_ms - run["reboot_ms"] >= 120000 and not run.get("reboot_failed"):
                 run["reboot_failed"] = True
                 save_run(run)
-                phone("The box did not restart. Open Herdr to try again or cancel.")
+                failure_message = "The box did not restart. Open Herdr to try again or cancel."
         elif run["phase"] == "resuming":
             resume_pass(run)
+    if failure_message:
+        phone(failure_message)
     return run
 
 
@@ -492,6 +496,10 @@ def cancel() -> None:
     RESTART_DIR.mkdir(parents=True, exist_ok=True)
     with _run_lock():
         run = _require_run()
+        failed = (run["phase"] == "rebooting" and run.get("reboot_failed") and
+                  boot_ms() <= run["reboot_ms"])
+        if run["phase"] != "winding-down" and not failed:
+            raise Fail("The restart cannot be cancelled after the box has begun restarting")
         for rec in run["agents"].values():
             if rec.get("blocked"):
                 continue

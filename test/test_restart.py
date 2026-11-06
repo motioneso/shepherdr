@@ -195,6 +195,50 @@ class Restart(unittest.TestCase):
         requested.assert_not_called()
         phone.assert_not_called()
 
+    def test_cancel_refuses_rebooting_and_resuming(self):
+        run, _ = self.wind_down_run()
+        for phase, failed, boot in (("rebooting", False, 1000), ("resuming", False, 3000),
+                                    ("rebooting", True, 3000)):
+            with self.subTest(phase=phase, failed=failed, boot=boot):
+                run.update(phase=phase, reboot_ms=2000, reboot_failed=failed)
+                restart.save_run(run)
+                with mock.patch.object(restart, "boot_ms", return_value=boot), \
+                     self.assertRaisesRegex(base.Fail, "cannot be cancelled"):
+                    restart.cancel()
+                self.assertEqual(restart.active_run(), run)
+
+    def test_cancel_is_allowed_after_a_failed_reboot(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000, reboot_failed=True)
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=1000), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+            restart.cancel()
+        sent.assert_called_once()
+        self.assertIsNone(restart.active_run())
+
+    def test_late_boot_clears_reboot_failure(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000, reboot_failed=True)
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=3000):
+            result = restart.step(run, 4000)
+        self.assertEqual(result["phase"], "resuming")
+        self.assertFalse(restart.active_run().get("reboot_failed"))
+
+    def test_reboot_failure_phone_does_not_hold_run_lock(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000)
+        restart.save_run(run)
+
+        def phone(_):
+            with (restart.RESTART_DIR / ".lock").open("a") as lock:
+                restart.fcntl.flock(lock, restart.fcntl.LOCK_EX | restart.fcntl.LOCK_NB)
+
+        with mock.patch.object(restart, "boot_ms", return_value=1000), \
+             mock.patch.object(restart, "phone", side_effect=phone):
+            restart.step(run, 122000)
+
     def test_stale_daemon_pass_cannot_repeat_force(self):
         run, _ = self.wind_down_run()
         with mock.patch.object(base, "now", return_value=2000), \
