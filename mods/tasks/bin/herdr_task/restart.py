@@ -76,10 +76,11 @@ def record_for(term: dict, get: dict) -> dict:
     started_ms = get.get("created_ms") or 0
     pid = foreground.get("pid")
     agent = term["agent"]
+    session = session_of(agent, pid, cwd, started_ms) if pid and (agent == "claude-code" or started_ms) else None
     return {
         "address": term["address"], "where": term.get("where") or labels.get("where"), "agent": agent,
         "argv": list(foreground.get("argv") or []), "cwd": cwd, "pid": pid, "started_ms": started_ms,
-        "labels": labels, "session": session_of(agent, pid, cwd, started_ms), "task": labels.get("herdr.task"),
+        "labels": labels, "session": session, "task": labels.get("herdr.task"),
         "status": "asked", "note": str(RESTART_DIR / run["id"] / "notes" / f"{term['address']}.md"),
     }
 
@@ -108,6 +109,13 @@ def session_of(agent: str, pid: int, cwd: str, started_ms: int) -> str | None:
         if modified > started_ms:
             logs.append((modified, path))
     for _, path in sorted(logs, reverse=True):
+        # Match core/agents.js sessionOf; rollout stems end in the conversation UUID.
+        match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", path.stem)
+        session = match[1] if match else None
+        if agent == "muse" and path.name == "session.jsonl":
+            session = path.parent.name
+        if session is None:
+            continue
         try:
             with path.open() as file:
                 head = file.read(262144)
@@ -119,20 +127,15 @@ def session_of(agent: str, pid: int, cwd: str, started_ms: int) -> str | None:
             except ValueError:
                 continue
             if _has_cwd(data, cwd):
-                if agent == "codex":
-                    # Match core/agents.js sessionOf: rollout stems end in the conversation UUID.
-                    match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", path.stem)
-                    return match[1] if match else path.stem
-                # Muse stores each conversation in <session-id>/session.jsonl.
-                return path.parent.name if path.name == "session.jsonl" else path.stem
+                return session
     return None
 
 
 def _has_cwd(data, cwd):
     """Read structured cwd fields, including Muse's nested JSON records."""
     if isinstance(data, dict):
-        if "cwd" in data:
-            return data["cwd"] == cwd
+        if "cwd" in data or "workspace_root" in data:
+            return data.get("cwd", data.get("workspace_root")) == cwd
         return any(_has_cwd(value, cwd) for value in data.values())
     if isinstance(data, list):
         return any(_has_cwd(value, cwd) for value in data)

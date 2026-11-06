@@ -176,6 +176,40 @@ class Restart(unittest.TestCase):
         self.assertEqual(restart.session_of("muse", 42, "/w", 100000), "session-b")
         self.assertIsNone(restart.session_of("muse", 42, "/w", 111000))
 
+    def test_muse_session_start_workspace_root_without_cwd(self):
+        path = ".local/share/muse/sessions/2026/11/06/muse-session/session.jsonl"
+        for facts in ({}, {"route_facts": {"cwd": "/w", "pid": 42}}):
+            with self.subTest(route_facts=facts):
+                self.put(path, json.dumps({
+                    "schema_version": 1, "record_type": "session_start",
+                    "payload": {"record": {"workspace_root": "/w", **facts}},
+                }), 110)
+                self.assertEqual(restart.session_of("muse", 42, "/w", 100000), "muse-session")
+
+    def test_invalid_log_filenames_do_not_make_session_ids(self):
+        self.put(".codex/sessions/2026/11/06/not-a-session.jsonl",
+                 '{"payload":{"cwd":"/w"}}', 110)
+        self.put(".local/share/muse/sessions/2026/11/06/not-a-session.jsonl",
+                 '{"payload":{"record":{"workspace_root":"/w"}}}', 110)
+        for agent in ("codex", "muse"):
+            self.assertIsNone(restart.session_of(agent, 42, "/w", 100000))
+
+    def test_incomplete_snapshot_does_not_guess_an_old_session(self):
+        restart.new_run(1)
+        self.put(".claude/sessions/None.json", '{"sessionId":"wrong-session"}')
+        self.put(".codex/sessions/2026/11/06/rollout-00000000-0000-0000-0000-000000000001.jsonl",
+                 '{"payload":{"cwd":"/w"}}', 110)
+        self.put(".local/share/muse/sessions/2026/11/06/old-session/session.jsonl",
+                 '{"record":{"cwd":"/w"}}', 110)
+        for agent in ("claude-code", "codex", "muse", "opencode"):
+            with self.subTest(agent=agent):
+                rec = restart.record_for({"address": "t1", "agent": agent}, {"cwd": "/w"})
+                self.assertIsNone(rec["session"])
+        for agent in ("codex", "muse"):
+            rec = restart.record_for({"address": "t1", "agent": agent},
+                                     {"cwd": "/w", "foreground": {"pid": 42}})
+            self.assertIsNone(rec["session"])
+
     def test_opencode_session_by_cwd_and_update_time(self):
         path = self.home / ".local/share/opencode/opencode.db"
         path.parent.mkdir(parents=True)
