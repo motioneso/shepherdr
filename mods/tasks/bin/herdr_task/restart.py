@@ -1,5 +1,8 @@
 """Persistent state and local agent snapshots for a box restart."""
+from contextlib import contextmanager
 import fcntl
+import hashlib
+import logging
 import json
 import os
 import re
@@ -7,8 +10,11 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
+from . import base, store
 from .base import Fail
 
 HOME_DIR = Path.home()
@@ -195,3 +201,173 @@ def _opencode_session(cwd, started_ms):
         return row[0] if row else None
     except sqlite3.Error:
         return None
+
+
+WIND_DOWN = """The box is about to restart. Please stop safely:
+1. Let anything already running finish (tests, background shells, builds). Start nothing new.
+2. Commit work in progress on your branch if your project allows it.
+3. Write a resume note to {note}: what you were doing, what is done, what is next, and what you were waiting on.
+4. Then run: herdr-task restart stopped {address}"""
+
+
+@contextmanager
+def _run_lock():
+    with (RESTART_DIR / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _screen(address):
+    data = base.hc_json("read", address, "--lines", "400")
+    if not isinstance(data, dict) or not isinstance(data.get("text"), str):
+        raise Fail(f"Could not read the screen for {address}")
+    return data["text"]
+
+
+def _pause_tasks(run):
+    addresses = set(run["agents"])
+    for path in store.store_files():
+        data = store.read_list(path)
+        if not store.is_task_list(data):
+            continue
+        loc = {"folder": data["folder"], "kind": data.get("kind", "folder"),
+               "name": data.get("name") or Path(data["folder"]).name, "common": None}
+        with store.Store(loc) as tasks:
+            for task in tasks.data["tasks"]:
+                if any(agent.get("address") in addresses for agent in task.get("agents") or []):
+                    if task.get("restart_paused") != run["id"]:
+                        task["restart_paused"] = run["id"]
+                        tasks.dirty = True
+
+
+def _discover(run, now_ms):
+    terms = base.hc_json("ls")
+    if not isinstance(terms, list):
+        raise Fail("Could not read the agents on this box")
+    for term in agent_terms(terms):
+        address = term["address"]
+        if address in run["agents"]:
+            continue
+        details = base.hc_json("get", address)
+        if not isinstance(details, dict):
+            raise Fail(f"Could not read the agent at {address}")
+        rec = record_for(term, details)
+        rec["activity_ms"] = now_ms
+        run["agents"][address] = rec
+    save_run(run)
+    _pause_tasks(run)
+    for rec in run["agents"].values():
+        if "asked_ms" not in rec and not rec.get("blocked"):
+            ask(run, rec)
+
+
+def start(now_ms: int) -> dict:
+    run = new_run(now_ms)
+    with _run_lock():
+        _discover(run, now_ms)
+    return run
+
+
+def ask(run: dict, rec: dict) -> None:
+    text = _screen(rec["address"])
+    rec["screen_hash"] = hashlib.sha256(text.encode()).hexdigest()
+    rec.setdefault("activity_ms", run["started_ms"])
+    result = base.run(["hc", "send", rec["address"], WIND_DOWN.format(**rec)])
+    if result.returncode:
+        text = _screen(rec["address"])
+        Path(rec["note"]).write_text("# Waiting on Ben when the restart began\n\n" + text)
+        rec.update(status="stopped", blocked=True)
+    rec["asked_ms"] = rec["activity_ms"]
+    save_run(run)
+
+
+def mark_stopped(address: str) -> None:
+    if not RESTART_DIR.is_dir():
+        raise Fail("No restart is running")
+    with _run_lock():
+        run = active_run()
+        if run is None or run.get("phase") != "winding-down":
+            raise Fail("No restart is winding down")
+        if address not in run["agents"]:
+            raise Fail(f"{address} is not part of this restart")
+        run["agents"][address]["stopped_ms"] = base.now()
+        save_run(run)
+
+
+def _refresh_signals(run):
+    # An agent may have marked itself stopped since the daemon loaded its copy.
+    saved = active_run()
+    if saved and saved["id"] == run["id"]:
+        for address, rec in run["agents"].items():
+            stopped_ms = saved["agents"].get(address, {}).get("stopped_ms")
+            if stopped_ms is not None:
+                rec["stopped_ms"] = stopped_ms
+        if "holdout_ping_ms" in saved:
+            run["holdout_ping_ms"] = saved["holdout_ping_ms"]
+
+
+def poll(run: dict, now_ms: int) -> dict:
+    with _run_lock():
+        _refresh_signals(run)
+        _discover(run, now_ms)
+        for rec in run["agents"].values():
+            text = _screen(rec["address"])
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            if digest != rec.get("screen_hash"):
+                rec["screen_hash"] = digest
+                rec["activity_ms"] = now_ms
+            rec.setdefault("activity_ms", now_ms)
+            runs = busy_runs(rec["pid"], rec["started_ms"] / 1000) if rec.get("pid") else []
+            if re.search(r"\b[1-9]\d* shells? still running\b", text, re.IGNORECASE):
+                runs.append("Background shells still running")
+            was_running = bool(rec.get("runs"))
+            rec["runs"] = runs
+            if runs:
+                rec["status"] = "running"
+                if not was_running:
+                    rec["since_ms"] = now_ms
+            elif (rec.get("blocked") or rec.get("stopped_ms") is not None) and Path(rec["note"]).is_file():
+                rec["status"] = "stopped"
+                rec.pop("since_ms", None)
+            else:
+                rec["status"] = "writing" if rec.get("stopped_ms") is not None else "asked"
+                rec.pop("since_ms", None)
+            if rec["status"] != "stopped" and now_ms - rec["activity_ms"] >= 600000:
+                rec["status"] = "silent"
+        save_run(run)
+        stopped = sum(rec["status"] == "stopped" for rec in run["agents"].values())
+        total = len(run["agents"])
+        return {"stopped": stopped, "total": total, "ready": stopped == total}
+
+
+def holdout_ping(run: dict, now_ms: int) -> str | None:
+    with _run_lock():
+        _refresh_signals(run)
+        holdouts = [rec for rec in run["agents"].values() if rec["status"] != "stopped"]
+        if not holdouts or run.get("holdout_ping_ms") is not None or now_ms - run["started_ms"] < 3600000:
+            return None
+        run["holdout_ping_ms"] = now_ms
+        save_run(run)
+        names = ", ".join(f"{rec.get('where') or rec['address']} ({rec['address']})" for rec in holdouts)
+        return f"The box is still waiting to restart after an hour. Still busy: {names}."
+
+
+def phone(text: str) -> None:
+    try:
+        folder = HOME_DIR / ".claude" / "channels" / "telegram"
+        token = None
+        for line in (folder / ".env").read_text().splitlines():
+            key, sep, value = line.strip().removeprefix("export ").partition("=")
+            if sep and key.strip() == "TELEGRAM_BOT_TOKEN":
+                token = value.strip().strip("\"'")
+        if not token:
+            raise ValueError("missing phone configuration")
+        chat = json.loads((folder / "access.json").read_text())["allowFrom"][0]
+        request = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage",
+                                         data=urllib.parse.urlencode({"chat_id": chat, "text": text}).encode())
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if not json.load(response).get("ok"):
+                raise ValueError("phone message refused")
+    except Exception:
+        # Exception text can contain the token-bearing URL.
+        logging.getLogger(__name__).warning("Could not send the restart phone message")

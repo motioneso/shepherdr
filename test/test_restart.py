@@ -1,5 +1,6 @@
 """Restart state and snapshots, using throwaway stores and no external programs."""
 import concurrent.futures
+import io
 import json
 import os
 import sqlite3
@@ -51,6 +52,7 @@ class Restart(unittest.TestCase):
         run = restart.new_run(1000)
         rec = restart.record_for({"address": "t1", "agent": "codex", "where": "Project / Worker"},
                                  {"foreground": {"pid": 10}, "created_ms": 1000})
+        rec["asked_ms"] = 1000
         run["agents"]["t1"] = rec
         restart.save_run(run)
         return run, rec
@@ -139,6 +141,116 @@ class Restart(unittest.TestCase):
         self.assertIn("Project / Worker", text)
         self.assertIn("t1", text)
         self.assertIsNone(restart.holdout_ping(restart.active_run(), 1000 + 62 * 60000))
+
+    def test_start_pauses_only_tasks_with_agents_in_the_run(self):
+        loc = {"folder": str(self.tmp / "project"), "kind": "folder", "name": "project", "common": None}
+        with store.Store(loc) as tasks:
+            tasks.data["prefix"] = "TEST"
+            tasks.data["tasks"] = [{"id": 1, "agents": [{"address": "t1"}]},
+                                   {"id": 2, "agents": [{"address": "t8"}]}]
+            tasks.dirty = True
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+            run = restart.start(1000)
+        with store.Store(loc, write=False) as tasks:
+            self.assertEqual(tasks.data["tasks"][0]["restart_paused"], run["id"])
+            self.assertNotIn("restart_paused", tasks.data["tasks"][1])
+        message = sent.call_args.args[0][3]
+        self.assertEqual(message, "The box is about to restart. Please stop safely:\n"
+                         "1. Let anything already running finish (tests, background shells, builds). Start nothing new.\n"
+                         "2. Commit work in progress on your branch if your project allows it.\n"
+                         f"3. Write a resume note to {run['agents']['t1']['note']}: what you were doing, what is done, what is next, and what you were waiting on.\n"
+                         "4. Then run: herdr-task restart stopped t1")
+        self.assertEqual(restart.active_run(), run)
+
+    def test_poll_keeps_a_stop_signal_written_after_it_loaded(self):
+        run, rec = self.wind_down_run()
+        Path(rec["note"]).write_text("Resume this work.")
+        restart.mark_stopped("t1")
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertTrue(restart.poll(run, 2000)["ready"])
+        self.assertIn("stopped_ms", restart.active_run()["agents"]["t1"])
+
+    def test_holdout_ping_keeps_a_new_stop_signal(self):
+        run, _ = self.wind_down_run()
+        restart.mark_stopped("t1")
+        restart.holdout_ping(run, 3601000)
+        self.assertIn("stopped_ms", restart.active_run()["agents"]["t1"])
+
+    def test_poll_retries_an_ask_interrupted_by_service_failure(self):
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(base, "run", side_effect=OSError("hc unavailable")):
+            with self.assertRaises(OSError):
+                restart.start(1000)
+        run = restart.active_run()
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            restart.poll(run, 2000)
+        self.assertEqual(sent.call_args.args[0][:3], ["hc", "send", "t1"])
+
+    def test_late_new_agent_gets_ten_minutes_to_answer(self):
+        run = restart.new_run(1000)
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            restart.poll(run, 1000000)
+        self.assertEqual(run["agents"]["t1"]["status"], "asked")
+
+    def test_screen_background_shells_prevent_stopped(self):
+        run, rec = self.wind_down_run()
+        Path(rec["note"]).write_text("Resume this work.")
+        restart.mark_stopped("t1")
+        with mock.patch.object(base, "hc_json", side_effect=lambda *a: {"text": "1 shell still running"} if a[0] == "read" else self.screen_hc(*a)), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertFalse(restart.poll(run, 2000)["ready"])
+        self.assertEqual(rec["status"], "running")
+
+    def test_failed_screen_or_agent_list_never_counts_ready(self):
+        run, rec = self.wind_down_run()
+        for result in (None, {"unexpected": "output"}):
+            with self.subTest(result=result), mock.patch.object(base, "hc_json", return_value=result):
+                with self.assertRaises(base.Fail):
+                    restart.poll(run, 2000)
+        with mock.patch.object(base, "hc_json", side_effect=lambda *a: None if a[0] == "read" else self.screen_hc(*a)):
+            with self.assertRaises(base.Fail):
+                restart.poll(run, 2000)
+        self.assertNotEqual(rec["status"], "stopped")
+
+    def test_mark_stopped_rejects_unknown_agent_and_no_run(self):
+        with self.assertRaises(base.Fail):
+            restart.mark_stopped("t1")
+        self.wind_down_run()
+        with self.assertRaises(base.Fail):
+            restart.mark_stopped("t9")
+
+    def test_holdout_ping_skips_ready_run(self):
+        run, rec = self.wind_down_run()
+        rec["status"] = "stopped"
+        self.assertIsNone(restart.holdout_ping(run, 3601000))
+
+    def test_phone_uses_telegram_configuration(self):
+        self.put(".claude/channels/telegram/.env", 'TELEGRAM_BOT_TOKEN="test-token"\n')
+        self.put(".claude/channels/telegram/access.json", '{"allowFrom":["test-chat"]}')
+        with mock.patch.object(urllib.request, "urlopen", return_value=io.BytesIO(b'{"ok":true}')) as send:
+            restart.phone("Still waiting")
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.telegram.org/bottest-token/sendMessage")
+        self.assertEqual(urllib.parse.parse_qs(request.data.decode()), {"chat_id": ["test-chat"], "text": ["Still waiting"]})
+        self.assertLessEqual(send.call_args.kwargs["timeout"], 10)
+
+    def test_phone_logs_errors_without_exposing_token(self):
+        with self.assertLogs(restart.__name__, level="WARNING"):
+            restart.phone("Still waiting")
+        self.put(".claude/channels/telegram/.env", 'TELEGRAM_BOT_TOKEN=test-token\n')
+        self.put(".claude/channels/telegram/access.json", '{"allowFrom":["test-chat"]}')
+        for error in (OSError("https://api.telegram.org/bottest-token/sendMessage"), ValueError("bad response")):
+            with self.subTest(error=type(error).__name__), \
+                 mock.patch.object(urllib.request, "urlopen", side_effect=error), \
+                 self.assertLogs(restart.__name__, level="WARNING") as logs:
+                restart.phone("Still waiting")
+            self.assertNotIn("test-token", " ".join(logs.output))
 
     def test_agent_terms_keeps_only_agents(self):
         ls = [{"address": "t1", "agent": "claude-code"}, {"address": "t2", "agent": "bash"},
