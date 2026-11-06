@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mods/tasks/bin"))
-from herdr_task import base, restart  # noqa: E402
+from herdr_task import base, restart, store  # noqa: E402
 
 
 class Restart(unittest.TestCase):
@@ -30,6 +30,8 @@ class Restart(unittest.TestCase):
         for obj, name, value in (
             (restart, "RESTART_DIR", self.tmp / "restart"),
             (restart, "HOME_DIR", self.home),
+            (store, "STORE", str(self.tmp / "tasks")),
+            (store, "LEGACY", str(self.tmp / "legacy")),
             (base, "run", never), (base, "hc_json", never),
             (subprocess, "Popen", never), (urllib.request, "urlopen", never),
         ):
@@ -44,6 +46,99 @@ class Restart(unittest.TestCase):
         if mtime is not None:
             os.utime(path, (mtime, mtime))
         return path
+
+    def wind_down_run(self):
+        run = restart.new_run(1000)
+        rec = restart.record_for({"address": "t1", "agent": "codex", "where": "Project / Worker"},
+                                 {"foreground": {"pid": 10}, "created_ms": 1000})
+        run["agents"]["t1"] = rec
+        restart.save_run(run)
+        return run, rec
+
+    def screen_hc(self, *args):
+        if args[0] == "ls":
+            return [{"address": "t1", "agent": "codex"}]
+        if args[0] == "read":
+            return {"text": "Working"}
+        if args[0] == "get":
+            return {"foreground": {"pid": 10}, "created_ms": 1000}
+        self.fail(f"unexpected hc call: {args}")
+
+    def test_refused_send_saves_screen_and_counts_stopped(self):
+        run, rec = self.wind_down_run()
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 1, "", "blocked")) as sent, \
+             mock.patch.object(base, "hc_json", return_value={"text": "Allow this command? [y/n]"}):
+            restart.ask(run, rec)
+        self.assertEqual(rec["status"], "stopped")
+        self.assertTrue(rec["blocked"])
+        self.assertIn("Waiting on Ben when the restart began", Path(rec["note"]).read_text())
+        self.assertIn("Allow this command?", Path(rec["note"]).read_text())
+        self.assertNotIn("--force", sent.call_args.args[0])
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertEqual(restart.poll(run, 2000), {"stopped": 1, "total": 1, "ready": True})
+        self.assertTrue(restart.active_run()["agents"]["t1"]["blocked"])
+
+    def test_stopped_needs_note_and_no_runs(self):
+        run, rec = self.wind_down_run()
+        with mock.patch.object(restart.time, "time", return_value=2):
+            restart.mark_stopped("t1")
+        run = restart.active_run()
+        rec = run["agents"]["t1"]
+        self.assertEqual(rec["stopped_ms"], 2000)
+        self.assertEqual(rec["status"], "asked")
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]) as busy:
+            self.assertFalse(restart.poll(run, 3000)["ready"])
+            self.assertEqual(rec["status"], "writing")
+            Path(rec["note"]).write_text("Next: finish the change.")
+            busy.return_value = ["pytest -q"]
+            self.assertFalse(restart.poll(run, 4000)["ready"])
+            self.assertEqual(rec["status"], "running")
+            self.assertEqual(rec["runs"], ["pytest -q"])
+            self.assertEqual(rec["since_ms"], 4000)
+            busy.return_value = []
+            self.assertTrue(restart.poll(run, 5000)["ready"])
+            self.assertEqual(rec["status"], "stopped")
+
+    def test_new_agent_after_snapshot_is_asked(self):
+        run, _ = self.wind_down_run()
+        def hc(*args):
+            if args[0] == "ls":
+                return [{"address": "t1", "agent": "codex"}, {"address": "t9", "agent": "claude-code"},
+                        {"address": "t3", "agent": "bash"}]
+            return self.screen_hc(*args)
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertEqual(restart.poll(run, 2000)["total"], 2)
+            restart.poll(run, 3000)
+        self.assertEqual(sent.call_count, 1)
+        self.assertEqual(sent.call_args.args[0][:3], ["hc", "send", "t9"])
+        self.assertIn("herdr-task restart stopped t9", sent.call_args.args[0][3])
+        self.assertIn("t9", restart.active_run()["agents"])
+
+    def test_silent_after_ten_minutes(self):
+        run, rec = self.wind_down_run()
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            restart.poll(run, 1000)
+            restart.poll(run, 600999)
+            self.assertEqual(rec["status"], "asked")
+            self.assertFalse(restart.poll(run, 601000)["ready"])
+            self.assertEqual(rec["status"], "silent")
+            with mock.patch.object(base, "hc_json", side_effect=lambda *a: {"text": "New output"} if a[0] == "read" else self.screen_hc(*a)):
+                restart.poll(run, 602000)
+            self.assertEqual(rec["status"], "asked")
+
+    def test_holdout_ping_once_after_an_hour(self):
+        run, rec = self.wind_down_run()
+        rec["status"] = "running"
+        self.assertIsNone(restart.holdout_ping(run, 1000 + 59 * 60000))
+        text = restart.holdout_ping(run, 1000 + 61 * 60000)
+        self.assertIn("Project / Worker", text)
+        self.assertIn("t1", text)
+        self.assertIsNone(restart.holdout_ping(restart.active_run(), 1000 + 62 * 60000))
 
     def test_agent_terms_keeps_only_agents(self):
         ls = [{"address": "t1", "agent": "claude-code"}, {"address": "t2", "agent": "bash"},
