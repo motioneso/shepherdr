@@ -1,11 +1,15 @@
 """herdr-task: every module compiles, the add-on switch it reads, and (on CI only, where HOME is
 a throwaway) its commands start. On a person's machine herdr-task never runs with another HOME."""
 import json
+import contextlib
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
@@ -38,6 +42,41 @@ class HerdrTask(unittest.TestCase):
         for args in (["--help"], ["--version"], ["list", "--help"], ["machines", "sync", "--help"]):
             p = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), *args], capture_output=True, text=True, env=env)
             self.assertEqual(p.returncode, 0, f"herdr-task {' '.join(args)}: {p.stderr}")
+
+
+class RestartCommands(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from herdr_task import cli, restart
+        self.cli, self.restart = cli, restart
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patch = mock.patch.object(restart, "RESTART_DIR", Path(tmp.name) / "restart")
+        patch.start()
+        self.addCleanup(patch.stop)
+        for target in ("subprocess.Popen", "urllib.request.urlopen"):
+            patch = mock.patch(target, side_effect=AssertionError("external effect"))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def command(self, *args):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["herdr-task", "restart", *args]), contextlib.redirect_stdout(out):
+            self.assertEqual(self.cli.main(), 0)
+        return json.loads(out.getvalue())
+
+    def test_status_json_without_run(self):
+        self.assertEqual(self.command("status", "--json"), {})
+
+    def test_status_json_preserves_run_and_adds_counts(self):
+        run = self.restart.new_run(1000)
+        run["agents"] = {"t1": {"status": "stopped"}, "t2": {"status": "running", "runs": ["build"]}}
+        self.restart.save_run(run)
+        self.assertEqual(self.command("status", "--json"), {**run, "stopped": 1, "total": 2, "ready": False})
+        run["agents"]["t2"]["status"] = "stopped"
+        self.restart.save_run(run)
+        self.assertEqual(self.command("status", "--json"), {**run, "stopped": 2, "total": 2, "ready": True})
+        self.assertEqual(self.restart.active_run(), run, "status must only read the saved run")
 
 
 class Autopilot(unittest.TestCase):

@@ -141,6 +141,20 @@ class Install(unittest.TestCase):
         self.assertFalse(os.path.exists(unit))
         self.assertFalse(os.path.exists(self.p(".local/share/shepherdr/service/main.ts")))
 
+    @unittest.skipIf(sys.platform == "darwin", "restart uses a Linux user service")
+    def test_restart_service_unit(self):
+        for mode in ((), ("--web",)):
+            with self.subTest(mode=mode):
+                run("install", *mode, "--root", self.root, "--yes")
+                unit = self.p(".config/systemd/user/shepherdr-restart.service")
+                with open(unit) as f:
+                    text = f.read()
+                self.assertIn(f"ExecStart={self.p('.local/bin/herdr-task')} restart daemon\n", text)
+                self.assertIn("Restart=always\n", text)
+                self.assertIn("WantedBy=default.target\n", text)
+                run("uninstall", "--root", self.root)
+                self.assertFalse(os.path.exists(unit))
+
     def test_web_only(self):
         """install --web: the service, the web app, herdr-task and the helpers under .local/share/shepherdr, linked from
         .local/bin; nothing in herdr-app; herdr-task runs from there; uninstall takes it all back out."""
