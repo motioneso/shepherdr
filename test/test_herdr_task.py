@@ -586,6 +586,25 @@ class RestartPause(unittest.TestCase):
             self.assertEqual(self.ap.deliver("sp1", a), "delivered")
             self.wakes.assert_called_once()
 
+    def test_automation_stays_due_during_restart(self):
+        from herdr_task import automations
+        a = {"id": 1, "title": "Scheduled work", "every": {"kind": "interval", "minutes": 60},
+             "next_run": 1, "space": "sp1"}
+        self.store.data["automations"] = [a]
+        with self.mock.patch.object(automations, "settings_for", return_value={"automations": {}}), \
+                self.mock.patch.object(automations, "next_run", return_value=100), \
+                self.mock.patch.object(automations, "fire", return_value={"id": 8}) as fire:
+            for phase in ("winding-down", "rebooting", "resuming"):
+                self.active(phase)
+                self.assertIsNone(automations.automations_pass(self.store, {}, {"fired": []}))
+                self.assertEqual(a["next_run"], 1)
+                self.assertFalse(self.store.dirty)
+            fire.assert_not_called()
+            self.active("done")
+            automations.automations_pass(self.store, {}, {"fired": []})
+            fire.assert_called_once()
+            self.assertEqual(a["next_run"], 100)
+
     def test_paused_task_status(self):
         for state in ("running", "ready", "queued", "done"):
             for live in ([], [{"address": "t1", "status": "blocked"}]):

@@ -377,6 +377,9 @@ def events_in(s, seen):
 
 def automations_pass(s, seen, report):
     """Fires this folder's automations that are due: their time came, or an event they hear."""
+    from .restart import active_run
+    if active_run():
+        return
     autos = [a for a in s.data.get("automations") or [] if not a.get("paused")]
     if not autos:
         return

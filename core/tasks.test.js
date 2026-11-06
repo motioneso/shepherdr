@@ -53,6 +53,7 @@ test("why a queued task waits", () => {
   expect(queueReason(l, l.tasks[2], 1)).toBe("Waits: 1 task is running here");
   expect(queueReason(l, { id: 4, state: "queued", held: "vm-a's memory is 92% full" }, 0)).toBe("Waits: vm-a's memory is 92% full");
   expect(queueReason(l, { id: 4, state: "queued" }, 0)).toBe("Starts soon");
+  expect(queueReason(l, { id: 4, state: "running", restart_paused: "r1" }, 0)).toBe("Paused for a box restart");
 });
 
 test("what the agent last said, with minutes from its very first estimate", () => {
