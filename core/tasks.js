@@ -71,6 +71,7 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   const states = live.map((a) => a.status);
   let section = ["todo", "queued", "done"].includes(st) ? st : null, needs = null, why = null;
   const need = (kind, text) => { section = "needs"; needs = kind; why = text; };
+  if (task.restart_paused) return { list, task, live, status, section: "queued", needs: null, why: REASONS.paused };
   if (section) return { list, task, live, status, section, needs, why };
   // Cut off by its model's provider (herdr-task tick): Working while Herdr waits to tell it to
   // carry on ("Provider overloaded · Retry in 2m"); Needs you once the tries are used up.
@@ -181,7 +182,7 @@ export const short = (n) => (n < 1 ? "<1m" : n < 60 ? `${n}m` : `${Math.round(n 
 export function secondLine(p, w, queued = null, now = Date.now()) {
   const { section } = p;
   return section === "needs" || section === "merging" ? p.why : section === "working" ? p.why ?? w?.text ?? null
-    : section === "queued" ? queued
+    : section === "queued" ? p.why ?? queued
     : section === "ready" ? (p.task.ready_at ? `Ready ${ago(p.task.ready_at, true, now)}` : "Ready to accept") : null;
 }
 

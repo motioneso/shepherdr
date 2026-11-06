@@ -84,6 +84,7 @@ def back_pass(s, t, report):
 def tick_store(s, report):
     """One folder's turn: Ready tasks back at work are Working again, merged tasks become done,
     auto-merges go when they can, and queued tasks start while there's room."""
+    from .restart import active_run
     for t in s.data["tasks"]:
         if t["state"] == "ready":
             back_pass(s, t, report)
@@ -102,6 +103,8 @@ def tick_store(s, report):
     n = running_count(s) if queued else 0
     budget = [3]  # other machines asked this pass, at most
     for t in queued:
+        if active_run():
+            break
         waits = bool(waiting_for(s, t))
         if not waits:
             refresh_ext(s, t, budget=budget)

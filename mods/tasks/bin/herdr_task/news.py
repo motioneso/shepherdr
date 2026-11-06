@@ -118,6 +118,12 @@ def news_pass(report, folder=None):
             mine["_init"] = True
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
+                prev = mine.get(str(t["id"]))
+                if t.get("restart_paused"):
+                    # Persist the pause across service restarts; resume gets a fresh baseline.
+                    mine[str(t["id"])] = {"restart_paused": t["restart_paused"]}
+                    outbox[:] = [x for x in outbox if x["key"] != key]
+                    continue
                 live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] if t["state"] in ("running", "ready") else []
                 v, event, stall = news_state(s, t, live)
                 # The Tasks panel reads the store, not the log: why its agent waits (its own status
@@ -131,7 +137,6 @@ def news_pass(report, folder=None):
                     s.dirty = True
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None}
                 current[key] = cur
-                prev = mine.get(str(t["id"]))
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall")}
                 # Its backup took over (takeover()): told once; on a first look, old news.
                 b = t.get("backup") or {}
@@ -139,7 +144,7 @@ def news_pass(report, folder=None):
                 if backup:
                     b["told"] = True
                     s.dirty = True
-                if first or t.get("archived") or not t.get("space"):
+                if first or (prev or {}).get("restart_paused") or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("backup", news_line(s, t, v, "backup", backup_news(t)))] if backup else []
                 # Taken back to work after it said ready (back_to_work(), busy_again()): told as it happens.

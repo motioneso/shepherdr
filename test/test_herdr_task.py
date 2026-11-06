@@ -595,6 +595,11 @@ class RestartPause(unittest.TestCase):
                                      ("queued", None, "Paused for a box restart"))
         self.assertEqual(self.agents.PAUSED, "Paused for a box restart")
 
+    def test_paused_task_line_keeps_the_reason(self):
+        from herdr_task.output import line, view
+        task = self.task(restart_paused="r1")
+        self.assertIn("Paused for a box restart", line(view(self.store, task, live=[])))
+
     def pass_news(self):
         self.clock += 10_000
         self.news.news_pass({})

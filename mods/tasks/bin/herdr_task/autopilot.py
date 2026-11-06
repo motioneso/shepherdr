@@ -281,6 +281,9 @@ def message(space, a, reasons):
 def deliver(space, a):
     """Sends the waiting wake when the space's Assistant is live and idle. Returns what happened, or
     None when it still waits."""
+    from .restart import active_run
+    if active_run():
+        return None
     p = a.get("pending")
     if not p or a.get("inflight"):
         return None

@@ -8,6 +8,14 @@ const list = (tasks, more = {}) => ({ slug: "dev-x", prefix: "X", folder: "/f", 
 const at = (task, live = [], loaded = true) => place(list([task]), task, { live, loaded, now: NOW });
 
 describe("a task's status (as herdr-task's task_status)", () => {
+  test("restart pause wins over state, attention and a blocked agent", () => {
+    for (const state of ["running", "ready", "queued", "done"]) {
+      const p = at({ id: 1, state, restart_paused: "r1", attention: "Checks failing" }, [{ address: "t1", status: "blocked" }]);
+      expect(p).toMatchObject({ section: "queued", needs: null, why: "Paused for a box restart" });
+      expect(secondLine(p, null, "Starts soon")).toBe("Paused for a box restart");
+    }
+    expect(REASONS.paused).toBe("Paused for a box restart");
+  });
   test("todo, queued and done come from the record", () => {
     for (const s of ["todo", "queued", "done"]) expect(at({ id: 1, state: s }).section).toBe(s);
   });

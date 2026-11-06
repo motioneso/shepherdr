@@ -52,11 +52,14 @@ def status_of(task, live):
 # Herdr status (working, blocked, idle/done), which agents report as always.
 STATUSES = {"todo": "To do", "queued": "Queued", "working": "Working", "needs": "Needs you",
             "ready": "Ready", "merging": "Merging", "done": "Done"}
+PAUSED = "Paused for a box restart"
 
 
 def task_status(task, live):
     """(status, needs, why): a STATUSES key; for Needs you what kind ("attention", "asks",
     "reply", "stopped") and a one-line reason. live = its running agents (hc records)."""
+    if task.get("restart_paused"):
+        return "queued", None, PAUSED
     st = task["state"]
     if st not in ("running", "ready"):
         return (st if st in STATUSES else "todo"), None, None

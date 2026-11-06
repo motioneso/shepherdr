@@ -425,6 +425,9 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     herdr.space, which Herdr gives a pane), herdr.agent, herdr.coordinator (its coordinator's tab,
     which keeps it under a restarted coordinator) and herdr.role=reviewer for a reviewer, kept
     apart from the task's agents. Returns its record."""
+    from .restart import active_run
+    if active_run():
+        raise Fail("The box is restarting. Try again after it is back.")
     key = s.key(task)
     cmd = list(resume or argv)
     if not role:
