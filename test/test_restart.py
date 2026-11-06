@@ -139,7 +139,7 @@ class Restart(unittest.TestCase):
         self.assertIsNone(restart.holdout_ping(run, 1000 + 59 * 60000))
         text = restart.holdout_ping(run, 1000 + 61 * 60000)
         self.assertIn("Project / Worker", text)
-        self.assertIn("t1", text)
+        self.assertNotIn("(t1)", text)
         self.assertIsNone(restart.holdout_ping(restart.active_run(), 1000 + 62 * 60000))
 
     def test_start_pauses_only_tasks_with_agents_in_the_run(self):
@@ -181,8 +181,8 @@ class Restart(unittest.TestCase):
     def test_poll_retries_an_ask_interrupted_by_service_failure(self):
         with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
              mock.patch.object(base, "run", side_effect=OSError("hc unavailable")):
-            with self.assertRaises(OSError):
-                restart.start(1000)
+            run = restart.start(1000)
+            self.assertNotEqual(run["agents"]["t1"]["status"], "stopped")
         run = restart.active_run()
         with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
              mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
@@ -207,6 +207,60 @@ class Restart(unittest.TestCase):
             self.assertFalse(restart.poll(run, 2000)["ready"])
         self.assertEqual(rec["status"], "running")
 
+    def test_unreadable_agent_does_not_freeze_other_agents(self):
+        run, rec = self.wind_down_run()
+        Path(rec["note"]).write_text("Resume first agent.")
+        rec.update(stopped_ms=1500, status="stopped")
+        second = restart.record_for({"address": "t2", "agent": "codex"},
+                                    {"foreground": {"pid": 20}, "created_ms": 1000})
+        second.update(asked_ms=1000, stopped_ms=1500)
+        Path(second["note"]).write_text("Resume second agent.")
+        run["agents"]["t2"] = second
+        restart.save_run(run)
+        def hc(*args):
+            if args[0] == "ls":
+                return [{"address": "t1", "agent": "codex"}, {"address": "t2", "agent": "codex"}]
+            if args[0] == "read" and args[1] == "t1":
+                return None
+            return self.screen_hc(*args)
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertEqual(restart.poll(run, 2000), {"stopped": 1, "total": 2, "ready": False})
+        self.assertNotEqual(rec["status"], "stopped")
+        self.assertEqual(second["status"], "stopped")
+        self.assertEqual(restart.active_run()["agents"]["t2"]["status"], "stopped")
+
+    def test_unreadable_new_agent_is_counted_and_snapshot_is_retried(self):
+        run, rec = self.wind_down_run()
+        rec["stopped_ms"] = 1500
+        Path(rec["note"]).write_text("Resume first agent.")
+        restart.save_run(run)
+        unavailable = True
+        def hc(*args):
+            if args[0] == "ls":
+                return [{"address": "t1", "agent": "codex"}, {"address": "t9", "agent": "codex"}]
+            if args[0] == "get" and args[1] == "t9" and unavailable:
+                return None
+            return self.screen_hc(*args)
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertEqual(restart.poll(run, 2000), {"stopped": 1, "total": 2, "ready": False})
+            sent.assert_not_called()
+            unavailable = False
+            self.assertFalse(restart.poll(run, 3000)["ready"])
+        self.assertEqual(sent.call_args.args[0][:3], ["hc", "send", "t9"])
+        self.assertNotIn("snapshot_pending", run["agents"]["t9"])
+
+    def test_blocked_agent_still_protects_background_work(self):
+        run, rec = self.wind_down_run()
+        rec.update(blocked=True, status="stopped")
+        Path(rec["note"]).write_text("Waiting on Ben.")
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=["pytest -q"]):
+            self.assertFalse(restart.poll(run, 2000)["ready"])
+        self.assertEqual(rec["status"], "running")
+
     def test_failed_screen_or_agent_list_never_counts_ready(self):
         run, rec = self.wind_down_run()
         for result in (None, {"unexpected": "output"}):
@@ -214,8 +268,7 @@ class Restart(unittest.TestCase):
                 with self.assertRaises(base.Fail):
                     restart.poll(run, 2000)
         with mock.patch.object(base, "hc_json", side_effect=lambda *a: None if a[0] == "read" else self.screen_hc(*a)):
-            with self.assertRaises(base.Fail):
-                restart.poll(run, 2000)
+            self.assertFalse(restart.poll(run, 2000)["ready"])
         self.assertNotEqual(rec["status"], "stopped")
 
     def test_mark_stopped_rejects_unknown_agent_and_no_run(self):

@@ -230,6 +230,10 @@ def _pause_tasks(run):
         data = store.read_list(path)
         if not store.is_task_list(data):
             continue
+        if not any(task.get("restart_paused") != run["id"] and
+                   any(agent.get("address") in addresses for agent in task.get("agents") or [])
+                   for task in data["tasks"]):
+            continue
         loc = {"folder": data["folder"], "kind": data.get("kind", "folder"),
                "name": data.get("name") or Path(data["folder"]).name, "common": None}
         with store.Store(loc) as tasks:
@@ -240,25 +244,39 @@ def _pause_tasks(run):
                         tasks.dirty = True
 
 
+def _unreadable(rec, now_ms):
+    rec.setdefault("unreadable_ms", now_ms)
+    if now_ms - rec.get("activity_ms", now_ms) >= 600000:
+        rec["status"] = "silent"
+    elif rec["status"] == "stopped":
+        rec["status"] = "writing"
+
+
 def _discover(run, now_ms):
     terms = base.hc_json("ls")
     if not isinstance(terms, list):
         raise Fail("Could not read the agents on this box")
     for term in agent_terms(terms):
         address = term["address"]
-        if address in run["agents"]:
+        if address in run["agents"] and not run["agents"][address].get("snapshot_pending"):
             continue
         details = base.hc_json("get", address)
-        if not isinstance(details, dict):
-            raise Fail(f"Could not read the agent at {address}")
-        rec = record_for(term, details)
-        rec["activity_ms"] = now_ms
+        pending = not isinstance(details, dict)
+        rec = record_for(term, {} if pending else details)
+        rec["activity_ms"] = run["agents"].get(address, {}).get("activity_ms", now_ms)
+        if pending:
+            rec["snapshot_pending"] = True
+            _unreadable(rec, now_ms)
         run["agents"][address] = rec
     save_run(run)
     _pause_tasks(run)
     for rec in run["agents"].values():
-        if "asked_ms" not in rec and not rec.get("blocked"):
-            ask(run, rec)
+        if "asked_ms" not in rec and not rec.get("blocked") and not rec.get("snapshot_pending"):
+            try:
+                ask(run, rec)
+            except (Fail, OSError):
+                _unreadable(rec, now_ms)
+    save_run(run)
 
 
 def start(now_ms: int) -> dict:
@@ -311,13 +329,21 @@ def poll(run: dict, now_ms: int) -> dict:
         _refresh_signals(run)
         _discover(run, now_ms)
         for rec in run["agents"].values():
-            text = _screen(rec["address"])
+            if rec.get("snapshot_pending"):
+                _unreadable(rec, now_ms)
+                continue
+            try:
+                text = _screen(rec["address"])
+                runs = busy_runs(rec["pid"], rec["started_ms"] / 1000) if rec.get("pid") else []
+            except (Fail, OSError):
+                _unreadable(rec, now_ms)
+                continue
+            rec.pop("unreadable_ms", None)
             digest = hashlib.sha256(text.encode()).hexdigest()
             if digest != rec.get("screen_hash"):
                 rec["screen_hash"] = digest
                 rec["activity_ms"] = now_ms
             rec.setdefault("activity_ms", now_ms)
-            runs = busy_runs(rec["pid"], rec["started_ms"] / 1000) if rec.get("pid") else []
             if re.search(r"\b[1-9]\d* shells? still running\b", text, re.IGNORECASE):
                 runs.append("Background shells still running")
             was_running = bool(rec.get("runs"))
@@ -348,8 +374,8 @@ def holdout_ping(run: dict, now_ms: int) -> str | None:
             return None
         run["holdout_ping_ms"] = now_ms
         save_run(run)
-        names = ", ".join(f"{rec.get('where') or rec['address']} ({rec['address']})" for rec in holdouts)
-        return f"The box is still waiting to restart after an hour. Still busy: {names}."
+        names = ", ".join(rec.get("where") or rec["address"] for rec in holdouts)
+        return f"The box is still waiting to restart after an hour. Still holding it up: {names}."
 
 
 def phone(text: str) -> None:
