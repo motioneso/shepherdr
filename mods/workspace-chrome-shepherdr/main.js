@@ -41,17 +41,17 @@ async function lastRestart() {
 }
 
 export default class WorkspaceChrome extends View {
-  // After a restart, once per finished run (an hour at most), the "Back up" screen opens by itself.
+  // After a restart, once per finished run, the "Back up" screen opens by itself.
   init(_props, cx) {
     if (props()?.footer) return;
     cx.spawn(async (cx) => {
       for (;;) {
         const last = await lastRestart();
-        if (last?.phase === "done" && last.id !== shared("restart.seen") && Date.now() - (last.done_ms ?? 0) < 3600000) {
+        if (last?.phase === "done" && last.id !== shared("restart.seen")) {
           setShared("restart.seen", last.id);
           restartScreen("restart-after", 460);
         }
-        await cx.sleep(10000);
+        await cx.sleep(5000);
       }
     });
   }

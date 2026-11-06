@@ -529,9 +529,9 @@ export async function restartCommand(verb, ...flags) {
   return r.stdout;
 }
 
-// The unfinished run plus { stopped, total, ready }, or {} with none.
+// The unfinished run plus { stopped, total, ready }, {} with none, or null when it could not be read.
 export async function restartStatus() {
-  try { return JSON.parse((await restartCommand("status", "--json")) || "{}"); } catch { return {}; }
+  try { return JSON.parse((await restartCommand("status", "--json")) || "{}"); } catch { return null; }
 }
 
 // The agents this box would ask to stop and the spaces they sit in: { agents, spaces }.

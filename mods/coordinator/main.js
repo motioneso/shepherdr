@@ -8,7 +8,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { props, theme, settings, knownAgents, closeOverlay, setShared, home, exec, readTextFile, writeTextFile, watchFolder } from "herdr";
+import { props, theme, settings, knownAgents, closeOverlay, home, exec, readTextFile, writeTextFile, watchFolder } from "herdr";
 import { terminals, inRender } from "./live.js";
 import { coordinatorIn, workersOf, entryFor, restartAgent, closeCoordinator, taskOf, switchTask,
   restartCommand, restartStatus, restartCounts, restartLast, openRestart } from "./coordinator.js";
@@ -68,19 +68,14 @@ export default class Coordinator extends View {
       this.handle = cx.focus_handle();
       this.handle.focus();
       this.run = null;
-      // Every 2 s while open. A run that has ended closes the screen; one that finished opens the After screen.
+      // Every 2 s while open. A run that has ended closes the screen (the window's header opens the After screen).
+      // A failed read keeps what was shown and tries again.
       cx.spawn(async (cx) => {
         while (!this.gone) {
           const run = await restartStatus();
           if (this.gone) return;
-          if (!run.id) {
-            const last = await restartLast();
-            closeOverlay(props().overlay);
-            if (last?.phase === "done") { setShared("restart.seen", last.id); openRestart("restart-after"); }
-            return;
-          }
-          this.run = run;
-          cx.notify();
+          if (run && !run.id) { closeOverlay(props().overlay); return; }
+          if (run) { this.run = run; cx.notify(); }
           await cx.sleep(2000);
         }
       });
