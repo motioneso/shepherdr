@@ -66,6 +66,103 @@ class Restart(unittest.TestCase):
             return {"foreground": {"pid": 10}, "created_ms": 1000}
         self.fail(f"unexpected hc call: {args}")
 
+    def test_ready_reboots_once(self):
+        run, rec = self.wind_down_run()
+        Path(rec["note"]).write_text("Continue from here.")
+        restart.mark_stopped("t1")
+
+        def reboot():
+            saved = restart.active_run()
+            self.assertEqual(saved["phase"], "rebooting")
+            self.assertEqual(saved["reboot_ms"], 2000)
+
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]), \
+             mock.patch.object(restart, "boot_ms", return_value=0, create=True), \
+             mock.patch.object(restart, "reboot", side_effect=reboot, create=True) as requested:
+            self.assertEqual(restart.step(run, 2000)["phase"], "rebooting")
+            restart.step(restart.active_run(), 7000)
+            restart.step(run, 12000)
+        requested.assert_called_once_with()
+
+    def test_after_boot_moves_to_resuming(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000)
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=3000, create=True), \
+             mock.patch.object(restart, "resume_pass", create=True) as resumed:
+            self.assertEqual(restart.step(restart.active_run(), 4000)["phase"], "resuming")
+            self.assertEqual(restart.active_run()["phase"], "resuming")
+            resumed.assert_called_once_with(run)
+            restart.step(restart.active_run(), 9000)
+            self.assertEqual(resumed.call_count, 2)
+
+    def test_refused_reboot_flags_and_pings_once(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000)
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=1000, create=True), \
+             mock.patch.object(restart, "phone") as phone:
+            restart.step(run, 121999)
+            self.assertFalse(restart.active_run().get("reboot_failed"))
+            phone.assert_not_called()
+            restart.step(run, 122000)
+            self.assertTrue(restart.active_run()["reboot_failed"])
+            restart.step(restart.active_run(), 127000)
+            phone.assert_called_once_with("The box did not restart. Open Herdr to try again or cancel.")
+
+    def test_restart_mid_wind_down_keeps_waiting(self):
+        run, _ = self.wind_down_run()
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=["pytest -q"]), \
+             mock.patch.object(restart, "reboot", create=True) as requested:
+            result = restart.step(restart.active_run(), 2000)
+        self.assertEqual(result["id"], run["id"])
+        self.assertEqual(result["phase"], "winding-down")
+        self.assertEqual(result["agents"]["t1"]["runs"], ["pytest -q"])
+        self.assertEqual(restart.active_run(), result)
+        requested.assert_not_called()
+
+    def test_cancel_messages_and_unpauses(self):
+        run, rec = self.wind_down_run()
+        run["agents"]["t2"] = dict(rec, address="t2", blocked=True)
+        restart.save_run(run)
+        loc = {"folder": str(self.tmp / "project"), "kind": "folder", "name": "project", "common": None}
+        with store.Store(loc) as tasks:
+            tasks.data["prefix"] = "TEST"
+            tasks.data["tasks"] = [{"id": 1, "restart_paused": run["id"]},
+                                   {"id": 2, "restart_paused": "another-run"}, {"id": 3}]
+            tasks.dirty = True
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+            restart.cancel()
+        sent.assert_called_once_with(["hc", "send", "t1",
+                                     "The box restart was cancelled. Carry on where you left off. "
+                                     f"Your note is at {rec['note']} if you had started stopping."])
+        with store.Store(loc, write=False) as tasks:
+            self.assertNotIn("restart_paused", tasks.data["tasks"][0])
+            self.assertEqual(tasks.data["tasks"][1]["restart_paused"], "another-run")
+            self.assertNotIn("restart_paused", tasks.data["tasks"][2])
+        saved = json.loads((restart.RESTART_DIR / run["id"] / "run.json").read_text())
+        self.assertEqual(saved["phase"], "cancelled")
+        self.assertIsNone(restart.active_run())
+
+    def test_force_reboots_without_waiting(self):
+        run, rec = self.wind_down_run()
+        rec.update(status="running", runs=["pytest -q"])
+        restart.save_run(run)
+
+        def reboot():
+            saved = restart.active_run()
+            self.assertTrue(saved["forced"])
+            self.assertEqual(saved["phase"], "rebooting")
+            self.assertEqual(saved["reboot_ms"], 5000)
+            self.assertEqual(saved["agents"]["t1"]["runs"], ["pytest -q"])
+
+        with mock.patch.object(base, "now", return_value=5000), \
+             mock.patch.object(restart, "reboot", side_effect=reboot, create=True) as requested:
+            restart.force()
+        requested.assert_called_once_with()
+
     def test_refused_send_saves_screen_and_counts_stopped(self):
         run, rec = self.wind_down_run()
         with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 1, "", "blocked")) as sent, \
