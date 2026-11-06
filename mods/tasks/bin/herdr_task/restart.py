@@ -454,7 +454,11 @@ def resume_argv(rec: dict) -> list[str]:
                        "--mcp-config", "--append-system-prompt", "--system-prompt", "--allowedTools",
                        "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--agent",
                        "--agents", "--plugin-dir", "--fallback-model", "--output-format",
-                       "--input-format", "--name", "--setting-sources", "--betas", "--debug-file"}
+                       "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
+                       "--max-turns", "--max-budget-usd", "--tools", "--permission-prompt-tool"}
+    elif agent == "opencode":
+        value_flags = {"--model", "-m", "--agent", "--port", "--hostname", "--log-level",
+                       "--prompt", "--file", "-f"}
     session_flags = {"--resume", "-r", "--session-id"} if agent == "claude-code" else {"--session", "-s"}
     if agent in ("codex", "muse"):
         session_flags = set()
@@ -486,9 +490,10 @@ def resume_argv(rec: dict) -> list[str]:
 
 def _checkpoint_resume(rec):
     run = active_run()
-    if run and rec["address"] in run["agents"]:
-        run["agents"][rec["address"]] = rec
-        save_run(run)
+    if not run or run["phase"] != "resuming" or rec["address"] not in run["agents"]:
+        raise Fail("Could not save agent restart progress")
+    run["agents"][rec["address"]] = rec
+    save_run(run)
 
 
 def resume_one(rec: dict) -> bool:
@@ -501,9 +506,16 @@ def resume_one(rec: dict) -> bool:
         return False
     try:
         if not rec.get("launch_sent"):
-            data = base.hc_json("get", rec["address"])
-            foreground = ((data or {}).get("foreground") or {}).get("name")
-            if not foreground or os.path.basename(foreground) not in base.SHELLS:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                data = base.hc_json("get", rec["address"])
+                foreground = ((data or {}).get("foreground") or {}).get("name")
+                if foreground:
+                    if os.path.basename(foreground) not in base.SHELLS:
+                        return False
+                    break
+                time.sleep(2)
+            else:
                 return False
             # A crash after this checkpoint must never type a launch into an agent.
             rec.update(status="launching", launch_sent=True)
@@ -527,6 +539,7 @@ def resume_one(rec: dict) -> bool:
                     return True
             time.sleep(2)
     except (Fail, OSError):
+        rec["status"] = "failed"
         logging.getLogger(__name__).warning("Could not resume a restart agent")
     return False
 
