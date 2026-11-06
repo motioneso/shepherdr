@@ -93,7 +93,7 @@ class Restart(unittest.TestCase):
              mock.patch.object(restart, "resume_pass", create=True) as resumed:
             self.assertEqual(restart.step(restart.active_run(), 4000)["phase"], "resuming")
             self.assertEqual(restart.active_run()["phase"], "resuming")
-            resumed.assert_called_once_with(run)
+            resumed.assert_called_once_with(restart.active_run())
             restart.step(restart.active_run(), 9000)
             self.assertEqual(resumed.call_count, 2)
 
@@ -162,6 +162,129 @@ class Restart(unittest.TestCase):
              mock.patch.object(restart, "reboot", side_effect=reboot, create=True) as requested:
             restart.force()
         requested.assert_called_once_with()
+
+    def test_retry_restarts_the_failure_timeout(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000, reboot_failed=True)
+        restart.save_run(run)
+
+        def reboot():
+            saved = restart.active_run()
+            self.assertFalse(saved.get("reboot_failed"))
+            self.assertEqual(saved["reboot_ms"], 200000)
+
+        with mock.patch.object(base, "now", return_value=200000), \
+             mock.patch.object(restart, "reboot", side_effect=reboot) as requested:
+            restart.retry()
+        requested.assert_called_once_with()
+        with mock.patch.object(restart, "boot_ms", return_value=1000), \
+             mock.patch.object(restart, "phone") as phone:
+            restart.step(run, 319999)
+            phone.assert_not_called()
+            restart.step(run, 320000)
+            phone.assert_called_once_with("The box did not restart. Open Herdr to try again or cancel.")
+
+    def test_stale_daemon_pass_cannot_undo_cancel(self):
+        run, _ = self.wind_down_run()
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            restart.cancel()
+        with mock.patch.object(restart, "reboot") as requested, \
+             mock.patch.object(restart, "phone") as phone:
+            self.assertEqual(restart.step(run, 3601000)["phase"], "cancelled")
+        self.assertIsNone(restart.active_run())
+        requested.assert_not_called()
+        phone.assert_not_called()
+
+    def test_stale_daemon_pass_cannot_repeat_force(self):
+        run, _ = self.wind_down_run()
+        with mock.patch.object(base, "now", return_value=2000), \
+             mock.patch.object(restart, "boot_ms", return_value=1000), \
+             mock.patch.object(restart, "reboot") as requested:
+            restart.force()
+            self.assertTrue(restart.step(run, 7000)["forced"])
+        requested.assert_called_once_with()
+
+    def test_cancel_continues_when_one_agent_is_unreachable(self):
+        run, rec = self.wind_down_run()
+        run["agents"]["t2"] = dict(rec, address="t2")
+        restart.save_run(run)
+        with mock.patch.object(base, "run", side_effect=[OSError("unavailable"),
+                               subprocess.CompletedProcess([], 1, "", "dialog")]) as sent, \
+             self.assertLogs(restart.__name__, level="WARNING"):
+            restart.cancel()
+        self.assertEqual([call.args[0][2] for call in sent.call_args_list], ["t1", "t2"])
+        self.assertTrue(all("--force" not in call.args[0] for call in sent.call_args_list))
+        self.assertIsNone(restart.active_run())
+
+    def test_daemon_delivers_holdout_message_once(self):
+        run, _ = self.wind_down_run()
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=["pytest -q"]), \
+             mock.patch.object(restart, "phone") as phone:
+            restart.step(run, 3601000)
+            restart.step(restart.active_run(), 3606000)
+        phone.assert_called_once_with("The box is still waiting to restart after an hour. "
+                                      "Still holding it up: Project / Worker.")
+
+    def test_boot_ms_reads_uptime(self):
+        with mock.patch.object(Path, "read_text", return_value="12.50 45.67\n") as read, \
+             mock.patch.object(restart.time, "time", return_value=1000):
+            self.assertEqual(restart.boot_ms(), 987500)
+        read.assert_called_once_with()
+
+    def test_reboot_uses_systemctl_and_survives_refusal(self):
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 1, "", "refused")) as requested, \
+             self.assertLogs(restart.__name__, level="WARNING"):
+            restart.reboot()
+        requested.assert_called_once_with(["systemctl", "reboot"])
+        with mock.patch.object(base, "run", side_effect=OSError("not installed")), \
+             self.assertLogs(restart.__name__, level="WARNING"):
+            restart.reboot()
+
+    def test_daemon_idles_and_steps_every_five_seconds(self):
+        with mock.patch.object(restart.time, "sleep", side_effect=[None, KeyboardInterrupt]) as sleep:
+            with self.assertRaises(KeyboardInterrupt):
+                restart.daemon()
+        self.assertEqual(sleep.call_args_list, [mock.call(5), mock.call(5)])
+        run, _ = self.wind_down_run()
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=["pytest -q"]), \
+             mock.patch.object(base, "now", return_value=2000), \
+             mock.patch.object(restart.time, "sleep", side_effect=KeyboardInterrupt) as sleep:
+            with self.assertRaises(KeyboardInterrupt):
+                restart.daemon()
+        sleep.assert_called_once_with(5)
+        self.assertEqual(restart.active_run()["agents"]["t1"]["runs"], ["pytest -q"])
+        self.assertEqual(restart.active_run()["id"], run["id"])
+
+    def test_daemon_keeps_waiting_after_unreadable_agent_list(self):
+        self.wind_down_run()
+        with mock.patch.object(base, "hc_json", return_value=None), \
+             mock.patch.object(restart.time, "sleep", side_effect=KeyboardInterrupt) as sleep, \
+             self.assertLogs(restart.__name__, level="WARNING"):
+            with self.assertRaises(KeyboardInterrupt):
+                restart.daemon()
+        self.assertEqual(restart.active_run()["phase"], "winding-down")
+        sleep.assert_called_once_with(5)
+
+    def test_commands_require_an_active_run_and_valid_phase(self):
+        for command in (restart.cancel, restart.force, restart.retry):
+            with self.assertRaisesRegex(base.Fail, "No restart is running"):
+                command()
+        run, _ = self.wind_down_run()
+        with self.assertRaisesRegex(base.Fail, "has not failed"):
+            restart.retry()
+        run.update(phase="resuming")
+        restart.save_run(run)
+        with self.assertRaisesRegex(base.Fail, "No restart is winding down"):
+            restart.force()
+
+    def test_resume_pass_is_a_no_op_until_step_six(self):
+        run, _ = self.wind_down_run()
+        run["phase"] = "resuming"
+        restart.save_run(run)
+        self.assertIsNone(restart.resume_pass(run))
+        self.assertEqual(restart.active_run(), run)
 
     def test_refused_send_saves_screen_and_counts_stopped(self):
         run, rec = self.wind_down_run()

@@ -326,6 +326,11 @@ def _refresh_signals(run):
 
 def poll(run: dict, now_ms: int) -> dict:
     with _run_lock():
+        saved = _read_run(run)
+        if saved["phase"] != "winding-down":
+            run.clear()
+            run.update(saved)
+            return {"stopped": 0, "total": len(run["agents"]), "ready": False}
         _refresh_signals(run)
         _discover(run, now_ms)
         for rec in run["agents"].values():
@@ -368,6 +373,8 @@ def poll(run: dict, now_ms: int) -> dict:
 
 def holdout_ping(run: dict, now_ms: int) -> str | None:
     with _run_lock():
+        if _read_run(run)["phase"] != "winding-down":
+            return None
         _refresh_signals(run)
         holdouts = [rec for rec in run["agents"].values() if rec["status"] != "stopped"]
         if not holdouts or run.get("holdout_ping_ms") is not None or now_ms - run["started_ms"] < 3600000:
@@ -397,3 +404,135 @@ def phone(text: str) -> None:
     except Exception:
         # Exception text can contain the token-bearing URL.
         logging.getLogger(__name__).warning("Could not send the restart phone message")
+
+
+REBOOT = ["systemctl", "reboot"]
+CANCEL = ("The box restart was cancelled. Carry on where you left off. Your note is at {note} if you "
+          "had started stopping.")
+
+
+def _read_run(run):
+    return json.loads((RESTART_DIR / run["id"] / "run.json").read_text())
+
+
+def boot_ms() -> int:
+    uptime_s = float(Path("/proc/uptime").read_text().split()[0])
+    return int((time.time() - uptime_s) * 1000)
+
+
+def reboot() -> None:
+    # Persist the request before calling this; a refusal is recovered by step().
+    try:
+        result = base.run(REBOOT)
+        if result.returncode:
+            logging.getLogger(__name__).warning("The box restart request was refused")
+    except (Fail, OSError):
+        logging.getLogger(__name__).warning("Could not request the box restart")
+
+
+def resume_pass(run: dict) -> None:
+    """Task 6 supplies agent relaunching; keep recovery in resuming until then."""
+    pass
+
+
+def step(run: dict, now_ms: int) -> dict:
+    ready = False
+    if run["phase"] == "winding-down":
+        ready = poll(run, now_ms)["ready"]
+        if not ready:
+            message = holdout_ping(run, now_ms)
+            if message:
+                phone(message)
+    with _run_lock():
+        # Cancel, force, retry, or another daemon pass may have changed the phase.
+        saved = _read_run(run)
+        run.clear()
+        run.update(saved)
+        if run["phase"] == "winding-down" and ready:
+            run.update(phase="rebooting", reboot_ms=now_ms)
+            save_run(run)
+            reboot()
+        elif run["phase"] == "rebooting":
+            if boot_ms() > run["reboot_ms"]:
+                run["phase"] = "resuming"
+                save_run(run)
+                resume_pass(run)
+            elif now_ms - run["reboot_ms"] >= 120000 and not run.get("reboot_failed"):
+                run["reboot_failed"] = True
+                save_run(run)
+                phone("The box did not restart. Open Herdr to try again or cancel.")
+        elif run["phase"] == "resuming":
+            resume_pass(run)
+    return run
+
+
+def unpause_tasks(run: dict) -> None:
+    for path in store.store_files():
+        data = store.read_list(path)
+        if not store.is_task_list(data) or not any(task.get("restart_paused") == run["id"]
+                                                  for task in data["tasks"]):
+            continue
+        loc = {"folder": data["folder"], "kind": data.get("kind", "folder"),
+               "name": data.get("name") or Path(data["folder"]).name, "common": None}
+        with store.Store(loc) as tasks:
+            for task in tasks.data["tasks"]:
+                if task.get("restart_paused") == run["id"]:
+                    del task["restart_paused"]
+                    tasks.dirty = True
+
+
+def _require_run():
+    run = active_run()
+    if run is None:
+        raise Fail("No restart is running")
+    return run
+
+
+def cancel() -> None:
+    RESTART_DIR.mkdir(parents=True, exist_ok=True)
+    with _run_lock():
+        run = _require_run()
+        for rec in run["agents"].values():
+            if rec.get("blocked"):
+                continue
+            try:
+                base.run(["hc", "send", rec["address"], CANCEL.format(**rec)])
+            except (Fail, OSError):
+                logging.getLogger(__name__).warning("Could not send a restart cancellation")
+        unpause_tasks(run)
+        run["phase"] = "cancelled"
+        save_run(run)
+
+
+def force() -> None:
+    RESTART_DIR.mkdir(parents=True, exist_ok=True)
+    with _run_lock():
+        run = _require_run()
+        if run["phase"] != "winding-down":
+            raise Fail("No restart is winding down")
+        run.update(forced=True, phase="rebooting", reboot_ms=base.now())
+        save_run(run)
+        reboot()
+
+
+def retry() -> None:
+    RESTART_DIR.mkdir(parents=True, exist_ok=True)
+    with _run_lock():
+        run = _require_run()
+        if run["phase"] != "rebooting" or not run.get("reboot_failed"):
+            raise Fail("The box restart has not failed")
+        run.pop("reboot_failed", None)
+        run["reboot_ms"] = base.now()
+        save_run(run)
+        reboot()
+
+
+def daemon() -> None:
+    while True:
+        try:
+            run = active_run()
+            if run is not None:
+                step(run, base.now())
+        except (Fail, OSError, ValueError):
+            logging.getLogger(__name__).warning("Could not advance the box restart")
+        time.sleep(5)
