@@ -139,7 +139,7 @@ function Wait() {
   const failed = run?.phase === 'rebooting' && run.reboot_failed
   const winding = !run || run.phase === 'winding-down'
   const order: Record<string, number> = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 }
-  const rows = Object.values(run?.agents ?? {}).sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), winding ? windText(r) : r.status === 'held' ? WORDS.held : r.status === 'back' ? WORDS.back : r.status === 'failed' ? WORDS.failed : WORDS.resuming, r.status === 'stopped'])
+  const rows = Object.values(run?.agents ?? {}).filter((r) => winding || r.status === 'held').sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), winding ? windText(r) : WORDS.held, r.status === 'stopped'])
   const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
   const cancel = () => go('cancel', () => show(null))
   const close = () => { dismissed = run?.id ?? true; show(null) }

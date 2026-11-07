@@ -274,8 +274,8 @@ export default class Coordinator extends View {
     const winding = !run || run.phase === "winding-down";
     const recs = Object.values(run?.agents ?? {});
     const order = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 };
-    const rows = [...recs].sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2))
-      .map((r) => [label(r), winding ? windText(r) : r.status === "held" ? RESTART.held : r.status === "back" ? RESTART.back : r.status === "failed" ? RESTART.failed : RESTART.resuming, r.status === "stopped"]);
+    const rows = recs.filter((r) => winding || r.status === "held").sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2))
+      .map((r) => [label(r), winding ? windText(r) : RESTART.held, r.status === "stopped"]);
     const title = failed ? RESTART.rebootFailed : !run ? RESTART.waiting(0, 0) : winding ? RESTART.waiting(run.stopped, run.total)
       : run.phase === "rebooting" ? RESTART.rebooting : RESTART.resuming;
     const cancel = (cx) => this.restartDo(cx, "cancel", () => closeOverlay(props().overlay));

@@ -103,12 +103,18 @@ const refresh = async () => {
   await act(async () => polling.forEach((t) => t.tick()))
 }
 
-test('held agents show Waiting on you during resuming', async () => {
-  run = { ...run, phase: 'resuming', agents: { t1: { address: 't1', where: 'Project / Agent', status: 'held' } } }
+test('resuming shows Waiting on you for held agents without adding other rows', async () => {
+  run = { ...run, phase: 'resuming', agents: {
+    t1: { address: 't1', where: 'Project / Agent', status: 'held' },
+    t2: { address: 't2', where: 'Already resumed', status: 'back' },
+    t3: { address: 't3', where: 'Still launching', status: 'launching' },
+  } }
   await mount()
   expect(dialog()?.textContent).toContain('Waking the agents from their notes')
   expect(dialog()?.textContent).toContain('Project · Agent')
   expect(dialog()?.textContent).toContain('Waiting on you')
+  expect(dialog()?.textContent).not.toContain('Already resumed')
+  expect(dialog()?.textContent).not.toContain('Still launching')
 })
 
 test('held agents show Waiting on you after the run finishes', async () => {
