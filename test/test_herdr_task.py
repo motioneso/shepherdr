@@ -807,6 +807,133 @@ class RestartPause(unittest.TestCase):
         self.assertIn('event="ready"', self.sent.call_args.args[1])
 
 
+class BoardNews(unittest.TestCase):
+    """News for the Assistant: asides are told to it, never shown as Needs you, each reason once."""
+
+    setUp0 = RestartPause.setUp
+    task = RestartPause.task
+    pass_news = RestartPause.pass_news
+
+    def setUp(self):
+        self.setUp0()
+        self.enterContext(self.mock.patch.object(self.agents, "now", lambda: self.clock))
+        self.assistant = "assistant"
+        self.enterContext(self.mock.patch.object(self.news, "coordinator_in", lambda *a: self.assistant))
+        self.working = [{"address": "t1", "agent": "claude", "status": "working"}]
+        self.idle = [{"address": "t1", "agent": "claude", "status": "idle"}]
+
+    def lines(self):
+        return [x for c in self.sent.call_args_list for x in c.args[1].split("\n")]
+
+    def settle(self, n=2):
+        for _ in range(n):
+            self.pass_news()
+
+    def test_idle_tells_assistant_not_person(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = self.idle
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="idle"', lines[0])
+        self.assertIn("went idle", lines[0])
+        from herdr_task.output import view
+        v = view(self.store, task, live=self.live)
+        self.assertEqual((v["status"], v["aside"]), ("working", "idle"))
+
+    def test_failed_event_kept_for_stopped(self):
+        self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = []
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="failed"', lines[0])
+
+    def test_attention_event(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["attention"] = "Checks failing"
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="attention"', lines[0])
+        self.assertIn("needs a look: Checks failing", lines[0])
+
+    def test_bg_grace_silences_idle(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = self.idle
+        task["bg_busy"] = self.clock - 5 * 60000
+        self.pass_news()  # 5 min old when it flips; settled passes follow
+        self.sent.assert_not_called()
+        task["bg_busy"] = self.clock - 11 * 60000
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="idle"', lines[0])
+
+    def test_told_once(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = self.idle
+        self.settle(5)
+        self.assertEqual(len(self.lines()), 1)
+        self.live = self.working
+        self.settle()
+        self.live = self.idle
+        self.settle(3)
+        self.assertEqual(len(self.lines()), 1)  # same reason after flipping back: still told once
+        task["state"] = "ready"
+        self.live = []
+        self.settle()
+        task["state"] = "running"
+        self.live = self.idle
+        self.settle(3)
+        self.assertEqual(len([x for x in self.lines() if 'event="idle"' in x]), 2)
+
+    def test_no_assistant_stamps_and_falls_back(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.assistant = None
+        self.live = self.idle
+        self.pass_news()
+        self.assertIs(task.get("no_assistant"), True)
+        from herdr_task.output import view
+        self.assertEqual(view(self.store, task, live=self.live)["status"], "needs")
+        self.assistant = "assistant"
+        self.pass_news()
+        self.assertNotIn("no_assistant", task)
+
+    def test_upgrade_first_pass_tells_nothing(self):
+        self.task()
+        self.live = self.idle
+        with open(self.news.NEWS, "w") as f:
+            json.dump({"seen": {self.store.slug: {"_init": True, "7": {"status": "working"}}}, "outbox": [], "quiet": {}}, f)
+        state = self.pass_news()
+        self.sent.assert_not_called()
+        self.assertEqual(state["v"], 2)
+        self.settle()
+        self.sent.assert_not_called()  # told for that reason already
+
+    def test_question_is_needs_you_event(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["question"] = {"text": "Ship to prod?", "at": self.clock, "turns": {"t1": 9}}
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="needs-you"', lines[0])
+
+
 class BackgroundRuns(unittest.TestCase):
     """run_busy() reads a hand-built process table: {pid: (ppid, name, cwd)}. Pid 100 is the agent."""
 

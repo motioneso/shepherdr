@@ -25,7 +25,7 @@ export const CUSTOM = "Custom…";
 export const CUSTOM_PLACEHOLDER = "Every 2 hours on weekdays";
 export const CUSTOM_HINT = "Like \"every 2 hours on weekdays from 8:00 to 18:00\". Saved when you leave the box.";
 // The task events that wake it (herdr-task's EVENTS, in its order).
-export const EVENTS = [["added", "Added"], ["ready", "Ready"], ["failed", "Failed"], ["needs-you", "Needs you"], ["merged", "Merged"], ["stalled", "Stalled"]];
+export const EVENTS = [["added", "Added"], ["ready", "Ready"], ["failed", "Failed"], ["needs-you", "Needs you"], ["idle", "Idle"], ["attention", "Needs a look"], ["merged", "Merged"], ["stalled", "Stalled"]];
 
 // The heartbeat box: saved a moment after typing stops, and on leaving it; "Saved" shows dim for a moment after.
 export const SAVED = "Saved";

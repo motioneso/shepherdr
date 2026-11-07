@@ -11,7 +11,7 @@ import time
 
 from .base import ENTRY, Fail, hc_json, now, STORE
 from .settings import bare, settings_for, worker_argv, worktrees_on
-from .agents import agent_running, live_agents, starting, status_of, task_status
+from .agents import agent_running, live_agents, starting, status_aside, status_of
 from .sessions import session_of
 from .launch import default_space
 from .store import locate, open_store, read_list, Store, store_files
@@ -34,9 +34,10 @@ from .takeover import cli_check_pass
 # herdr-core as herdr-automations) fires them, also while Herdr's window is closed.
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-EVENTS = ["added", "ready", "failed", "needs-you", "merged", "stalled"]
+EVENTS = ["added", "ready", "failed", "needs-you", "idle", "attention", "merged", "stalled"]
 EVENT_WORDS = {"added": "a task is added", "ready": "a task is ready", "failed": "a task fails",
-               "needs-you": "a task needs the person", "merged": "a task is merged", "stalled": "a task stalls"}
+               "needs-you": "a task needs the person", "idle": "a task's agent goes idle",
+               "attention": "a task needs a look", "merged": "a task is merged", "stalled": "a task stalls"}
 STALL_MS = 30 * 60000
 HOW = ('Write times like "weekdays 9:00", "daily 9:00,17:30", "mon,thu 8:15", "every 30 minutes", '
        '"every 2 hours on weekdays from 8:00 to 18:00", "hourly" or "once 2026-11-05 9:00" (this machine\'s time zone).')
@@ -349,8 +350,8 @@ def events_in(s, seen):
         live = [k for k in live_agents(s.key(t))] if t["state"] in ("running", "ready") else []
         working_ones = [k for k in live if agent_running(k)]
         status = status_of(t, working_ones) if t["state"] == "running" else t["state"]
-        needs = task_status(t, working_ones)[1]
-        cur = {"state": t["state"], "status": status, "needs": needs, "attention": t.get("attention"),
+        _, needs, _, aside = status_aside(t, working_ones)
+        cur = {"state": t["state"], "status": status, "needs": needs, "aside": aside, "attention": t.get("attention"),
                "quiet": (prev or {}).get("quiet"), "stalled": (prev or {}).get("stalled")}
         # Quiet since: a running task whose agents aren't working.
         cur["quiet"] = None if status in ("working",) or t["state"] != "running" else (cur["quiet"] or now())
@@ -365,8 +366,13 @@ def events_in(s, seen):
             if t.get("attention") and t.get("attention") != prev.get("attention"):
                 out.append(("failed", t))
             # Needs you: its agent asks something, or waits for a reply (the status people see).
-            if needs in ("asks", "reply") and prev.get("needs") not in ("asks", "reply"):
+            if needs in ("asks", "question", "reply") and prev.get("needs") not in ("asks", "question", "reply"):
                 out.append(("needs-you", t))
+            # The Assistant's stops: its agent went idle, or Herdr found something to look at.
+            if aside == "idle" and prev.get("aside") != "idle":
+                out.append(("idle", t))
+            if aside == "attention" and prev.get("aside") != "attention":
+                out.append(("attention", t))
             stalled = t["state"] == "running" and ((status == "stopped" and not starting(t)) or (cur["quiet"] and now() - cur["quiet"] >= STALL_MS))
             if stalled and not prev.get("stalled"):
                 out.append(("stalled", t))
