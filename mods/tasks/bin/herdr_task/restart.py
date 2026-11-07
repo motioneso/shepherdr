@@ -71,7 +71,8 @@ def new_run(now_ms: int, **fields) -> dict:
 
 
 def agent_terms(ls: list[dict]) -> list[dict]:
-    return [term for term in ls if term.get("agent") in AGENTS and term.get("name") != "herdr-automations"]
+    return [term for term in ls if "/" not in term.get("address", "/")
+            and term.get("agent") in AGENTS and term.get("name") != "herdr-automations"]
 
 
 def busy_runs(pid: int, cli_started_s: float, procs: list[dict] | None = None) -> list[str]:

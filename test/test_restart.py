@@ -924,6 +924,10 @@ class Restart(unittest.TestCase):
               {"address": "t3", "agent": "python3", "name": "herdr-automations"}, {"address": "t4", "agent": "codex"}]
         self.assertEqual([t["address"] for t in restart.agent_terms(ls)], ["t1", "t4"])
 
+    def test_agent_terms_excludes_other_machines(self):
+        ls = [{"address": "t1", "agent": "codex"}, {"address": "vm-a/t3", "agent": "codex"}]
+        self.assertEqual([t["address"] for t in restart.agent_terms(ls)], ["t1"])
+
     def test_helper_started_with_cli_is_ignored(self):
         procs = [{"pid": 10, "ppid": 1, "start_s": 1000, "argv": ["claude"]},
                  {"pid": 11, "ppid": 10, "start_s": 1005, "argv": ["node", "mcp-server"]},
@@ -1259,6 +1263,29 @@ invalid row
              mock.patch.object(restart, "resume_pass") as resumed:
             self.assertEqual(restart.step(restart.active_run(), 4000)["phase"], "resuming")
         resumed.assert_called_once()
+
+
+class RestartCounts(unittest.TestCase):
+    def test_window_counts_exclude_other_machines(self):
+        script = r'''
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+const source = readFileSync("lib/coordinator.js", "utf8")
+  .replace(/^import .*;$/gm, "").replace(/^export /gm, "");
+const exec = async (cmd, args) => {
+  assert.equal(cmd, "hc");
+  assert.deepEqual(args, ["ls", "--json"]);
+  return { stdout: JSON.stringify({ terminals: [
+    { address: "t1", agent: "codex", where: "Local / Worker" },
+    { address: "vm-a/t3", agent: "codex", where: "Remote / Worker" },
+  ] }) };
+};
+const counts = await new Function("exec", source + "\nreturn restartCounts();")(exec);
+console.log(JSON.stringify(counts));
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                                capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(json.loads(result.stdout), {"agents": 1, "spaces": 1})
 
 
 if __name__ == "__main__":

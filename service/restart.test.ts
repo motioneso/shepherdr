@@ -57,10 +57,18 @@ test("last gives the newest finished run, and {} with none", async () => {
 
 test("counts only agents, not shells or the automations terminal", async () => {
   const ls = [
-    { agent: "claude-code", where: "Ranger / a" }, { agent: "codex", where: "Ranger / b" }, { agent: "opencode", where: "Jarv1s / c" },
-    { agent: "shell", where: "Ranger / d" }, { agent: "claude-code", name: "herdr-automations", where: "Jarv1s / e" },
+    { address: "t1", agent: "claude-code", where: "Ranger / a" }, { address: "t2", agent: "codex", where: "Ranger / b" }, { address: "t3", agent: "opencode", where: "Jarv1s / c" },
+    { address: "t4", agent: "shell", where: "Ranger / d" }, { address: "t5", agent: "claude-code", name: "herdr-automations", where: "Jarv1s / e" },
   ];
   const f = fake(JSON.stringify(ls));
   expect(await boxRestart("counts", { run: f.run, dir: empty() })).toEqual({ agents: 3, spaces: 2 });
   expect(f.calls[0].slice(1)).toEqual(["ls", "--json"]);
+});
+
+test("counts only this machine's agents and spaces", async () => {
+  const f = fake(JSON.stringify({ terminals: [
+    { address: "t1", agent: "codex", where: "Local / Worker" },
+    { address: "vm-a/t3", agent: "codex", where: "Remote / Worker" },
+  ] }));
+  expect(await boxRestart("counts", { run: f.run })).toEqual({ agents: 1, spaces: 1 });
 });

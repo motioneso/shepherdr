@@ -35,6 +35,6 @@ async function counts(io: RestartIO) {
   const r = await io.run([process.env.SHEPHERDR_HC || "hc", "ls", "--json"]);
   let list: any[] = [];
   try { const d = JSON.parse(r.stdout || "[]"); list = Array.isArray(d) ? d : d.terminals ?? []; } catch {}
-  const mine = list.filter((x) => AGENTS.has(x.agent) && x.name !== "herdr-automations");
+  const mine = list.filter((x) => !String(x.address ?? "/").includes("/") && AGENTS.has(x.agent) && x.name !== "herdr-automations");
   return { agents: mine.length, spaces: new Set(mine.map((x) => String(x.where ?? "").split(" / ")[0])).size };
 }

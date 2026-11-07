@@ -539,7 +539,7 @@ export async function restartCounts() {
   const r = await exec("hc", ["ls", "--json"]).catch(() => ({ stdout: "" }));
   let list = [];
   try { const d = JSON.parse(r.stdout || "[]"); list = Array.isArray(d) ? d : d.terminals ?? []; } catch { /* none */ }
-  const mine = list.filter((x) => RESTART_AGENTS.has(x.agent) && x.name !== "herdr-automations");
+  const mine = list.filter((x) => !String(x.address ?? "/").includes("/") && RESTART_AGENTS.has(x.agent) && x.name !== "herdr-automations");
   return { agents: mine.length, spaces: new Set(mine.map((x) => String(x.where ?? "").split(" / ")[0])).size };
 }
 
