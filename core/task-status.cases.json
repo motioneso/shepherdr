@@ -162,6 +162,35 @@
    }
   },
   {
+   "name": "question_unrecorded_idle_agent_does_not_answer",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "assistant": true,
+    "question": {
+     "text": "Ship to prod?",
+     "at": 1799999999000,
+     "turns": {
+      "t1": 5
+     }
+    }
+   },
+   "live": [
+    {
+     "address": "t2",
+     "status": "idle",
+     "role": "worker",
+     "turn": 1
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "question",
+    "aside": null
+   }
+  },
+  {
    "name": "idle_goes_aside",
    "task": {
     "id": 1,

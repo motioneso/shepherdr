@@ -69,7 +69,7 @@ export function questionAnswered(task, live) {
   return live.some((a) => {
     if (a.role === "reviewer") return false;
     const turn = a.turn ?? 0, from = seen[a.address] ?? 0;
-    return (a.status === "working" && turn >= from) || turn > from;
+    return (a.status === "working" && turn >= from) || (a.address in seen && turn > from);
   });
 }
 
