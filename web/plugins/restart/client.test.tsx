@@ -29,6 +29,7 @@ let verbs: string[] = []
 let requests: { verb: string; machine?: string | null }[] = []
 let setUI: typeof import('@client/kernel.ts').setUI
 let statusError: string | undefined
+let beforeStart: (() => void) | undefined
 let beforeStatus: (() => Promise<void>) | undefined
 const intervals = new Map<number, { tick: () => void; ms: number }>()
 let timerId = 0
@@ -54,7 +55,7 @@ beforeAll(async () => {
     verbs.push(verb)
     requests.push({ verb, machine })
     if (verb === 'status') { await beforeStatus?.(); return statusError ? Response.json({ error: statusError }, { status: 400 }) : Response.json(run) }
-    if (verb === 'start') { run = { id: `started-${sequence}`, phase: 'winding-down' }; return Response.json({ ok: true }) }
+    if (verb === 'start') { beforeStart?.(); run = { id: `started-${sequence}`, phase: 'winding-down' }; return Response.json({ ok: true }) }
     if (verb === 'force' || verb === 'retry') return Response.json({ ok: true })
     if (verb === 'counts') return Response.json({ agents: 1, spaces: 1 })
     if (verb === 'cancel') { run = {}; return Response.json({ ok: true }) }
@@ -76,6 +77,7 @@ beforeEach(() => {
   verbs = []
   requests = []
   statusError = undefined
+  beforeStart = undefined
   setUI({ place: 'local-space' })
   beforeStatus = undefined
   lastRun = {}
@@ -320,4 +322,27 @@ test('a dismissed run cancelled elsewhere releases its machine for later polling
   await refresh()
   expect(requests.length).toBeGreaterThan(0)
   expect(requests.every((r) => r.machine === 'vm-b')).toBe(true)
+})
+
+test('a new press on another space chooses that machine after dismissing a run', async () => {
+  await move('vm-a/project')
+  await mount()
+  await act(async () => browser.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape' })))
+  await move('vm-b/other')
+  run = {}
+  requests = []
+  await clickButton('Restart the box')
+  expect(dialog()?.textContent).toContain('Restart vm-b?')
+  expect(requests.every((r) => r.machine === 'vm-b')).toBe(true)
+})
+
+test('the target is saved before Start is dispatched, even if its reply is lost', async () => {
+  run = {}
+  await move('vm-a/project')
+  await mount()
+  await clickButton('Restart the box')
+  let savedAtDispatch: string | null = null
+  beforeStart = () => { savedAtDispatch = localStorage.getItem('shepherdr.restart.machine') }
+  await clickButton('Start wind-down')
+  expect(JSON.parse(savedAtDispatch!)).toEqual({ machine: 'vm-a' })
 })

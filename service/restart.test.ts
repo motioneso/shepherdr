@@ -123,3 +123,7 @@ test("the action uses the existing machine.exec path for remote restart work", a
   expect(calls[0].params.argv).toEqual(["herdr-task", "restart", "status", "--json"]);
   expect(calls.at(-1)!.params.argv.slice(0, 2)).toEqual(["sh", "-c"]);
 });
+
+test("malformed remote status is an unreadable run rather than an ended run", async () => {
+  await expect(boxRestart("status", { run: fake("not json").run }, "vm-a")).rejects.toThrow();
+});

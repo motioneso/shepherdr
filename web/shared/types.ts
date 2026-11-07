@@ -1251,7 +1251,7 @@ export type Action =
       Settings say for its role); save: as its space's Settings for its role too */
   /** speed: normal or fast, '' for the CLI's own; left out keeps what it was started on. It lasts as long as this chat, and save leaves it out of Settings. */
   | { type: 'restart'; chat: string; kind?: string; model?: string; effort?: string; speed?: string; save?: boolean }
-  /** the restart button, on the machine the page is served from: status and last read, the rest act */
+  /** the restart button, on its pinned space's machine (null: the service's own): status and last read, the rest act */
   | { type: 'box-restart'; machine: string | null; verb: 'status' | 'last' | 'counts' | 'start' | 'cancel' | 'force' | 'retry' }
   /** mark a task done with nothing merged (shepherdr task close); refused (held) while it holds unmerged work, unless force */
   | { type: 'close'; chat: string; force?: boolean }

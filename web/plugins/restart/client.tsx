@@ -95,8 +95,9 @@ function useDo(setNote: (s: string) => void, machine: Machine) {
   return useCallback(async (verb: Parameters<typeof call>[0], then?: () => void) => {
     setNote('')
     try {
-      await call(verb, machine)
+      // Persist before dispatch: the box may reboot before the response reaches this page.
       if (verb === 'start') pin(machine, true)
+      await call(verb, machine)
       then?.()
     } catch (e) {
       setNote((e as Error).message)
@@ -262,7 +263,7 @@ function Screens() {
 function RestartButton() {
   return (
     <FootButton aria-label="Restart the box" onClick={() => {
-      pin(chosen(getState().ui.place))
+      pin(machineOf(getState().ui.place))
       show('confirm')
     }}>
       <RestartIcon className="size-4 shrink-0 text-fg3 coarse:text-fg2 phone:size-5 phone:text-fg2" />

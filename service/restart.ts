@@ -29,7 +29,7 @@ export async function boxRestart(verb: unknown, io: RestartIO, machine: unknown 
     throw new Error(message || "The restart command failed.");
   }
   if (verb !== "status") return { ok: true };
-  try { return JSON.parse(r.stdout || "{}"); } catch { return {}; }
+  return JSON.parse(r.stdout);
 }
 
 function newest(dir: string): Record<string, unknown> {
