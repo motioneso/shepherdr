@@ -100,8 +100,8 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   // kept on the task by its scheduler (task.waits), else the standard reason.
   if (states.includes("blocked")) need("asks", task.question?.text ? fit(task.question.text) : task.waits ?? REASONS.question);
   else if (task.question && !questionAnswered(task, live)) need("question", fit(task.question.text) || REASONS.flagged);
-  else if (task.attention) toAssistant("attention", task.attention, "attention");
   else if (retry?.over && retry.reason === REASONS.signedOut) need("provider", retry.reason);
+  else if (task.attention) toAssistant("attention", task.attention, "attention");
   else if (retry?.over) toAssistant("provider", retry.reason, "provider");
   else if (retry) { section = "working"; why = retryLine(retry, now); }
   // Back at work after it said ready: no Accept until it says ready again.

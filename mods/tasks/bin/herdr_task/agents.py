@@ -98,17 +98,16 @@ def status_aside(task, live):
         return "needs", "asks", (fit(q["text"]) if q and q.get("text") else REASONS["question"]), None
     if q and not question_answered(task, live):
         return "needs", "question", fit(q.get("text") or "") or REASONS["flagged"], None
+    # Cut off by its provider (retry_pass): still Working while Herdr waits to tell it to carry on;
+    # an aside once the tries are used up, Needs you only when signed out (which outranks attention).
+    r = task.get("retry") if st == "running" else None
+    r = r if r and any(k.get("address") == r.get("address") for k in live) else None
+    if r and r.get("over") and r.get("reason") == REASONS["signed_out"]:
+        return "needs", "provider", r.get("reason"), None
     if task.get("attention"):
         return aside("attention", task["attention"], "attention")
-    # Cut off by its provider (retry_pass): still Working while Herdr waits to tell it to carry on;
-    # an aside once the tries are used up, Needs you only when signed out.
-    r = task.get("retry") if st == "running" else None
-    if r and any(k.get("address") == r.get("address") for k in live):
-        if r.get("over"):
-            if r.get("reason") == REASONS["signed_out"]:
-                return "needs", "provider", r.get("reason"), None
-            return aside("provider", r.get("reason"), "provider")
-        return "working", None, retry_line(r), None
+    if r:
+        return aside("provider", r.get("reason"), "provider") if r.get("over") else ("working", None, retry_line(r), None)
     if busy_again(task, live):
         return "working", None, WORKING_AGAIN, None
     if st == "ready":

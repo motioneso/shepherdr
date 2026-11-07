@@ -233,6 +233,32 @@
    }
   },
   {
+   "name": "signed_out_outranks_attention",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "attention": "Checks failed",
+    "retry": {
+     "address": "t1",
+     "over": true,
+     "reason": "Signed out"
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "provider",
+    "aside": null
+   }
+  },
+  {
    "name": "bg_busy_working",
    "task": {
     "id": 1,

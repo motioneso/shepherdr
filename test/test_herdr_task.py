@@ -302,6 +302,22 @@ class TaskStatusCases(unittest.TestCase):
         self.assertFalse(agents.question_answered(t, live))
 
 
+class FlaggedQuestionView(unittest.TestCase):
+    def test_view_keeps_the_flagged_words_over_progress(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        import herdr_task.output as output
+        task = {"id": 1, "state": "running", "started": 1, "progress": {"text": "Building tests"},
+                "question": {"text": "Ship to prod?", "turns": {"t1": 3}}}
+        live = [{"address": "t1", "agent": "claude", "status": {"state": "blocked"}}]
+        store = mock.Mock()
+        store.loc, store.prefix, store.write = {"folder": "/x"}, "T", False
+        with mock.patch.object(agents, "turn_began", return_value=0), \
+                mock.patch.object(output, "waiting_for", return_value=[]), mock.patch.object(output, "waiting_ext", return_value=None), \
+                mock.patch.object(output, "agent_running", return_value=True):
+            self.assertEqual(output.view(store, task, live)["why"], "Ship to prod?")
+
+
 class BackToWork(unittest.TestCase):
     """A Ready task that goes back to work is Working again (busy_again(), back_to_work()), and
     Accept retries a merge that failed once. In memory: hc, git and gh are never run."""
