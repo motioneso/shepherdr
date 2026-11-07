@@ -23,6 +23,7 @@ let Screens: FC
 let Button: FC
 let createRoot: typeof import('react-dom/client').createRoot
 let run: Record<string, unknown>
+let lastRun: Record<string, unknown>
 let sequence = 0
 let verbs: string[] = []
 let beforeStatus: (() => Promise<void>) | undefined
@@ -51,7 +52,7 @@ beforeAll(async () => {
     if (verb === 'status') { await beforeStatus?.(); return Response.json(run) }
     if (verb === 'counts') return Response.json({ agents: 1, spaces: 1 })
     if (verb === 'cancel') { run = {}; return Response.json({ ok: true }) }
-    if (verb === 'last') return Response.json({})
+    if (verb === 'last') return Response.json(lastRun)
     throw new Error(`Unexpected restart command: ${verb}`)
   }, { preconnect: globalThis.fetch.preconnect }))
   restoreMocks = [() => http.mockRestore(), () => clear.mockRestore(), () => timers.mockRestore()]
@@ -66,6 +67,7 @@ beforeAll(async () => {
 beforeEach(() => {
   verbs = []
   beforeStatus = undefined
+  lastRun = {}
   run = { id: `run-${++sequence}`, phase: 'winding-down', stopped: 0, total: 1,
     agents: { t1: { address: 't1', where: 'Project / Agent', status: 'writing' } } }
   browser.document.body.innerHTML = '<div id="root"></div>'
@@ -100,6 +102,24 @@ const refresh = async () => {
   expect(polling.length).toBeGreaterThan(0)
   await act(async () => polling.forEach((t) => t.tick()))
 }
+
+test('held agents show Waiting on you during resuming', async () => {
+  run = { ...run, phase: 'resuming', agents: { t1: { address: 't1', where: 'Project / Agent', status: 'held' } } }
+  await mount()
+  expect(dialog()?.textContent).toContain('Waking the agents from their notes')
+  expect(dialog()?.textContent).toContain('Project · Agent')
+  expect(dialog()?.textContent).toContain('Waiting on you')
+})
+
+test('held agents show Waiting on you after the run finishes', async () => {
+  lastRun = { ...run, phase: 'done', done_ms: 610001, agents: { t1: { address: 't1', where: 'Project / Agent', status: 'held' } } }
+  run = {}
+  await mount()
+  expect(dialog()?.textContent).toContain('Back up at')
+  expect(dialog()?.textContent).toContain('Project · Agent')
+  expect(dialog()?.textContent).toContain('Waiting on you')
+  expect(dialog()?.textContent).not.toContain('Did not come back')
+})
 
 for (const failed of [false, true]) {
   for (const close of ['shade', 'Escape']) {

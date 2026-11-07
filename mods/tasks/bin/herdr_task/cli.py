@@ -391,7 +391,7 @@ def main():
     c = cmd("restart", cmd_restart, "wind down this machine's agents, restart the box and resume them", id=False)
     c.add_argument("restart", choices=("start", "status", "stopped", "cancel", "force", "retry", "daemon"))
     c.add_argument("address", nargs="?", help="the agent terminal for stopped")
-    c.add_argument("--only", help="start: wind down only these terminals (comma list), for a check")
+    c.add_argument("--only", help="start: wind down only these terminals (comma list), for a check; needs --dry-reboot")
     c.add_argument("--dry-reboot", action="store_true",
                    help="start: quit the --only agents instead of restarting the box, then resume them")
     c = sub.add_parser("_allow")  # Codex's PermissionRequest hook (own_argv)

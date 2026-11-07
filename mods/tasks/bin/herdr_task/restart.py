@@ -294,6 +294,8 @@ def start(now_ms: int, only: list[str] | None = None, dry_reboot: bool = False) 
     """Begin a wind-down. only limits it to those terminals; dry_reboot quits them instead of rebooting."""
     if dry_reboot and not only:
         raise Fail("--dry-reboot needs --only, so it quits only the agents you name")
+    if only and not dry_reboot:
+        raise Fail("--only is for a check and needs --dry-reboot, so the real box is never rebooted")
     run = new_run(now_ms, **({"only": list(only), "dry_reboot": dry_reboot} if only else {}))
     with _run_lock():
         try:
@@ -315,7 +317,7 @@ def ask(run: dict, rec: dict) -> None:
     rec.setdefault("activity_ms", run["started_ms"])
     blocked = news.typing(rec["address"])
     if not blocked:
-        blocked = base.run(["hc", "send", rec["address"], WIND_DOWN.format(**rec)]).returncode
+        blocked = base.run(["hc", "send", rec["address"], WIND_DOWN.format(**rec)], env=_sender_env()).returncode
     if blocked:
         text = _screen(rec["address"])
         Path(rec["note"]).write_text("# Waiting on Ben when the restart began\n\n" + text)
@@ -347,6 +349,10 @@ def _refresh_signals(run):
                 rec["stopped_ms"] = stopped_ms
         if "holdout_ping_ms" in saved:
             run["holdout_ping_ms"] = saved["holdout_ping_ms"]
+
+
+def _idle_state(rec, state):
+    return state in ("idle", "done") or (state == "blocked" and rec.get("blocked"))
 
 
 def poll(run: dict, now_ms: int) -> dict:
@@ -385,11 +391,11 @@ def poll(run: dict, now_ms: int) -> dict:
                 rec["status"] = "running"
                 if not was_running:
                     rec["since_ms"] = now_ms
-            elif state not in ("idle", "done"):
+            elif not _idle_state(rec, state):
                 # A stop signal can arrive before the turn ends, or another agent can
                 # wake a stopped agent. Neither is safe to reboot between tool calls.
-                if rec["status"] == "stopped":
-                    rec["status"] = "writing"
+                rec["status"] = "writing" if rec.get("stopped_ms") is not None else "asked"
+                rec.pop("since_ms", None)
             elif (rec.get("blocked") or rec.get("stopped_ms") is not None) and Path(rec["note"]).is_file():
                 rec["status"] = "stopped"
                 rec.pop("since_ms", None)
@@ -486,10 +492,9 @@ def _booted(run):
     return bool(run.get("dry_boot_ms")) or boot_ms() > run.get("reboot_ms", run["started_ms"])
 
 
-def reboot() -> None:
+def reboot(run: dict) -> None:
     # Persist the request before calling this; a refusal is recovered by step().
-    run = active_run()
-    if run and run.get("dry_reboot"):
+    if run.get("dry_reboot"):
         try:
             _dry_reboot(run)
         except (Fail, OSError):
@@ -578,6 +583,16 @@ def _checkpoint_resume(rec):
     save_run(run)
 
 
+def _resume_held(rec, status):
+    if news.typing(rec["address"]):
+        now_ms = base.now()
+        held_ms = rec.setdefault("held_ms", now_ms)
+        rec["status"] = "held" if now_ms - held_ms >= 600000 else status
+        return True
+    rec.pop("held_ms", None)
+    return False
+
+
 def resume_one(rec: dict) -> bool:
     message = RESUME.format(note=rec["note"])
     if rec.get("forced"):
@@ -591,8 +606,7 @@ def resume_one(rec: dict) -> bool:
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
                 data = base.hc_json("get", rec["address"])
-                if news.typing(rec["address"]):
-                    rec["status"] = "stopped"
+                if _resume_held(rec, "stopped"):
                     return False
                 foreground = ((data or {}).get("foreground") or {}).get("name")
                 if foreground:
@@ -611,8 +625,7 @@ def resume_one(rec: dict) -> bool:
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             data = base.hc_json("get", rec["address"])
-            if news.typing(rec["address"]):
-                rec["status"] = "launching"
+            if _resume_held(rec, "launching"):
                 return False
             if isinstance(data, dict):
                 status = data.get("status") or {}
@@ -635,7 +648,7 @@ def resume_one(rec: dict) -> bool:
 def resume_pass(run: dict) -> None:
     if run["phase"] != "resuming":
         return
-    pending = [rec for rec in run["agents"].values() if rec["status"] not in ("back", "failed")]
+    pending = [rec for rec in run["agents"].values() if rec["status"] not in ("back", "failed", "held")]
     attempted = 0
     for rec in pending:
         was_launched = rec.get("launch_sent")
@@ -644,11 +657,11 @@ def resume_pass(run: dict) -> None:
         save_run(run)
         # A held draft leaves room for other agents. A new launch still uses a slot,
         # even if its note is held, so we never start more than BATCH agents at once.
-        if rec["status"] in ("back", "failed") or (rec.get("launch_sent") and not was_launched):
+        if rec["status"] in ("back", "failed", "held") or (rec.get("launch_sent") and not was_launched):
             attempted += 1
             if attempted == BATCH:
                 break
-    if any(rec["status"] not in ("back", "failed") for rec in run["agents"].values()):
+    if any(rec["status"] not in ("back", "failed", "held") for rec in run["agents"].values()):
         return
     unpause_tasks(run)
     run.update(phase="done", done_ms=base.now())
@@ -661,6 +674,9 @@ def resume_pass(run: dict) -> None:
     failed = [rec.get("where") or rec["address"] for rec in records if rec["status"] == "failed"]
     if failed:
         message += f" Not back: {', '.join(failed)}."
+    held = [rec.get("where") or rec["address"] for rec in records if rec["status"] == "held"]
+    if held:
+        message += f" Waiting on you: {', '.join(held)}."
     phone(message)
 
 
@@ -684,9 +700,27 @@ def step(run: dict, now_ms: int) -> dict:
             save_run(run)
             resume_pass(run)
         elif run["phase"] == "winding-down" and ready:
+            try:
+                listing = base.hc_json("ls")
+                terms = listing.get("terminals") if isinstance(listing, dict) else None
+                if not isinstance(terms, list):
+                    raise Fail("Could not recheck the agents before restarting")
+                states = {term["address"]: term.get("status") for term in terms}
+                idle = True
+                for rec in run["agents"].values():
+                    status = states.get(rec["address"])
+                    state = status.get("state") if isinstance(status, dict) else status
+                    if not _idle_state(rec, state):
+                        idle = False
+                        break
+            except (Fail, OSError):
+                idle = False
+            if not idle:
+                save_run(run)
+                return run
             run.update(phase="rebooting", reboot_ms=now_ms)
             save_run(run)
-            reboot()
+            reboot(run)
         elif run["phase"] == "rebooting":
             if _booted(run):
                 run["phase"] = "resuming"
@@ -740,7 +774,7 @@ def cancel() -> None:
             try:
                 if news.typing(rec["address"]):
                     continue
-                base.run(["hc", "send", rec["address"], CANCEL.format(**rec)])
+                base.run(["hc", "send", rec["address"], CANCEL.format(**rec)], env=_sender_env())
             except (Fail, OSError):
                 logging.getLogger(__name__).warning("Could not send a restart cancellation")
         unpause_tasks(run)
@@ -756,7 +790,7 @@ def force() -> None:
             raise Fail("No restart is winding down")
         run.update(forced=True, phase="rebooting", reboot_ms=base.now())
         save_run(run)
-        reboot()
+        reboot(run)
 
 
 def retry() -> None:
@@ -768,10 +802,14 @@ def retry() -> None:
         run.pop("reboot_failed", None)
         run["reboot_ms"] = base.now()
         save_run(run)
-        reboot()
+        reboot(run)
 
 
 HC_SENDER_VARS = ("HC_TERMINAL_ID", "HC_SCOPE")
+
+
+def _sender_env():
+    return {name: value for name, value in os.environ.items() if name not in HC_SENDER_VARS}
 
 
 def daemon() -> None:

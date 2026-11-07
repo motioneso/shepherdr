@@ -43,7 +43,7 @@ const RESTART = {
   forceBody: "These agents have not stopped. Restarting now ends whatever they are still running.",
   forceIdle: "Has not stopped yet",
   backAt: (t) => `Back up at ${t}`, restartedAt: (t, n) => `Restarted at ${t}. ${n} ${n === 1 ? "agent" : "agents"} woke from their notes.`,
-  back: "Working again", failed: "Did not come back", blocked: "Was waiting on you, still is", done: "Done",
+  back: "Working again", failed: "Did not come back", held: "Waiting on you", blocked: "Was waiting on you, still is", done: "Done",
 };
 const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const label = (rec) => String(rec.where ?? rec.address).replace(" / ", " \u00b7 ");
@@ -275,7 +275,7 @@ export default class Coordinator extends View {
     const recs = Object.values(run?.agents ?? {});
     const order = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 };
     const rows = [...recs].sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2))
-      .map((r) => [label(r), windText(r), r.status === "stopped"]);
+      .map((r) => [label(r), winding ? windText(r) : r.status === "held" ? RESTART.held : r.status === "back" ? RESTART.back : r.status === "failed" ? RESTART.failed : RESTART.resuming, r.status === "stopped"]);
     const title = failed ? RESTART.rebootFailed : !run ? RESTART.waiting(0, 0) : winding ? RESTART.waiting(run.stopped, run.total)
       : run.phase === "rebooting" ? RESTART.rebooting : RESTART.resuming;
     const cancel = (cx) => this.restartDo(cx, "cancel", () => closeOverlay(props().overlay));
@@ -288,7 +288,7 @@ export default class Coordinator extends View {
         : div().h(H.lg).flex_none();
     return this.restartFrame("restart-wait", title,
       failed ? div().flex_1().text_color(t.muted).child("The box did not restart. Try again, or cancel and the agents carry on where they stopped.")
-        : this.restartRows(winding ? rows : []), footer);
+        : this.restartRows(winding || run?.phase === "resuming" ? rows : []), footer);
   }
 
   // The second confirm: each busy agent and what it would lose.
@@ -310,7 +310,7 @@ export default class Coordinator extends View {
     const run = this.last;
     const recs = Object.values(run?.agents ?? {});
     const back = recs.filter((r) => r.status === "back").length;
-    const text = (r) => r.status === "back" ? (r.blocked ? RESTART.blocked : RESTART.back) : r.status === "failed" ? RESTART.failed : RESTART.done;
+    const text = (r) => r.status === "back" ? (r.blocked ? RESTART.blocked : RESTART.back) : r.status === "failed" ? RESTART.failed : r.status === "held" ? RESTART.held : RESTART.done;
     return this.restartFrame("restart-after", run?.done_ms ? RESTART.backAt(clock(run.done_ms)) : "",
       v_flex().flex_1().min_h(0).gap(10)
         .child(div().text_color(t.muted).child(run?.reboot_ms ? RESTART.restartedAt(clock(run.reboot_ms), back) : ""))

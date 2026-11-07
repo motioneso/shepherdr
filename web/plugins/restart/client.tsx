@@ -31,6 +31,7 @@ const WORDS = {
   restartedAt: (t: string, n: number) => `Restarted at ${t}. ${n} ${n === 1 ? 'agent' : 'agents'} woke from their notes.`,
   back: 'Working again',
   failed: 'Did not come back',
+  held: 'Waiting on you',
   blocked: 'Was waiting on you, still is',
   done: 'Done',
 }
@@ -138,7 +139,7 @@ function Wait() {
   const failed = run?.phase === 'rebooting' && run.reboot_failed
   const winding = !run || run.phase === 'winding-down'
   const order: Record<string, number> = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 }
-  const rows = Object.values(run?.agents ?? {}).sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), windText(r), r.status === 'stopped'])
+  const rows = Object.values(run?.agents ?? {}).sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), winding ? windText(r) : r.status === 'held' ? WORDS.held : r.status === 'back' ? WORDS.back : r.status === 'failed' ? WORDS.failed : WORDS.resuming, r.status === 'stopped'])
   const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
   const cancel = () => go('cancel', () => show(null))
   const close = () => { dismissed = run?.id ?? true; show(null) }
@@ -147,7 +148,7 @@ function Wait() {
       buttons={failed
         ? <Primary onClick={() => go('retry')}>{WORDS.tryAgain}</Primary>
         : winding ? <Primary disabled={!run} onClick={() => show('force')}>{WORDS.force}</Primary> : <span />}>
-      {failed ? WORDS.rebootFailedBody : <Rows rows={winding ? rows : []} />}
+      {failed ? WORDS.rebootFailedBody : <Rows rows={winding || run?.phase === 'resuming' ? rows : []} />}
       <Note text={note} />
     </Dialog>
   )
@@ -178,7 +179,7 @@ function After() {
   }, [])
   const recs = Object.values(run?.agents ?? {})
   const back = recs.filter((r) => r.status === 'back').length
-  const text = (r: AgentRec) => (r.status === 'back' ? (r.blocked ? WORDS.blocked : WORDS.back) : r.status === 'failed' ? WORDS.failed : WORDS.done)
+  const text = (r: AgentRec) => (r.status === 'back' ? (r.blocked ? WORDS.blocked : WORDS.back) : r.status === 'failed' ? WORDS.failed : r.status === 'held' ? WORDS.held : WORDS.done)
   return (
     <Dialog title={run?.done_ms ? WORDS.backAt(clock(run.done_ms)) : ''} cancel={WORDS.done} safe onCancel={() => show(null)} buttons={<span />}>
       {run?.reboot_ms ? WORDS.restartedAt(clock(run.reboot_ms), back) : ''}
