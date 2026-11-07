@@ -1,7 +1,7 @@
 // The restart button on the phone: the window's three screens (confirm, waiting, after) with the same words
-// (mods/coordinator/main.js RESTART). It acts on the machine this page is served from, through the box-restart action.
+// (mods/coordinator/main.js RESTART). The shown space chooses the machine, pinned until the run ends.
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { act, definePlugin } from '@client/kernel.ts'
+import { act, definePlugin, getState, useUI } from '@client/kernel.ts'
 import { Dialog } from '@client/rowmenu.tsx'
 import { FootButton, Primary, RestartIcon } from '@client/ui.tsx'
 
@@ -47,13 +47,35 @@ const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const label = (r: AgentRec) => String(r.where ?? r.address).replace(' / ', ' · ')
 const windText = (r: AgentRec) =>
   r.status === 'running' ? WORDS.running((r.runs ?? []).join(', '), Math.max(0, Math.floor((Date.now() - (r.since_ms ?? Date.now())) / 60000))) : r.status === 'stopped' ? WORDS.stopped : r.status === 'silent' ? WORDS.silent : WORDS.writing
-const call = (verb: string) => act({ type: 'box-restart', verb } as never) as Promise<Record<string, unknown>>
+type Machine = string | null
+const TARGET = 'shepherdr.restart.machine'
+// undefined follows the shown space; null deliberately pins the service's own machine.
+let target: Machine | undefined
+try {
+  const saved = localStorage.getItem(TARGET)
+  if (saved !== null) target = JSON.parse(saved).machine
+} catch { /* no remembered run */ }
+const machineOf = (space: string): Machine => space.includes('/') ? space.split('/')[0] : null
+const chosen = (space: string) => target === undefined ? machineOf(space) : target
+const pin = (machine: Machine, remember = false) => {
+  target = machine
+  if (remember) localStorage.setItem(TARGET, JSON.stringify({ machine }))
+}
+const release = () => { target = undefined; localStorage.removeItem(TARGET) }
+const seenKey = (machine: Machine) => `${SEEN}:${machine ?? ''}`
+const runKey = (machine: Machine, id: string) => `${machine ?? ''}/${id}`
+const call = (verb: 'status' | 'last' | 'counts' | 'start' | 'cancel' | 'force' | 'retry', machine: Machine) =>
+  act({ type: 'box-restart', verb, machine }) as Promise<Record<string, unknown>>
 
 // which screen is open: shared by the foot button and the overlay
 let view: View = null
+let revision = 0
 const listeners = new Set<() => void>()
-const show = (v: View) => { view = v; listeners.forEach((f) => f()) }
-const useView = () => useSyncExternalStore((f) => (listeners.add(f), () => void listeners.delete(f)), () => view)
+const show = (v: View) => { view = v; revision++; listeners.forEach((f) => f()) }
+const useView = () => {
+  useSyncExternalStore((f) => (listeners.add(f), () => void listeners.delete(f)), () => revision)
+  return view
+}
 
 function Rows({ rows }: { rows: [string, string, boolean][] }) {
   return (
@@ -69,29 +91,39 @@ function Rows({ rows }: { rows: [string, string, boolean][] }) {
 }
 
 /** runs a command; a refusal shows in the screen's note */
-function useDo(setNote: (s: string) => void) {
-  return useCallback(async (verb: string, then?: () => void) => {
+function useDo(setNote: (s: string) => void, machine: Machine) {
+  return useCallback(async (verb: Parameters<typeof call>[0], then?: () => void) => {
     setNote('')
     try {
-      await call(verb)
+      await call(verb, machine)
+      if (verb === 'start') pin(machine, true)
       then?.()
     } catch (e) {
       setNote((e as Error).message)
     }
-  }, [setNote])
+  }, [setNote, machine])
 }
 
 function Note({ text }: { text: string }) {
   return text ? <p role="alert" className="mt-3 text-sm text-need-fg">{text}</p> : null
 }
 
-function Confirm() {
+function Confirm({ machine }: { machine: Machine }) {
   const [n, setN] = useState<{ agents: number; spaces: number } | null>(null)
   const [note, setNote] = useState('')
-  const run = useDo(setNote)
-  useEffect(() => { call('counts').then((c) => setN(c as never), () => setNote('Could not count the agents.')) }, [])
+  const run = useDo(setNote, machine)
+  useEffect(() => {
+    let gone = false
+    void call('status', machine).then(async (r) => {
+      if (gone) return
+      if (r.id) { pin(machine, true); show('wait'); return }
+      const c = await call('counts', machine)
+      if (!gone) setN(c as never)
+    }).catch((e) => { if (!gone) setNote((e as Error).message) })
+    return () => { gone = true }
+  }, [machine])
   return (
-    <Dialog title={WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => show(null)}
+    <Dialog title={machine ? `Restart ${machine}?` : WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => { release(); show(null) }}
       buttons={<Primary disabled={!n} onClick={() => run('start', () => show('wait'))}>{WORDS.start}</Primary>}>
       {n ? WORDS.confirm(n.agents, n.spaces) : ''}
       <Note text={note} />
@@ -100,49 +132,55 @@ function Confirm() {
 }
 
 /** the unfinished run, read every 2 s while a screen shows it. A failed read keeps what was shown. */
-function useRun(): Run | null {
+function useRun(machine: Machine): Run | null {
   const [run, setRun] = useState<Run | null>(null)
   useEffect(() => {
     let gone = false
     const tick = async () => {
       try {
-        const r = (await call('status')) as Run
+        const r = (await call('status', machine)) as Run
         if (gone) return
-        if (!r.id) return endOfRun()
+        if (!r.id) return endOfRun(machine, () => !gone)
         setRun(r)
       } catch { /* keep the last read */ }
     }
     void tick()
     const t = setInterval(tick, 2000)
     return () => { gone = true; clearInterval(t) }
-  }, [])
+  }, [machine])
   return run
 }
 
 /** the run has ended: a finished one opens the After screen once, a cancelled one just closes */
-async function endOfRun() {
-  show(null)
-  await after()
+async function endOfRun(machine: Machine, live: () => boolean) {
+  await after(machine, live, true)
 }
 
-async function after(live: () => boolean = () => true) {
+async function after(machine: Machine, live: () => boolean = () => true, ended = false) {
   try {
-    const last = (await call('last')) as Run
-    if (live() && last.id && last.phase === 'done' && localStorage.getItem(SEEN) !== last.id) show('after')
-  } catch { /* nothing to show */ }
+    const last = (await call('last', machine)) as Run
+    if (!live()) return
+    if (last.id && last.phase === 'done' && localStorage.getItem(seenKey(machine)) !== last.id) {
+      pin(machine, true)
+      show('after')
+    } else if (ended || target !== undefined) {
+      release()
+      show(null)
+    }
+  } catch { /* keep this machine and try again */ }
 }
 
-function Wait() {
-  const run = useRun()
+function Wait({ machine }: { machine: Machine }) {
+  const run = useRun(machine)
   const [note, setNote] = useState('')
-  const go = useDo(setNote)
+  const go = useDo(setNote, machine)
   const failed = run?.phase === 'rebooting' && run.reboot_failed
   const winding = !run || run.phase === 'winding-down'
   const order: Record<string, number> = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 }
   const rows = Object.values(run?.agents ?? {}).filter((r) => winding || r.status === 'held').sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), winding ? windText(r) : WORDS.held, r.status === 'stopped'])
   const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
-  const cancel = () => go('cancel', () => show(null))
-  const close = () => { dismissed = run?.id ?? true; show(null) }
+  const cancel = () => go('cancel', () => { release(); show(null) })
+  const close = () => { dismissed = run?.id ? runKey(machine, run.id) : true; show(null) }
   return (
     <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={failed || winding ? cancel : close} onDismiss={close}
       buttons={failed
@@ -154,10 +192,10 @@ function Wait() {
   )
 }
 
-function Force() {
-  const run = useRun()
+function Force({ machine }: { machine: Machine }) {
+  const run = useRun(machine)
   const [note, setNote] = useState('')
-  const go = useDo(setNote)
+  const go = useDo(setNote, machine)
   const rows = Object.values(run?.agents ?? {}).filter((r) => r.status !== 'stopped').map((r): [string, string, boolean] => [label(r), (r.runs ?? []).join(', ') || WORDS.forceIdle, false])
   return (
     <Dialog title={WORDS.forceTitle} cancel={WORDS.forceBack} safe onCancel={() => show('wait')}
@@ -169,19 +207,22 @@ function Force() {
   )
 }
 
-function After() {
+function After({ machine }: { machine: Machine }) {
   const [run, setRun] = useState<Run | null>(null)
   useEffect(() => {
-    call('last').then((r) => {
+    let gone = false
+    call('last', machine).then((r) => {
+      if (gone) return
       setRun(r as Run)
-      if ((r as Run).id) localStorage.setItem(SEEN, (r as Run).id!)
+      if ((r as Run).id) localStorage.setItem(seenKey(machine), (r as Run).id!)
     }, () => undefined)
-  }, [])
+    return () => { gone = true }
+  }, [machine])
   const recs = Object.values(run?.agents ?? {})
   const back = recs.filter((r) => r.status === 'back').length
   const text = (r: AgentRec) => (r.status === 'back' ? (r.blocked ? WORDS.blocked : WORDS.back) : r.status === 'failed' ? WORDS.failed : r.status === 'held' ? WORDS.held : WORDS.done)
   return (
-    <Dialog title={run?.done_ms ? WORDS.backAt(clock(run.done_ms)) : ''} cancel={WORDS.done} safe onCancel={() => show(null)} buttons={<span />}>
+    <Dialog title={run?.done_ms ? WORDS.backAt(clock(run.done_ms)) : ''} cancel={WORDS.done} safe onCancel={() => { release(); show(null) }} buttons={<span />}>
       {run?.reboot_ms ? WORDS.restartedAt(clock(run.reboot_ms), back) : ''}
       <Rows rows={recs.map((r): [string, string, boolean] => [label(r), text(r), false])} />
     </Dialog>
@@ -192,31 +233,38 @@ const SCREENS = { confirm: Confirm, wait: Wait, force: Force, after: After }
 
 function Screens() {
   const v = useView()
+  const place = useUI((u) => u.place)
+  const machine = chosen(place)
   // while no screen is open, every 5 s: a run started elsewhere shows its waiting screen, a finished one not yet seen the
   // After screen. A failed read tries again.
   useEffect(() => {
     if (v) return
     let gone = false
-    const look = () => call('status').then((r) => {
-      if (gone) return
+    const look = () => call('status', machine).then((r) => {
+      if (gone || view !== null || chosen(getState().ui.place) !== machine) return
       if ((r as Run).id) {
-        if (dismissed === true) dismissed = (r as Run).id
-        return (r as Run).id === dismissed ? undefined : show('wait')
+        pin(machine, true)
+        const key = runKey(machine, String(r.id))
+        if (dismissed === true) dismissed = key
+        return key === dismissed ? undefined : show('wait')
       }
       if (dismissed === true) dismissed = undefined
-      return after(() => !gone)
+      return after(machine, () => !gone)
     }, () => undefined)
     void look()
     const t = setInterval(look, 5000)
     return () => { gone = true; clearInterval(t) }
-  }, [v])
+  }, [v, machine])
   const S = v ? SCREENS[v] : null
-  return S ? <S /> : null
+  return S ? <S machine={machine} /> : null
 }
 
 function RestartButton() {
   return (
-    <FootButton aria-label="Restart the box" onClick={() => call('status').then((r) => show(r.id ? 'wait' : 'confirm'), () => show('confirm'))}>
+    <FootButton aria-label="Restart the box" onClick={() => {
+      pin(chosen(getState().ui.place))
+      show('confirm')
+    }}>
       <RestartIcon className="size-4 shrink-0 text-fg3 coarse:text-fg2 phone:size-5 phone:text-fg2" />
       <span className="sr-only">Restart the box</span>
     </FootButton>

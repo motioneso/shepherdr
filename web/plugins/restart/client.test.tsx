@@ -26,6 +26,9 @@ let run: Record<string, unknown>
 let lastRun: Record<string, unknown>
 let sequence = 0
 let verbs: string[] = []
+let requests: { verb: string; machine?: string | null }[] = []
+let setUI: typeof import('@client/kernel.ts').setUI
+let statusError: string | undefined
 let beforeStatus: (() => Promise<void>) | undefined
 const intervals = new Map<number, { tick: () => void; ms: number }>()
 let timerId = 0
@@ -46,17 +49,22 @@ beforeAll(async () => {
   }) as typeof setInterval)
   const clear = spyOn(globalThis, 'clearInterval').mockImplementation((id) => { intervals.delete(Number(id)) })
   const http = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (...[_url, init]: Parameters<typeof fetch>) => {
-    const { type, verb } = JSON.parse(String(init?.body))
+    const { type, verb, machine } = JSON.parse(String(init?.body))
     if (type !== 'box-restart') throw new Error('Unexpected request')
     verbs.push(verb)
-    if (verb === 'status') { await beforeStatus?.(); return Response.json(run) }
+    requests.push({ verb, machine })
+    if (verb === 'status') { await beforeStatus?.(); return statusError ? Response.json({ error: statusError }, { status: 400 }) : Response.json(run) }
+    if (verb === 'start') { run = { id: `started-${sequence}`, phase: 'winding-down' }; return Response.json({ ok: true }) }
+    if (verb === 'force' || verb === 'retry') return Response.json({ ok: true })
     if (verb === 'counts') return Response.json({ agents: 1, spaces: 1 })
     if (verb === 'cancel') { run = {}; return Response.json({ ok: true }) }
     if (verb === 'last') return Response.json(lastRun)
     throw new Error(`Unexpected restart command: ${verb}`)
   }, { preconnect: globalThis.fetch.preconnect }))
   restoreMocks = [() => http.mockRestore(), () => clear.mockRestore(), () => timers.mockRestore()]
-  const { registry, installPlugins } = await import('@client/kernel.ts')
+  const kernel = await import('@client/kernel.ts')
+  const { registry, installPlugins } = kernel
+  setUI = kernel.setUI
   const { default: plugin } = await import('./client.tsx')
   installPlugins([plugin], ['restart'])
   Screens = registry.overlays[0]
@@ -66,6 +74,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   verbs = []
+  requests = []
+  statusError = undefined
+  setUI({ place: 'local-space' })
   beforeStatus = undefined
   lastRun = {}
   run = { id: `run-${++sequence}`, phase: 'winding-down', stopped: 0, total: 1,
@@ -77,6 +88,12 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => {
     browser.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape' }))
+    run = {}
+    lastRun = {}
+    statusError = undefined
+    for (const t of intervals.values()) if (t.ms === 5000) t.tick()
+  })
+  await act(async () => {
     root.unmount()
   })
 })
@@ -197,4 +214,110 @@ test('the sidebar foot button asks for confirmation when no run exists', async (
   await clickButton('Restart the box')
   expect(dialog()?.textContent).toContain('Start wind-down')
   expect(verbs).not.toContain('start')
+})
+
+const move = (place: string) => act(async () => setUI({ place }))
+
+test('remote confirmation names the shown space machine and routes all actions there', async () => {
+  run = {}
+  await move('vm-a/project')
+  await mount()
+  await clickButton('Restart the box')
+  expect(dialog()?.textContent).toContain('Restart vm-a?')
+  await move('local-space')
+  await clickButton('Start wind-down')
+  expect(dialog()?.textContent).toContain('Winding down')
+  await clickButton('Restart now anyway')
+  await clickButton('Restart now')
+  await clickButton('Cancel')
+  expect(requests.filter((r) => ['counts', 'start', 'force', 'cancel'].includes(r.verb)).every((r) => r.machine === 'vm-a')).toBe(true)
+  expect(requests.some((r) => r.machine === undefined)).toBe(false)
+})
+
+test('waiting, dismissed polling and after keep their machine when the space changes', async () => {
+  await move('vm-a/project')
+  await mount()
+  await move('vm-b/other')
+  await act(async () => browser.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape' })))
+  await refresh()
+  expect(requests.every((r) => r.machine === 'vm-a')).toBe(true)
+  lastRun = { ...run, phase: 'done', done_ms: 610001 }
+  run = {}
+  await refresh()
+  expect(dialog()?.textContent).toContain('Back up at')
+  expect(requests.every((r) => r.machine === 'vm-a')).toBe(true)
+  lastRun = {} // the other machine has no finished run
+  await clickButton('Done')
+  requests = []
+  await refresh()
+  expect(requests.every((r) => r.machine === 'vm-b')).toBe(true)
+})
+
+test('a failed reboot read keeps the waiting screen and retries the same machine', async () => {
+  await move('vm-a/project')
+  await mount()
+  statusError = 'Machine offline'
+  await move('local-space')
+  const poll = [...intervals.values()].filter((t) => t.ms === 2000).at(-1)!
+  await act(async () => poll.tick())
+  expect(dialog()?.textContent).toContain('Winding down')
+  statusError = undefined
+  run = { ...run, phase: 'rebooting', reboot_failed: true }
+  await act(async () => poll.tick())
+  await clickButton('Try again')
+  expect(requests.every((r) => r.machine === 'vm-a')).toBe(true)
+})
+
+test('missing restart command refuses plainly and cannot start', async () => {
+  run = {}
+  statusError = 'vm-a does not have the restart button installed yet'
+  await move('vm-a/project')
+  await mount()
+  await clickButton('Restart the box')
+  expect(dialog()?.textContent).toContain(statusError)
+  const start = [...browser.document.querySelectorAll('button')].find((b) => b.textContent === 'Start wind-down')!
+  expect(start.disabled).toBe(true)
+  expect(verbs).not.toContain('start')
+})
+
+test('plain space ids confirm on the service machine', async () => {
+  run = {}
+  await mount()
+  await clickButton('Restart the box')
+  expect(dialog()?.textContent).toContain('Restart the box?')
+  expect(requests.every((r) => r.machine === null)).toBe(true)
+})
+
+test('a local run stays local after selecting a remote space', async () => {
+  await mount()
+  expect(JSON.parse(localStorage.getItem('shepherdr.restart.machine')!)).toEqual({ machine: null })
+  await move('vm-a/project')
+  await clickButton('Cancel')
+  expect(requests.find((r) => r.verb === 'cancel')?.machine).toBe(null)
+})
+
+test('the selected machine survives unmount and remount during a run', async () => {
+  await move('vm-a/project')
+  await mount()
+  expect(JSON.parse(localStorage.getItem('shepherdr.restart.machine')!)).toEqual({ machine: 'vm-a' })
+  await act(async () => root.unmount())
+  await move('vm-b/other')
+  root = createRoot(document.getElementById('root')!)
+  requests = []
+  await mount()
+  expect(requests.every((r) => r.machine === 'vm-a')).toBe(true)
+  await clickButton('Cancel')
+})
+
+test('a dismissed run cancelled elsewhere releases its machine for later polling', async () => {
+  await move('vm-a/project')
+  await mount()
+  await act(async () => browser.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape' })))
+  await move('vm-b/other')
+  run = {}
+  await refresh()
+  requests = []
+  await refresh()
+  expect(requests.length).toBeGreaterThan(0)
+  expect(requests.every((r) => r.machine === 'vm-b')).toBe(true)
 })

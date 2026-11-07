@@ -72,3 +72,54 @@ test("counts only this machine's agents and spaces", async () => {
   ] }));
   expect(await boxRestart("counts", { run: f.run })).toEqual({ agents: 1, spaces: 1 });
 });
+
+test("every command and counts use the selected machine", async () => {
+  const calls: { cmd: string[]; on?: string | null }[] = [];
+  const run = async (cmd: string[], on?: string | null) => {
+    calls.push({ cmd, on });
+    return { code: 0, stdout: "{}", stderr: "" };
+  };
+  for (const verb of ["status", "start", "cancel", "force", "retry", "counts"])
+    await boxRestart(verb, { run }, "vm-a");
+  expect(calls.map((c) => c.on)).toEqual(Array(6).fill("vm-a"));
+  expect(calls[0].cmd).toEqual(["herdr-task", "restart", "status", "--json"]);
+});
+
+test("last reads the selected machine's run through its command runner", async () => {
+  const f = fake('{"id":"remote-run","phase":"done"}');
+  expect(await boxRestart("last", { run: f.run, dir: empty() }, "vm-a")).toEqual({ id: "remote-run", phase: "done" });
+  expect(f.calls[0].slice(0, 2)).toEqual(["sh", "-c"]);
+});
+
+test("a machine missing restart gets the window's plain refusal", async () => {
+  const f = fake("", 2, "herdr-task: invalid choice: 'restart'");
+  await expect(boxRestart("status", { run: f.run }, "vm-a")).rejects.toThrow("vm-a does not have the restart button installed yet");
+});
+
+test("an unreachable machine is a failed read, never an empty run", async () => {
+  const run = async () => { throw new Error("Machine offline"); };
+  await expect(boxRestart("status", { run }, "vm-a")).rejects.toThrow("Machine offline");
+  await expect(boxRestart("last", { run }, "vm-a")).rejects.toThrow("Machine offline");
+});
+
+test("bad machine values are refused before running anything", async () => {
+  const f = fake();
+  for (const on of ["vm-a/space", "", {}, "a b"])
+    await expect(boxRestart("start", { run: f.run }, on)).rejects.toThrow("bad restart machine");
+  expect(f.calls).toEqual([]);
+});
+
+test("the action uses the existing machine.exec path for remote restart work", async () => {
+  const { act } = await import("./actions.ts");
+  const calls: { method: string; params: any }[] = [];
+  const hub = { call: async (method: string, params: any) => {
+    calls.push({ method, params });
+    return { code: 0, stdout: Buffer.from('{}').toString('base64'), stderr: '' };
+  } };
+  for (const verb of ["status", "start", "cancel", "force", "retry", "counts", "last"])
+    await act(hub as never, { type: "box-restart", verb, machine: "vm-a" }, {} as never);
+  expect(calls).toHaveLength(7);
+  expect(calls.every((c) => c.method === "machine.exec" && c.params.on === "vm-a")).toBe(true);
+  expect(calls[0].params.argv).toEqual(["herdr-task", "restart", "status", "--json"]);
+  expect(calls.at(-1)!.params.argv.slice(0, 2)).toEqual(["sh", "-c"]);
+});

@@ -35,7 +35,13 @@ Date: 2026-11-06. Status: design, awaiting Ben's approval.
   The confirm title adds the remote machine name (for example, "Restart xbmx?"); all other screen copy
   stays the same. Failed reads while the machine reboots are nothing new and are retried. If status fails
   with "invalid choice: 'restart'", the confirm screen refuses plainly (for example, "xbmx does not have
-  the restart button installed yet") and nothing starts. The phone service still acts on its own machine.
+  the restart button installed yet") and nothing starts.
+  The phone follows the same rule for the space it shows when Restart is pressed: the prefix before `/`
+  names the machine; a plain space id means the service's own machine. Pin it through confirmation,
+  waiting, force, after, and background polling, including across page reloads. The remote confirm title
+  and missing-command refusal use the window's words. Reuse the service's existing `machine.exec`
+  route for commands, counts and saved-run reads; failed reads during reboot keep the last screen and
+  retry the same machine. If that route is unavailable, hide Restart for another machine's space.
   (My call.)
 - Picking which agents restart. It is all agents on the box or none.
 - Fixing why the box freezes.

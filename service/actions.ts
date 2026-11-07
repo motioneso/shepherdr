@@ -501,8 +501,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!text) throw new Error("Nothing to send.");
     return compat.artifacts.say(str(b.artifact, 100), Number(b.v) || 1, text, typeof b.target === "string" ? b.target.slice(0, 300) : undefined);
   }
-  // the restart button (this machine only): wind the agents down, restart the box, wake them
-  if (b?.type === "box-restart") return boxRestart(b.verb, { run });
+  // The phone pins the shown space's machine for this restart, including counts and saved runs.
+  if (b?.type === "box-restart") return boxRestart(b.verb, { run: (argv, on) => on ? exec(hub, argv, on) : run(argv) }, b.machine);
   switch (b?.type) {
     case "send": {
       const a = addr(b.addr);
