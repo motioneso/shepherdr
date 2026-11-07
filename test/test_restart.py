@@ -15,7 +15,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mods/tasks/bin"))
-from herdr_task import base, restart, store  # noqa: E402
+from herdr_task import base, news, restart, store  # noqa: E402
 
 
 class Restart(unittest.TestCase):
@@ -36,6 +36,7 @@ class Restart(unittest.TestCase):
             (store, "STORE", str(self.tmp / "tasks")),
             (store, "LEGACY", str(self.tmp / "legacy")),
             (base, "run", never), (base, "hc_json", never),
+            (news, "typing", mock.Mock(return_value=None)),
             (subprocess, "Popen", never), (urllib.request, "urlopen", never),
         ):
             patch = mock.patch.object(obj, name, value)
@@ -392,22 +393,99 @@ class Restart(unittest.TestCase):
                 rec = {"agent": agent, "argv": argv, "session": "s1"}
                 self.assertEqual(restart.resume_argv(rec), expected)
                 self.assertEqual(rec["argv"], argv)
-                rec["session"] = None
-                self.assertEqual(restart.resume_argv(rec), argv)
 
     def test_missing_session_starts_fresh_with_note(self):
         run = self.resume_run()
         rec = run["agents"]["t1"]
-        rec["argv"] = ["codex", "--no-daemon", "-c", 'name="a b; $(touch bad)"']
+        rec.update(agent="claude-code", argv=["claude", "--model", "m1", "-n", "card-1", "Do the task X"])
+        self.assertEqual(restart.resume_argv(rec), ["claude", "--model", "m1", "-n", "card-1"])
+
+        def idle(*args):
+            return dict(self.idle_hc(*args), agent="claude-code")
+
         with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
-             mock.patch.object(base, "hc_json", side_effect=self.idle_hc):
+             mock.patch.object(base, "hc_json", side_effect=idle):
             self.assertTrue(restart.resume_one(rec))
-        self.assertEqual(shlex.split(sent.call_args_list[0].args[0][3]), rec["argv"])
+        self.assertEqual(shlex.split(sent.call_args_list[0].args[0][3]), ["claude", "--model", "m1", "-n", "card-1"])
         self.assertEqual(sent.call_args_list[0].args[0][:3], ["hc", "send", "t1"])
         self.assertEqual(sent.call_args_list[1].args[0], ["hc", "send", "t1",
                          f"You were stopped for a box restart. Carry on from your note at {rec['note']}.\n"
                          "If you were waiting on Ben, keep waiting and ask again."])
         self.assertEqual(rec["status"], "back")
+
+    def test_resume_holds_message_while_ben_is_typing(self):
+        run = self.resume_run()
+        rec = run["agents"]["t1"]
+        rec.update(status="launching", launch_sent=True)
+        restart.save_run(run)
+        with mock.patch.object(news, "typing", return_value="input"), \
+             mock.patch.object(base, "hc_json", return_value=self.idle_hc("get")), \
+             mock.patch.object(base, "run") as sent, \
+             mock.patch.object(restart, "phone") as phone, \
+             mock.patch.object(restart, "unpause_tasks") as unpaused:
+            restart.resume_pass(run)
+        sent.assert_not_called()
+        phone.assert_not_called()
+        unpaused.assert_not_called()
+        self.assertEqual(run["phase"], "resuming")
+        self.assertNotIn(rec["status"], ("back", "failed"))
+        with mock.patch.object(base, "hc_json", return_value=self.idle_hc("get")), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
+             mock.patch.object(restart, "phone"):
+            restart.resume_pass(run)
+        sent.assert_called_once_with(["hc", "send", "t1", restart.RESUME.format(note=rec["note"])])
+        self.assertEqual(run["phase"], "done")
+        self.assertEqual(rec["status"], "back")
+
+    def test_fresh_start_keeps_flag_values_without_old_subcommands(self):
+        cases = [
+            ("codex", ["codex", "resume", "old", "-c", 'name="a b; $(touch bad)"', "Do the task X"],
+             ["codex", "-c", 'name="a b; $(touch bad)"']),
+            ("muse", ["muse", "resume", "old", "--model", "m1", "Do the task X"],
+             ["muse", "--model", "m1"]),
+            ("opencode", ["opencode", "--session", "old", "--model=m1", "Do the task X"],
+             ["opencode", "--model=m1"]),
+        ]
+        for agent, argv, expected in cases:
+            with self.subTest(agent=agent):
+                rec = {"agent": agent, "argv": argv, "session": None}
+                self.assertEqual(restart.resume_argv(rec), expected)
+                self.assertEqual(rec["argv"], argv)
+
+    def test_resume_does_not_launch_over_bens_shell_input(self):
+        run = self.resume_run()
+        with mock.patch.object(news, "typing", return_value="input"), \
+             mock.patch.object(base, "hc_json", side_effect=self.idle_hc), \
+             mock.patch.object(base, "run") as sent, \
+             mock.patch.object(restart, "phone") as phone:
+            restart.resume_pass(run)
+        sent.assert_not_called()
+        phone.assert_not_called()
+        rec = run["agents"]["t1"]
+        self.assertNotIn(rec["status"], ("back", "failed"))
+        self.assertFalse(rec.get("launch_sent"))
+
+    def test_ask_does_not_type_over_bens_input(self):
+        run, rec = self.wind_down_run()
+        with mock.patch.object(news, "typing", return_value="input"), \
+             mock.patch.object(base, "hc_json", return_value={"text": "My half-written draft"}), \
+             mock.patch.object(base, "run") as sent:
+            restart.ask(run, rec)
+        sent.assert_not_called()
+        self.assertEqual(rec["status"], "stopped")
+        self.assertTrue(rec["blocked"])
+        self.assertIn("My half-written draft", Path(rec["note"]).read_text())
+        self.assertTrue(restart.active_run()["agents"]["t1"]["blocked"])
+
+    def test_cancel_does_not_type_over_bens_input(self):
+        self.wind_down_run()
+        with mock.patch.object(news, "typing", return_value="input"), \
+             mock.patch.object(base, "run") as sent:
+            restart.cancel()
+        sent.assert_not_called()
+        self.assertIsNone(restart.active_run())
+        saved = json.loads(next(restart.RESTART_DIR.glob("*/run.json")).read_text())
+        self.assertEqual(saved["phase"], "cancelled")
 
     def test_three_at_a_time(self):
         run = self.resume_run(7)

@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import base, store
+from . import base, news, store
 from .base import Fail
 
 HOME_DIR = Path.home()
@@ -312,8 +312,10 @@ def ask(run: dict, rec: dict) -> None:
     text = _screen(rec["address"])
     rec["screen_hash"] = hashlib.sha256(text.encode()).hexdigest()
     rec.setdefault("activity_ms", run["started_ms"])
-    result = base.run(["hc", "send", rec["address"], WIND_DOWN.format(**rec)])
-    if result.returncode:
+    blocked = news.typing(rec["address"])
+    if not blocked:
+        blocked = base.run(["hc", "send", rec["address"], WIND_DOWN.format(**rec)]).returncode
+    if blocked:
         text = _screen(rec["address"])
         Path(rec["note"]).write_text("# Waiting on Ben when the restart began\n\n" + text)
         rec.update(status="stopped", blocked=True)
@@ -502,7 +504,7 @@ FORCED_RESUME = ("\nThe restart was forced while you were still running {runs}. 
 def resume_argv(rec: dict) -> list[str]:
     argv = list(rec["argv"])
     session = rec.get("session")
-    if not session or not argv:
+    if not argv:
         return argv
     agent = rec["agent"]
     if agent not in AGENTS:
@@ -552,6 +554,8 @@ def resume_argv(rec: dict) -> list[str]:
         elif arg.startswith("-"):
             out.append(arg)
         # Other words are the old subcommand, session, or initial task prompt.
+    if not session:
+        return out
     if agent in ("codex", "muse"):
         return [out[0], "resume", *out[1:], session]
     return out + ["--resume" if agent == "claude-code" else "--session", session]
@@ -578,6 +582,9 @@ def resume_one(rec: dict) -> bool:
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
                 data = base.hc_json("get", rec["address"])
+                if news.typing(rec["address"]):
+                    rec["status"] = "stopped"
+                    return False
                 foreground = ((data or {}).get("foreground") or {}).get("name")
                 if foreground:
                     if os.path.basename(foreground) not in base.SHELLS:
@@ -595,6 +602,9 @@ def resume_one(rec: dict) -> bool:
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             data = base.hc_json("get", rec["address"])
+            if news.typing(rec["address"]):
+                rec["status"] = "launching"
+                return False
             if isinstance(data, dict):
                 status = data.get("status") or {}
                 state = status.get("state") if isinstance(status, dict) else status
@@ -621,7 +631,7 @@ def resume_pass(run: dict) -> None:
         rec.setdefault("forced", bool(run.get("forced") and rec["status"] != "stopped"))
         resume_one(rec)
         save_run(run)
-    if len(pending) > BATCH:
+    if any(rec["status"] not in ("back", "failed") for rec in run["agents"].values()):
         return
     unpause_tasks(run)
     run.update(phase="done", done_ms=base.now())
@@ -706,6 +716,8 @@ def cancel() -> None:
             if rec.get("blocked"):
                 continue
             try:
+                if news.typing(rec["address"]):
+                    continue
                 base.run(["hc", "send", rec["address"], CANCEL.format(**rec)])
             except (Fail, OSError):
                 logging.getLogger(__name__).warning("Could not send a restart cancellation")
