@@ -807,6 +807,88 @@ class RestartPause(unittest.TestCase):
         self.assertIn('event="ready"', self.sent.call_args.args[1])
 
 
+class AskCommand(unittest.TestCase):
+    """herdr-task ask flags a question only the person can answer. In memory: hc, git and gh never run."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        import herdr_task.commands as commands
+        import herdr_task.tick as tick
+        self.commands, self.tick, self.mock = commands, tick, mock
+        self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 4}]
+        self.store = Store([])
+        self.said = []
+
+        def never(*a, **k):
+            raise AssertionError("ran a program")
+        for mod, name, value in ((commands, "run", never), (commands, "git", never), (commands, "gh", never),
+                                 (commands, "open_store", lambda args, write=True: self.store),
+                                 (commands, "view", lambda s, t, live=None: dict(t)),
+                                 (commands, "say", lambda args, v, text: self.said.append(v)),
+                                 (commands, "now", lambda: 1000),
+                                 (commands, "live_agents", lambda key: self.live), (commands, "detail", lambda k: k),
+                                 (tick, "live_agents", lambda key: self.live), (tick, "detail", lambda k: k)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def task(self, state="running", **more):
+        t = {"id": 7, "title": "Web client", "state": state, "agents": [], **more}
+        self.store.data["tasks"] = [t]
+        return t
+
+    def args(self, text=None, clear=False):
+        import argparse
+        return argparse.Namespace(id="SHEP-7", json=True, folder=None, text=text, clear=clear)
+
+    def test_ask_sets_question(self):
+        t = self.task()
+        self.commands.cmd_ask(self.args("Ship to prod?"))
+        self.assertEqual(t["question"], {"text": "Ship to prod?", "at": 1000, "turns": {"t1": 5}})
+        self.assertTrue(self.store.dirty)
+        self.assertEqual(self.said[-1]["question"], "Ship to prod?")
+
+    def test_ask_refused_unless_running_or_ready(self):
+        t = self.task(state="queued")
+        with self.assertRaises(self.commands.Fail):
+            self.commands.cmd_ask(self.args("Ship to prod?"))
+        self.assertNotIn("question", t)
+
+    def test_ask_needs_text(self):
+        t = self.task()
+        with self.assertRaises(self.commands.Fail):
+            self.commands.cmd_ask(self.args("  "))
+        self.assertNotIn("question", t)
+
+    def test_ask_clear_removes(self):
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        self.commands.cmd_ask(self.args(clear=True))
+        self.assertNotIn("question", t)
+        self.assertIsNone(self.said[-1]["question"])
+
+    def test_ready_clears_question(self):
+        import argparse
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        args = argparse.Namespace(id="SHEP-7", json=True, folder=None, summary="Done", details=None, proof=None, agents_md=None)
+        c = self.commands
+        with self.mock.patch.object(c, "review_refusal", lambda *a: None), self.mock.patch.object(c, "find_proof", lambda *a: None), \
+                self.mock.patch.object(c, "task_settings", lambda *a: []), self.mock.patch.object(c, "finalize", lambda s, t: "ok"), \
+                self.mock.patch.object(c, "refresh_sessions", lambda *a: None):
+            c.cmd_ready(args)
+        self.assertNotIn("question", t)
+
+    def test_tick_drops_answered_question(self):
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 4}]
+        self.tick.tick_store(self.store, {"done": [], "started": []})
+        self.assertIn("question", t)  # same turn: still asked
+        self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 5}]
+        self.tick.tick_store(self.store, {"done": [], "started": []})
+        self.assertNotIn("question", t)
+
+
 class Store:
     """Enough of herdr_task.store.Store for the commands, in memory."""
     def __init__(self, tasks):

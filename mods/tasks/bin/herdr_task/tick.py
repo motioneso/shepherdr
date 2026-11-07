@@ -10,7 +10,7 @@ import time
 
 from .base import Fail, guard, hc_json, now, PR_EVERY, run, SHELLS, STORE
 from .settings import machine_name, worker_argv
-from .agents import agent_log, agent_running, busy_again, detail, held_ask, live_agents, status_word, task_status
+from .agents import agent_log, agent_running, busy_again, detail, held_ask, live_agents, question_answered, status_word, task_status
 from .provider import NUDGE, provider_cut, provider_error, PROVIDER_WAITS
 from .sessions import refresh_sessions, session_of
 from .github import finish, merged_here, pr_pending, pr_problem, pr_view, watch_main
@@ -81,6 +81,14 @@ def back_pass(s, t, report):
         report.setdefault("working_again", []).append(s.ref(t))
 
 
+def ask_pass(s, t):
+    """A flagged question ends once its agent works a later turn (question_answered())."""
+    live = live_agents(s.key(t))
+    if any(status_word(k) == "working" for k in live) and question_answered(t, [detail(k) for k in live]):
+        t.pop("question", None)
+        s.dirty = True
+
+
 def tick_store(s, report):
     """One folder's turn: Ready tasks back at work are Working again, merged tasks become done,
     auto-merges go when they can, and queued tasks start while there's room."""
@@ -88,6 +96,8 @@ def tick_store(s, report):
     for t in s.data["tasks"]:
         if t["state"] == "ready":
             back_pass(s, t, report)
+        if t.get("question") and t["state"] in ("running", "ready"):
+            ask_pass(s, t)
         if t.get("worktree") and t["state"] in ("running", "ready"):
             facts(s, t, report)
             if t["state"] == "ready" and (t.get("pr") or {}).get("news"):
