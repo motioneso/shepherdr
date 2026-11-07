@@ -807,6 +807,56 @@ class RestartPause(unittest.TestCase):
         self.assertIn('event="ready"', self.sent.call_args.args[1])
 
 
+class BackgroundRuns(unittest.TestCase):
+    """run_busy() reads a hand-built process table: {pid: (ppid, name, cwd)}. Pid 100 is the agent."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.tick as tick
+        self.tick = tick
+
+    def busy(self, table, root="/w/task"):
+        base = {100: (50, "claude", "/w/task"), 50: (1, "tmux", "/"), 1: (0, "systemd", "/")}
+        return self.tick.run_busy({100}, root, {**base, **table})
+
+    def test_shell_under_agent_busy(self):
+        self.assertTrue(self.busy({101: (100, "bash", "/w/task"), 102: (101, "true", "/w/task")}))
+
+    def test_program_under_agent_shell_busy(self):
+        self.assertTrue(self.busy({101: (100, "bash", "/w/task"), 102: (101, "pytest", "/w/task")}, root=None))
+
+    def test_agent_helper_not_busy(self):
+        self.assertFalse(self.busy({103: (100, "node", "/w/task")}))
+
+    def test_detached_in_worktree_busy(self):
+        self.assertTrue(self.busy({104: (1, "pytest", "/w/task/sub")}))
+
+    def test_detached_outside_worktree_not_busy(self):
+        self.assertFalse(self.busy({104: (1, "pytest", "/elsewhere")}))
+
+    def test_person_shell_in_folder_not_busy(self):
+        table = {200: (50, "bash", "/w/task"), 201: (200, "vite", "/w/task"), 202: (200, "bash", "/w/task")}
+        self.assertFalse(self.busy(table, root=None))
+        self.assertFalse(self.busy(table))
+
+    def test_no_worktree_uses_descendants_only(self):
+        self.assertTrue(self.busy({101: (100, "bash", "/x")}, root=None))
+        self.assertFalse(self.busy({104: (1, "pytest", "/w/task")}, root=None))
+
+    def test_bg_pass_stamps(self):
+        from unittest import mock
+        s = mock.Mock(dirty=False)
+        s.key.return_value = "k"
+        t = {"id": 1, "worktree": "/w/task"}
+        table = {100: (50, "claude", "/w/task"), 101: (100, "bash", "/w/task")}
+        with mock.patch.object(self.tick, "live_agents", lambda key: [{"address": "t1"}]), \
+             mock.patch.object(self.tick, "detail", lambda k: {"foreground": {"pid": 100}}), \
+             mock.patch.object(self.tick, "now", lambda: 5000):
+            self.tick.bg_pass(s, t, table)
+        self.assertEqual(t["bg_busy"], 5000)
+        self.assertTrue(s.dirty)
+
+
 class AskCommand(unittest.TestCase):
     """herdr-task ask flags a question only the person can answer. In memory: hc, git and gh never run."""
 

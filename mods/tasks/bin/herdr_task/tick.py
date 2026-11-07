@@ -89,11 +89,74 @@ def ask_pass(s, t):
         s.dirty = True
 
 
+# ---- Background runs -------------------------------------------------------------------------
+# A worker that ends its turn while a test run goes on is Working, not Needs you. Each pass
+# stamps bg_busy (task_status() reads it) while a shell the agent started is open, or a program
+# runs under one, or (with a worktree) a program runs detached inside it. Helpers the agent
+# starts directly (MCP servers) and the person's own shells never count.
+
+
+def proc_table():
+    """{pid: (ppid, name, cwd)} for every process this user can see."""
+    table = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                stat = f.read()
+            name = stat[stat.index("(") + 1:stat.rindex(")")]
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+            table[int(pid)] = (ppid, name, os.readlink(f"/proc/{pid}/cwd"))
+        except (OSError, ValueError):
+            continue
+    return table
+
+
+def run_busy(agent_pids, root, table):
+    """True while a process the agents started runs (see above). root is the task's worktree, or
+    None when it has none: then only the agents' own descendants count."""
+    for pid, (ppid, name, cwd) in table.items():
+        if pid in agent_pids:
+            continue
+        chain, p, seen = [], ppid, {pid}
+        while p in table and p not in agent_pids and p not in seen and not table[p][1].startswith("systemd"):
+            chain.append(table[p][1])
+            seen.add(p)
+            p = table[p][0]
+        if p in agent_pids:
+            top = chain[-1] if chain else name
+            if top in SHELLS:
+                return True  # the agent's own shell, or a program under it
+            continue
+        inside = root and (cwd == root or cwd.startswith(root + os.sep))
+        if inside and name not in SHELLS and not any(c in SHELLS for c in chain):
+            return True  # detached inside the worktree
+    return False
+
+
+def bg_pass(s, t, table):
+    live = live_agents(s.key(t))
+    pids = set()
+    for k in live:
+        pid = ((detail(k) or {}).get("foreground") or {}).get("pid")
+        if isinstance(pid, int):
+            pids.add(pid)
+    root = os.path.realpath(t["worktree"]) if t.get("worktree") else None
+    if pids and run_busy(pids, root, table):
+        t["bg_busy"] = now()
+        s.dirty = True
+
+
 def tick_store(s, report):
     """One folder's turn: Ready tasks back at work are Working again, merged tasks become done,
     auto-merges go when they can, and queued tasks start while there's room."""
     from .restart import active_run
+    table = None
     for t in s.data["tasks"]:
+        if t["state"] == "running" and os.path.isdir("/proc") and live_agents(s.key(t)):
+            table = table if table is not None else proc_table()
+            bg_pass(s, t, table)
         if t["state"] == "ready":
             back_pass(s, t, report)
         if t.get("question") and t["state"] in ("running", "ready"):
