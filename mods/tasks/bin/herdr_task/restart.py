@@ -507,6 +507,7 @@ def resume_argv(rec: dict) -> list[str]:
     agent = rec["agent"]
     if agent not in AGENTS:
         return argv
+    optional_value_flags = set()
     value_flags = {"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
                    "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
                    "--enable", "--disable", "--local-provider", "--oss"}
@@ -516,7 +517,8 @@ def resume_argv(rec: dict) -> list[str]:
                        "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--agent",
                        "--agents", "--plugin-dir", "--fallback-model", "--output-format",
                        "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
-                       "--max-turns", "--max-budget-usd", "--tools", "--permission-prompt-tool"}
+                       "--max-turns", "--max-budget-usd", "--tools", "--permission-prompt-tool", "-n"}
+        optional_value_flags = {"-w", "--worktree", "-d", "--debug"}
     elif agent == "opencode":
         value_flags = {"--model", "-m", "--agent", "--port", "--hostname", "--log-level",
                        "--prompt", "--file", "-f"}
@@ -539,6 +541,12 @@ def resume_argv(rec: dict) -> list[str]:
         elif arg in value_flags:
             out.append(arg)
             if index < len(argv):
+                out.append(argv[index])
+                index += 1
+        elif arg in optional_value_flags:
+            out.append(arg)
+            # A one-word value belongs to the flag; a prompt has spaces.
+            if index < len(argv) and not argv[index].startswith("-") and not any(c.isspace() for c in argv[index]):
                 out.append(argv[index])
                 index += 1
         elif arg.startswith("-"):
