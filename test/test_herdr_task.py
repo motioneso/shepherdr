@@ -849,6 +849,7 @@ class AskCommand(unittest.TestCase):
         self.assertEqual(t["question"], {"text": "Ship to prod?", "at": 1000, "turns": {"t1": 5}})
         self.assertTrue(self.store.dirty)
         self.assertEqual(self.said[-1]["question"], "Ship to prod?")
+        self.assertEqual((self.said[-1]["ok"], self.said[-1]["task"]), (True, "SHEP-7"))
 
     def test_ask_refused_unless_running_or_ready(self):
         t = self.task(state="queued")
@@ -867,6 +868,7 @@ class AskCommand(unittest.TestCase):
         self.commands.cmd_ask(self.args(clear=True))
         self.assertNotIn("question", t)
         self.assertIsNone(self.said[-1]["question"])
+        self.assertEqual((self.said[-1]["ok"], self.said[-1]["task"]), (True, "SHEP-7"))
 
     def test_ready_clears_question(self):
         import argparse

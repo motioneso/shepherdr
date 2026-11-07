@@ -501,7 +501,7 @@ def cmd_ask(args):
             s.dirty = True
         v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
     q = t.get("question")
-    say(args, {**v, "question": q["text"] if q else None},
+    say(args, {**v, "ok": True, "task": s.ref(t), "question": q["text"] if q else None},
         f"{s.ref(t)}: asked the person: {q['text']}" if q else f"{s.ref(t)}: question cleared.")
 
 
