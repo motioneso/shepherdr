@@ -1,4 +1,6 @@
 """Persistent state and local agent snapshots for a box restart."""
+
+from __future__ import annotations
 from contextlib import contextmanager
 import fcntl
 import hashlib

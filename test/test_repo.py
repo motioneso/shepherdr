@@ -1,5 +1,6 @@
 """The repo as Herdr and the installer see it: the add-on list covers every mod, the layout has no
 live values, nothing personal is shipped, and the version is the same everywhere it's stated."""
+import ast
 import json
 import os
 import re
@@ -256,6 +257,21 @@ class Repo(unittest.TestCase):
         self.assertIn(v, open(J("RECIPE.md")).read())
         self.assertIn(v, open(J("README.md")).read())
 
+    # A Mac runs herdr-task on its own Python 3.9: newer syntax there stops every command.
+    def test_python_runs_on_3_9(self):
+        for path in [f for f in text_files() if f.endswith(".py")]:
+            src = open(path).read()
+            tree = ast.parse(src, path, feature_version=(3, 9))
+            if "from __future__ import annotations" in src:
+                continue
+            notes = [a.annotation for n in ast.walk(tree) if isinstance(n, ast.arguments)
+                     for a in n.args + n.kwonlyargs + n.posonlyargs + [n.vararg, n.kwarg] if a and a.annotation]
+            notes += [n.returns for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.returns]
+            notes += [n.annotation for n in ast.walk(tree) if isinstance(n, ast.AnnAssign)]
+            for note in notes:
+                bad = any(isinstance(x, ast.BinOp) and isinstance(x.op, ast.BitOr) for x in ast.walk(note))
+                self.assertFalse(bad, f"{os.path.relpath(path, ROOT)}:{note.lineno}: X | Y annotation needs "
+                                      "from __future__ import annotations on Python 3.9")
 
 if __name__ == "__main__":
     unittest.main()
