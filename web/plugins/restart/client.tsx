@@ -39,8 +39,8 @@ interface AgentRec { where?: string; address: string; status: string; runs?: str
 interface Run { id?: string; phase?: string; stopped?: number; total?: number; reboot_failed?: boolean; reboot_ms?: number; done_ms?: number; agents?: Record<string, AgentRec> }
 type View = null | 'confirm' | 'wait' | 'force' | 'after'
 
-/** the run whose waiting screen was closed by hand: it stays closed until the next run */
-let dismissed: string | undefined
+/** the run closed by hand; true means it was closed before its first status read finished */
+let dismissed: string | true | undefined
 const SEEN = 'shepherdr.restart.seen'
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const label = (r: AgentRec) => String(r.where ?? r.address).replace(' / ', ' · ')
@@ -141,8 +141,9 @@ function Wait() {
   const rows = Object.values(run?.agents ?? {}).sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), windText(r), r.status === 'stopped'])
   const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
   const cancel = () => go('cancel', () => show(null))
+  const close = () => { dismissed = run?.id ?? true; show(null) }
   return (
-    <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={() => (failed || winding ? void cancel() : ((dismissed = run?.id), show(null)))}
+    <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={failed || winding ? cancel : close} onDismiss={close}
       buttons={failed
         ? <Primary onClick={() => go('retry')}>{WORDS.tryAgain}</Primary>
         : winding ? <Primary disabled={!run} onClick={() => show('force')}>{WORDS.force}</Primary> : <span />}>
@@ -197,7 +198,11 @@ function Screens() {
     let gone = false
     const look = () => call('status').then((r) => {
       if (gone) return
-      if ((r as Run).id) return (r as Run).id === dismissed ? undefined : show('wait')
+      if ((r as Run).id) {
+        if (dismissed === true) dismissed = (r as Run).id
+        return (r as Run).id === dismissed ? undefined : show('wait')
+      }
+      if (dismissed === true) dismissed = undefined
       return after(() => !gone)
     }, () => undefined)
     void look()
@@ -210,7 +215,7 @@ function Screens() {
 
 function RestartButton() {
   return (
-    <FootButton aria-label="Restart the box" onClick={() => show('confirm')}>
+    <FootButton aria-label="Restart the box" onClick={() => call('status').then((r) => show(r.id ? 'wait' : 'confirm'), () => show('confirm'))}>
       <RestartIcon className="size-4 shrink-0 text-fg3 coarse:text-fg2 phone:size-5 phone:text-fg2" />
       <span className="sr-only">Restart the box</span>
     </FootButton>

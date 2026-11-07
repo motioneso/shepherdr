@@ -129,26 +129,26 @@ export function RowMenu({ menu, label, className, children }: { menu: RowMenuSta
 
 /**
  * The shade and box every question sits in: it grows in like any dialog (slides up on a phone), and goes the same way.
- * Escape or a tap on the shade cancels; Tab stays inside it; the focus goes back to where it was once it closes.
+ * Escape or a tap on the shade dismisses (defaults to Cancel); Tab stays inside it; focus returns once it closes.
  * safe: Cancel takes the focus, so Enter loses nothing.
  * The window's larger cards (the Accept card): sub, a muted line under the title; closer, the × at its top right that
  * closes it as Cancel does; foot, lines over the buttons that stay put while the body scrolls; wide, 640 across.
  */
-export function Dialog({ title, sub, closer, foot, wide, children, buttons, safe, cancel = 'Cancel', onCancel }: { title: string; sub?: ReactNode; closer?: boolean; foot?: ReactNode; wide?: boolean; children: ReactNode; buttons: ReactNode; safe?: boolean; cancel?: string; onCancel: () => void }) {
+export function Dialog({ title, sub, closer, foot, wide, children, buttons, safe, cancel = 'Cancel', onCancel, onDismiss = onCancel }: { title: string; sub?: ReactNode; closer?: boolean; foot?: ReactNode; wide?: boolean; children: ReactNode; buttons: ReactNode; safe?: boolean; cancel?: string; onCancel: () => void; onDismiss?: () => void }) {
   const phone = useUI((u) => u.device === 'phone')
   const shade = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   useMotion(shade, phone ? 'sheet' : 'dialog')
   // read while it renders, before a button in it takes the focus: the row, or wherever it was
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
-  const cancelling = useRef(onCancel)
-  cancelling.current = onCancel
+  const dismissing = useRef(onDismiss)
+  dismissing.current = onDismiss
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopImmediatePropagation()
-        cancelling.current()
+        dismissing.current()
       } else if (e.key === 'Tab' && box.current) {
         const bs = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled)')]
         const at = bs.indexOf(document.activeElement as HTMLElement)
@@ -163,7 +163,7 @@ export function Dialog({ title, sub, closer, foot, wide, children, buttons, safe
     }
   }, [opener])
   return (
-    <div ref={shade} className="absolute inset-0 z-30 flex items-start justify-center bg-black/35 px-6 py-12 phone:items-end phone:p-3 phone:pb-[max(env(safe-area-inset-bottom),--spacing(3))]" onClick={(e) => e.target === e.currentTarget && onCancel()}>
+    <div ref={shade} className="absolute inset-0 z-30 flex items-start justify-center bg-black/35 px-6 py-12 phone:items-end phone:p-3 phone:pb-[max(env(safe-area-inset-bottom),--spacing(3))]" onClick={(e) => e.target === e.currentTarget && onDismiss()}>
       <div ref={box} data-panel role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc" className={clsx('w-full rounded-box bg-bg p-5 shadow-dialog phone:max-w-none', wide ? 'max-w-[640px]' : 'max-w-[400px]')}>
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
