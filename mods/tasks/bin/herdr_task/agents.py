@@ -55,47 +55,100 @@ STATUSES = {"todo": "To do", "queued": "Queued", "working": "Working", "needs": 
 PAUSED = "Paused for a box restart"
 
 
+# An idle agent counts as busy while a background run of its own was seen this recently (bg_busy),
+# but only for BG_HIDE_MS after its last turn ended: a wait loop cannot hide an idle agent for ever.
+BG_BUSY_MS = 150_000
+BG_HIDE_MS = 20 * 60_000
+
+
+def bg_hides(task, live):
+    """A background run still hides this idle task: one was seen lately and its agents' last turn
+    ended less than BG_HIDE_MS ago (status_ms; unknown means nothing to hide behind)."""
+    ended = max([k.get("status_ms") or 0 for k in live] + [0])
+    return bool(live) and ended > 0 and now() - (task.get("bg_busy") or 0) < BG_BUSY_MS and now() - ended < BG_HIDE_MS
+
+
+def question_answered(task, live):
+    """A flagged question (herdr-task ask) ends once a non-reviewer agent works on the turn ask stored
+    (the one after the asking turn) or a later one, or has finished a turn since (its turn count
+    passed it), so a reply that came and ended between two ticks still counts. The asking turn's own
+    end never does."""
+    seen = (task.get("question") or {}).get("turns") or {}
+    for k in live:
+        if (k.get("labels") or {}).get("herdr.role") == "reviewer":
+            continue
+        turn, first = k.get("turn") or 0, seen.get(k.get("address"), 0)
+        if (status_word(k) == "working" and turn >= first) or (k.get("address") in seen and turn > first):
+            return True
+    return False
+
+
 def task_status(task, live):
-    """(status, needs, why): a STATUSES key; for Needs you what kind ("attention", "asks",
-    "reply", "stopped") and a one-line reason. live = its running agents (hc records)."""
+    """(status, needs, why): a STATUSES key; for Needs you what kind ("asks", "question", "provider",
+    and with no Assistant "attention", "reply", "stopped") and a one-line reason. live = its running
+    agents (hc records). status_aside() also says when a stop goes to the Assistant instead."""
+    return status_aside(task, live)[:3]
+
+
+def status_aside(task, live):
+    """(status, needs, why, aside): as task_status(), plus aside, the Assistant-only stop that shows as
+    Working: "idle", "stopped", "attention", "provider" or None. Needs you holds only what the person
+    must do (an agent asking, a flagged question, signed out); with no running
+    Assistant (the news pass stamps task["assistant"]; a task never stamped counts as having none,
+    the safe side) an aside is Needs you again, with the kind it had before asides. Same rules as core/tasks.js place()."""
     if task.get("restart_paused"):
-        return "queued", None, PAUSED
+        return "queued", None, PAUSED, None
     st = task["state"]
     if st not in ("running", "ready"):
-        return (st if st in STATUSES else "todo"), None, None
-    if task.get("attention"):
-        return "needs", "attention", task["attention"]
-    states = []
-    for k in live:
-        x = k.get("status")
-        states.append(x.get("state") if isinstance(x, dict) else x)
-    # Cut off by its provider (retry_pass): still Working while Herdr waits to tell it to carry
-    # on; Needs you once the tries are used up, or at once for what waiting can't fix.
-    r = task.get("retry") if st == "running" else None
-    if r and any(k.get("address") == r.get("address") for k in live) and ("blocked" not in states or r.get("over")):
-        return ("needs", "provider", r.get("reason")) if r.get("over") else ("working", None, retry_line(r))
+        return (st if st in STATUSES else "todo"), None, None, None
+    states = [status_word(k) for k in live]
+    no_assistant = not task.get("assistant")
+
+    def aside(kind, why, needs, board_why=True):
+        # board_why False: the board shows no line (view() fills idle's with the last words).
+        if no_assistant:
+            return "needs", needs, why, None
+        return "working", None, why if board_why else None, kind
+
+    q = task.get("question")
     if "blocked" in states:
-        return "needs", "asks", REASONS["question"]
+        return "needs", "asks", (fit(q["text"]) if q and q.get("text") else REASONS["question"]), None
+    if q and not question_answered(task, live):
+        return "needs", "question", fit(q.get("text") or "") or REASONS["flagged"], None
+    # Cut off by its provider (retry_pass): still Working while Herdr waits to tell it to carry on;
+    # an aside once the tries are used up, Needs you only when signed out (which outranks attention).
+    r = task.get("retry") if st == "running" else None
+    r = r if r and any(k.get("address") == r.get("address") for k in live) else None
+    if r and r.get("over") and r.get("reason") == REASONS["signed_out"]:
+        return "needs", "provider", r.get("reason"), None
+    if task.get("attention"):
+        return aside("attention", task["attention"], "attention")
+    if r:
+        return aside("provider", r.get("reason"), "provider") if r.get("over") else ("working", None, retry_line(r), None)
     if busy_again(task, live):
-        return "working", None, WORKING_AGAIN
+        return "working", None, WORKING_AGAIN, None
     if st == "ready":
         if task.get("merge_requested") and live:
-            return "merging", None, None
+            return "merging", None, None, None
         if task.get("auto_merge") and task.get("pr") and not task.get("merged"):
-            return "merging", None, "Merges once its checks pass"
-        return "ready", None, None
+            return "merging", None, "Merges once its checks pass", None
+        return "ready", None, None, None
     # An agent that hasn't reported yet is starting: working.
     if any(x not in ("idle", "done", "blocked") for x in states):
-        return "working", None, None
+        return "working", None, None, None
     # Just started: its terminal still runs the shell that starts the agent, or the agent is idle
     # before its first message lands. Working, until it ends or STARTING_MS pass.
     if starting(task):
-        return "working", None, None
+        return "working", None, None, None
+    # Idle, but a background run of its own was seen lately and its last turn ended less than
+    # BG_HIDE_MS ago: still at work. Never with no Assistant: then the person gets Needs you.
+    if not no_assistant and bg_hides(task, live):
+        return "working", None, "Waiting on a background run", None
     # Quiet without saying ready: alive, it ended its turn (view() says on what: its question or
     # its last sentence); its process gone, the agent stopped.
     if live:
-        return "needs", "reply", REASONS["reply"]
-    return "needs", "stopped", STOPPED
+        return aside("idle", REASONS["reply"], "reply", False)
+    return aside("stopped", STOPPED, "stopped")
 
 
 STOPPED = "Agent stopped"
@@ -147,7 +200,7 @@ LINE_MAX = 40
 # do (as Shepherdr's SUMMARY_MAX); the rest goes in --details or the proof.
 SUMMARY_MAX = 160
 REASONS = {"plan": "Plan to approve", "permission": "Asks permission", "question": "Question for you",
-           "reply": "Waits for your reply", "signed_out": "Signed out"}
+           "reply": "Waits for your reply", "signed_out": "Signed out", "flagged": "Question for you"}
 
 
 def fit(text, n=LINE_MAX):

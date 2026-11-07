@@ -313,7 +313,7 @@ def cmd_ready(args):
                 # "For AGENTS.md": what the next agent would need about setting up or testing this
                 # repo; the Assistant decides whether it goes into the repo's AGENTS.md.
                 t["agents_md"] = note[:300]
-            for k in ("attention", "fix_requested", "progress", "retry", "review_out", "back"):
+            for k in ("attention", "fix_requested", "progress", "retry", "review_out", "back", "question"):
                 t.pop(k, None)
             # Its agents' turns now: a later turn of theirs takes it back to work (busy_again()).
             t["ready_turns"] = ready_turns(live_agents(s.key(t)))
@@ -479,6 +479,30 @@ def cmd_status(args):
         note += " Add --left with your best guess of the time left (like 20m) to every status."
     say(args, {**v, "cut": shown != text}, f"{s.ref(t)}: {shown}" + (f" · {args.done}%" if args.done is not None else "")
         + (f" · ~{minutes(round(left / 60000))} left" if left is not None else "") + "." + note)
+
+
+def cmd_ask(args):
+    """A task's agent (or its Assistant) flags a question only the person can answer. The task
+    then shows Needs you with that text, until the agent works a later turn, ready is said, or
+    --clear. Stores the turn after the asking one per agent (ready_turns), so the asking turn's
+    own end never answers it (question_answered())."""
+    text = " ".join(str(args.text or "").split())
+    if not args.clear and not text:
+        raise Fail("Say what only the person can answer: herdr-task ask <id> \"Ship to prod?\" (or --clear).")
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if args.clear:
+            if t.pop("question", None) is not None:
+                s.dirty = True
+        else:
+            if t["state"] not in ("running", "ready"):
+                raise Fail(f"{s.ref(t)} isn't being worked on ({STATUSES.get(t['state'], t['state'])}); nothing to ask.")
+            t["question"] = {"text": text, "at": now(), "turns": ready_turns([detail(k) for k in live_agents(s.key(t))])}
+            s.dirty = True
+        v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
+    q = t.get("question")
+    say(args, {**v, "ok": True, "task": s.ref(t), "question": q["text"] if q else None},
+        f"{s.ref(t)}: asked the person: {q['text']}" if q else f"{s.ref(t)}: question cleared.")
 
 
 ALERT = "herdr.alert"

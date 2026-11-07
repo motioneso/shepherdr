@@ -228,7 +228,7 @@ class Autopilot(unittest.TestCase):
             pass
         with open(self.ap.STATE) as f:
             d = json.load(f)
-        self.assertEqual(d["version"], 2)
+        self.assertEqual(d["version"], 3)
         self.assertNotIn("on", d["everywhere"])
         self.assertEqual(d["spaces"]["on1"]["on"], True)
         for a in d["spaces"].values():
@@ -290,6 +290,59 @@ class Autopilot(unittest.TestCase):
         lines = out.getvalue().splitlines()
         self.assertTrue(lines[0].startswith("Every space: Every hour"), lines)
         self.assertTrue(lines[1].startswith("tt-repo: Autopilot on"), lines)
+
+
+class TaskStatusCases(unittest.TestCase):
+    """status_aside() passes the cases core/tasks.test.js checks place() on."""
+
+    def test_cases(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        with open(os.path.join(ROOT, "core", "task-status.cases.json")) as f:
+            data = json.load(f)
+        for c in data["cases"]:
+            live = [{"address": a["address"], "status": {"state": a["status"]}, "turn": a.get("turn", 0),
+                     "labels": {"herdr.role": a["role"]}, "status_ms": a.get("status_ms")} for a in c["live"]]
+            with mock.patch.object(agents, "now", lambda: data["now"]):
+                status, needs, why, aside = agents.status_aside(c["task"], live)
+            self.assertEqual({"section": status, "needs": needs, "aside": aside}, c["expect"], c["name"])
+
+    def test_task_status_keeps_its_three_part_shape(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        t = {"id": 1, "state": "running", "started": 0}
+        self.assertEqual(agents.task_status(t, [])[0], "needs")  # never stamped: no Assistant, the safe side
+        self.assertEqual(agents.task_status({**t, "assistant": True}, [])[0], "working")
+        self.assertEqual(len(agents.task_status(t, [])), 3)
+        self.assertEqual(agents.BG_HIDE_MS, 20 * 60_000)
+        self.assertEqual(agents.BG_BUSY_MS, 150_000)
+
+    def test_flagged_question_words(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        live = [{"address": "t1", "status": {"state": "idle"}, "turn": 3}]
+        t = {"id": 1, "state": "running", "started": 0, "question": {"text": "Ship to prod?", "at": 1, "turns": {"t1": 3}}}
+        self.assertEqual(agents.task_status(t, live)[1:], ("question", "Ship to prod?"))
+        t["question"]["text"] = ""
+        self.assertEqual(agents.task_status(t, live)[2], "Question for you")
+        self.assertTrue(agents.question_answered(t, [{"address": "t1", "status": {"state": "working"}, "turn": 3}]))
+        self.assertFalse(agents.question_answered(t, live))
+
+
+class FlaggedQuestionView(unittest.TestCase):
+    def test_view_keeps_the_flagged_words_over_progress(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        import herdr_task.output as output
+        task = {"id": 1, "state": "running", "started": 1, "progress": {"text": "Building tests"},
+                "question": {"text": "Ship to prod?", "turns": {"t1": 3}}}
+        live = [{"address": "t1", "agent": "claude", "status": {"state": "blocked"}}]
+        store = mock.Mock()
+        store.loc, store.prefix, store.write = {"folder": "/x"}, "T", False
+        with mock.patch.object(agents, "turn_began", return_value=0), \
+                mock.patch.object(output, "waiting_for", return_value=[]), mock.patch.object(output, "waiting_ext", return_value=None), \
+                mock.patch.object(output, "agent_running", return_value=True):
+            self.assertEqual(output.view(store, task, live)["why"], "Ship to prod?")
 
 
 class BackToWork(unittest.TestCase):
@@ -635,6 +688,8 @@ class RestartPause(unittest.TestCase):
     """Restart guards in a throwaway run/news store; external programs can never run."""
 
     def setUp(self):
+        # The Assistant's hc record: live, an agent running in it (not a bare shell).
+        self.assistant_k = {"address": "assistant", "state": "live", "foreground": {"name": "claude"}}
         from pathlib import Path
         from unittest import mock
         sys.path.insert(0, BIN)
@@ -667,7 +722,7 @@ class RestartPause(unittest.TestCase):
             (news, "live_agents", lambda key: self.live), (news, "detail", lambda k: k),
             (news, "now", lambda: self.clock), (news, "news_read", lambda *a: None),
             (news, "held_pass", lambda *a: None), (news, "coordinator_in", lambda *a: "assistant"),
-            (news, "hc_json", lambda *a: None),
+            (news, "hc_json", lambda *a: self.assistant_k if a[:1] == ("get",) else None),
         ):
             self.enterContext(mock.patch.object(mod, name, value))
         self.sent = self.enterContext(mock.patch.object(news, "news_send", return_value=True))
@@ -781,6 +836,416 @@ class RestartPause(unittest.TestCase):
         self.assertIn('event="ready"', self.sent.call_args.args[1])
 
 
+class BoardNews(unittest.TestCase):
+    """News for the Assistant: asides are told to it, never shown as Needs you, each reason once."""
+
+    setUp0 = RestartPause.setUp
+    task = RestartPause.task
+    pass_news = RestartPause.pass_news
+
+    def setUp(self):
+        self.setUp0()
+        self.enterContext(self.mock.patch.object(self.agents, "now", lambda: self.clock))
+        self.assistant = "assistant"
+        self.enterContext(self.mock.patch.object(self.news, "coordinator_in", lambda *a: self.assistant))
+        self.working = [{"address": "t1", "agent": "claude", "status": "working"}]
+        self.idle = [{"address": "t1", "agent": "claude", "status": "idle"}]
+
+    def lines(self):
+        return [x for c in self.sent.call_args_list for x in c.args[1].split("\n")]
+
+    def settle(self, n=2):
+        for _ in range(n):
+            self.pass_news()
+
+    def test_idle_tells_assistant_not_person(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = self.idle
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="idle"', lines[0])
+        self.assertIn("went idle", lines[0])
+        from herdr_task.output import view
+        v = view(self.store, task, live=self.live)
+        self.assertEqual((v["status"], v["aside"]), ("working", "idle"))
+
+    def test_failed_event_kept_for_stopped(self):
+        self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = []
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="failed"', lines[0])
+
+    def test_attention_event(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["attention"] = "Checks failing"
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="attention"', lines[0])
+        self.assertIn("needs a look: Checks failing", lines[0])
+
+    def test_bg_grace_silences_idle(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = self.idle
+        task["bg_busy"] = self.clock - 5 * 60000
+        self.pass_news()  # 5 min old when it flips; settled passes follow
+        self.sent.assert_not_called()
+        task["bg_busy"] = self.clock - 11 * 60000
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="idle"', lines[0])
+
+    def test_told_once(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.live = self.idle
+        self.settle(5)
+        self.assertEqual(len(self.lines()), 1)
+        self.live = self.working
+        self.settle()
+        self.live = self.idle
+        self.settle(3)
+        self.assertEqual(len(self.lines()), 1)  # same reason after flipping back: still told once
+        task["state"] = "ready"
+        self.live = []
+        self.settle()
+        task["state"] = "running"
+        self.live = self.idle
+        self.settle(3)
+        self.assertEqual(len([x for x in self.lines() if 'event="idle"' in x]), 2)
+
+    def test_no_assistant_stamps_and_falls_back(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        self.assistant = None
+        self.live = self.idle
+        self.pass_news()
+        self.assertNotIn("assistant", task)
+        from herdr_task.output import view
+        self.assertEqual(view(self.store, task, live=self.live)["status"], "needs")
+        self.assistant = "assistant"
+        self.pass_news()
+        self.assertIs(task.get("assistant"), True)
+
+    def test_news_is_never_typed_into_a_pane_without_a_running_agent(self):
+        self.task()
+        self.live = self.working
+        self.pass_news()
+        self.assistant_k = {"address": "assistant", "state": "live", "foreground": {"name": "bash"}}  # the agent quit
+        self.live = self.idle
+        self.settle(4)
+        self.sent.assert_not_called()
+        told = self.news_state()["seen"][self.store.slug]["7"].get("told") or []
+        self.assertEqual(told, [])  # not marked told: it is still to be said
+        self.assistant_k = {"address": "assistant", "state": "live", "foreground": {"name": "claude"}}
+        self.settle(2)
+        self.assertEqual(len(self.lines()), 1)
+
+    def news_state(self):
+        with open(self.news.NEWS) as f:
+            return json.load(f)
+
+    def test_idle_past_the_hide_window_names_the_running_command(self):
+        task = self.task(assistant=True)
+        self.live = self.working
+        self.pass_news()
+        self.live = [{"address": "t1", "agent": "claude", "status": "idle", "status_ms": self.clock - 25 * 60000}]
+        task["bg_busy"], task["bg_cmd"] = self.clock - 30000, "sleep 3600"
+        self.settle()
+        idle = [x for x in self.lines() if 'event="idle"' in x]
+        self.assertEqual(len(idle), 1)
+        self.assertIn("still running: sleep 3600", idle[0])
+
+    def test_background_run_hides_idle_agent_only_for_twenty_minutes(self):
+        task = self.task(assistant=True, bg_busy=self.clock - 30000)
+        for ended, hidden in ((5, True), (21, False)):
+            live = [{"address": "t1", "status": {"state": "idle"}, "status_ms": self.clock - ended * 60000}]
+            status = self.agents.task_status(task, live)
+            self.assertEqual(status[0], "working")
+            self.assertEqual(self.agents.status_aside(task, live)[3], None if hidden else "idle")
+
+    def test_upgrade_first_pass_tells_nothing(self):
+        self.task()
+        self.live = self.idle
+        with open(self.news.NEWS, "w") as f:
+            json.dump({"seen": {self.store.slug: {"_init": True, "7": {"status": "working"}}}, "outbox": [], "quiet": {}}, f)
+        state = self.pass_news()
+        self.sent.assert_not_called()
+        self.assertEqual(state["v"], 2)
+        self.settle()
+        self.sent.assert_not_called()  # told for that reason already
+
+    def test_flicker_before_delivery_is_not_told(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["attention"] = "A"
+        self.pass_news()  # queued, not settled
+        del task["attention"]
+        self.pass_news()  # dropped unsent
+        self.sent.assert_not_called()
+        task["attention"] = "A"
+        self.settle(3)
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_told_remembers_every_reason(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        for why in ("A", "B", "A"):
+            task["attention"] = why
+            self.settle(3)
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_upgrade_drops_old_outbox(self):
+        self.task(state="ready")
+        self.live = []
+        old = {"key": f"{self.store.slug}#7", "space": "sp1", "folder": "f", "event": "ready", "status": "ready",
+               "stall": None, "text": "OLD", "at": self.clock - 60000}
+        with open(self.news.NEWS, "w") as f:
+            json.dump({"seen": {self.store.slug: {"_init": True, "7": {"status": "ready"}}}, "outbox": [old], "quiet": {}}, f)
+        self.settle(3)
+        self.sent.assert_not_called()
+
+    def test_automation_events(self):
+        from herdr_task import automations
+        task = self.task(assistant=True)
+        seen = {}
+        with self.mock.patch.object(automations, "live_agents", lambda key: self.live), \
+             self.mock.patch.object(automations, "now", lambda: self.clock):
+            self.live = self.working
+            automations.events_in(self.store, seen)
+            self.live = []  # stopped
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+            self.assertIn("failed", names)
+            self.assertNotIn("needs-you", names)
+            self.live = self.working
+            automations.events_in(self.store, seen)
+            task.pop("assistant")
+            self.live = []
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+            self.assertIn("needs-you", names)
+            self.live = self.working
+            task["assistant"] = True
+            automations.events_in(self.store, seen)
+            self.live = self.idle
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+            self.assertEqual(names.count("idle"), 1)
+            self.assertNotIn("needs-you", names)
+
+    def test_automation_attention_is_not_failed(self):
+        from herdr_task import automations
+        task = self.task(assistant=True)
+        seen = {}
+        with self.mock.patch.object(automations, "live_agents", lambda key: self.live), \
+             self.mock.patch.object(automations, "now", lambda: self.clock):
+            self.live = self.working
+            automations.events_in(self.store, seen)
+            task["attention"] = "Checks failing"
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+        self.assertEqual(names, ["attention"])
+
+    def test_automation_failed_for_queued_start_failure(self):
+        from herdr_task import automations
+        task = self.task(state="queued")
+        seen = {}
+        with self.mock.patch.object(automations, "live_agents", lambda key: []), \
+             self.mock.patch.object(automations, "now", lambda: self.clock):
+            automations.events_in(self.store, seen)
+            task["attention"] = "Couldn't start: no space"
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+        self.assertEqual(names, ["failed"])
+
+    def test_question_is_needs_you_event(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["question"] = {"text": "Ship to prod?", "at": self.clock, "turns": {"t1": 9}}
+        self.settle()
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn('event="needs-you"', lines[0])
+
+
+class BackgroundRuns(unittest.TestCase):
+    """run_busy() reads a hand-built process table: {pid: (ppid, name, cwd)}. Pid 100 is the agent."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.tick as tick
+        self.tick = tick
+
+    def busy(self, table, root="/w/task"):
+        base = {100: (50, "claude", "/w/task"), 50: (1, "tmux", "/"), 1: (0, "systemd", "/")}
+        return self.tick.run_busy({100}, root, {**base, **table})
+
+    def test_shell_under_agent_busy(self):
+        self.assertTrue(self.busy({101: (100, "bash", "/w/task"), 102: (101, "true", "/w/task")}))
+
+    def test_busy_names_the_shell_the_run_sits_under(self):
+        self.assertEqual(self.busy({101: (100, "bash", "/w/task"), 102: (101, "sleep", "/w/task")}), 101)
+
+    def test_program_under_agent_shell_busy(self):
+        self.assertTrue(self.busy({101: (100, "bash", "/w/task"), 102: (101, "pytest", "/w/task")}, root=None))
+
+    def test_agent_helper_not_busy(self):
+        self.assertFalse(self.busy({103: (100, "node", "/w/task")}))
+
+    def test_detached_in_worktree_busy(self):
+        self.assertTrue(self.busy({104: (1, "pytest", "/w/task/sub")}))
+
+    def test_detached_outside_worktree_not_busy(self):
+        self.assertFalse(self.busy({104: (1, "pytest", "/elsewhere")}))
+
+    def test_person_shell_in_folder_not_busy(self):
+        table = {200: (50, "bash", "/w/task"), 201: (200, "vite", "/w/task"), 202: (200, "bash", "/w/task")}
+        self.assertFalse(self.busy(table, root=None))
+        self.assertFalse(self.busy(table))
+
+    def test_no_worktree_uses_descendants_only(self):
+        self.assertTrue(self.busy({101: (100, "bash", "/x")}, root=None))
+        self.assertFalse(self.busy({104: (1, "pytest", "/w/task")}, root=None))
+
+    def test_systemd_utility_is_not_a_manager(self):
+        table = {200: (50, "bash", "/w/task"), 201: (200, "systemd-inhibit", "/w/task"), 202: (201, "node", "/w/task")}
+        self.assertFalse(self.busy(table))
+
+    def test_bg_pass_ignores_leftover_shell_terminal(self):
+        from unittest import mock
+        s = mock.Mock(dirty=False)
+        s.key.return_value = "k"
+        t = {"id": 1, "worktree": "/w/task"}
+        table = {100: (50, "claude", "/w/task"), 200: (50, "bash", "/w/task"), 201: (200, "bash", "/w/task"),
+                 202: (201, "vite", "/w/task")}
+        fg = {"w": {"pid": 100, "name": "claude"}, "r": {"pid": 200, "name": "bash"}}
+        with mock.patch.object(self.tick, "live_agents", lambda key: [{"address": "w"}, {"address": "r"}]), \
+             mock.patch.object(self.tick, "detail", lambda k: {"address": k["address"], "foreground": fg[k["address"]]}):
+            self.tick.bg_pass(s, t, table)
+        self.assertNotIn("bg_busy", t)
+
+    def test_bg_pass_stamps(self):
+        from unittest import mock
+        s = mock.Mock(dirty=False)
+        s.key.return_value = "k"
+        t = {"id": 1, "worktree": "/w/task"}
+        table = {100: (50, "claude", "/w/task"), 101: (100, "bash", "/w/task")}
+        with mock.patch.object(self.tick, "live_agents", lambda key: [{"address": "t1"}]), \
+             mock.patch.object(self.tick, "detail", lambda k: {"foreground": {"pid": 100, "name": "claude"}}), \
+             mock.patch.object(self.tick, "command_of", lambda pid: "bash -c sleep 600" if pid == 101 else ""), \
+             mock.patch.object(self.tick, "now", lambda: 5000):
+            self.tick.bg_pass(s, t, table)
+        self.assertEqual(t["bg_busy"], 5000)
+        self.assertEqual(t["bg_cmd"], "bash -c sleep 600")
+        self.assertTrue(s.dirty)
+
+
+class AskCommand(unittest.TestCase):
+    """herdr-task ask flags a question only the person can answer. In memory: hc, git and gh never run."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        import herdr_task.commands as commands
+        import herdr_task.tick as tick
+        self.commands, self.tick, self.mock = commands, tick, mock
+        self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 4}]
+        self.store = Store([])
+        self.said = []
+
+        def never(*a, **k):
+            raise AssertionError("ran a program")
+        for mod, name, value in ((commands, "run", never), (commands, "git", never), (commands, "gh", never),
+                                 (commands, "open_store", lambda args, write=True: self.store),
+                                 (commands, "view", lambda s, t, live=None: dict(t)),
+                                 (commands, "say", lambda args, v, text: self.said.append(v)),
+                                 (commands, "now", lambda: 1000),
+                                 (commands, "live_agents", lambda key: self.live), (commands, "detail", lambda k: k),
+                                 (tick, "live_agents", lambda key: self.live), (tick, "detail", lambda k: k)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def task(self, state="running", **more):
+        t = {"id": 7, "title": "Web client", "state": state, "agents": [], **more}
+        self.store.data["tasks"] = [t]
+        return t
+
+    def args(self, text=None, clear=False):
+        import argparse
+        return argparse.Namespace(id="SHEP-7", json=True, folder=None, text=text, clear=clear)
+
+    def test_ask_sets_question(self):
+        t = self.task()
+        self.commands.cmd_ask(self.args("Ship to prod?"))
+        self.assertEqual(t["question"], {"text": "Ship to prod?", "at": 1000, "turns": {"t1": 5}})
+        self.assertTrue(self.store.dirty)
+        self.assertEqual(self.said[-1]["question"], "Ship to prod?")
+        self.assertEqual((self.said[-1]["ok"], self.said[-1]["task"]), (True, "SHEP-7"))
+
+    def test_ask_refused_unless_running_or_ready(self):
+        t = self.task(state="queued")
+        with self.assertRaises(self.commands.Fail):
+            self.commands.cmd_ask(self.args("Ship to prod?"))
+        self.assertNotIn("question", t)
+
+    def test_ask_needs_text(self):
+        t = self.task()
+        with self.assertRaises(self.commands.Fail):
+            self.commands.cmd_ask(self.args("  "))
+        self.assertNotIn("question", t)
+
+    def test_tick_clears_a_question_whose_reply_turn_already_ended(self):
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "turn": 5}]
+        self.tick.ask_pass(self.store, t)  # the asking turn's own end
+        self.assertIn("question", t)
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "turn": 6}]
+        self.tick.ask_pass(self.store, t)  # a reply turn started and ended between two ticks
+        self.assertNotIn("question", t)
+
+    def test_ask_clear_removes(self):
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        self.commands.cmd_ask(self.args(clear=True))
+        self.assertNotIn("question", t)
+        self.assertIsNone(self.said[-1]["question"])
+        self.assertEqual((self.said[-1]["ok"], self.said[-1]["task"]), (True, "SHEP-7"))
+
+    def test_ready_clears_question(self):
+        import argparse
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        args = argparse.Namespace(id="SHEP-7", json=True, folder=None, summary="Done", details=None, proof=None, agents_md=None)
+        c = self.commands
+        with self.mock.patch.object(c, "review_refusal", lambda *a: None), self.mock.patch.object(c, "find_proof", lambda *a: None), \
+                self.mock.patch.object(c, "task_settings", lambda *a: []), self.mock.patch.object(c, "finalize", lambda s, t: "ok"), \
+                self.mock.patch.object(c, "refresh_sessions", lambda *a: None):
+            c.cmd_ready(args)
+        self.assertNotIn("question", t)
+
+    def test_tick_drops_answered_question(self):
+        t = self.task(question={"text": "Ship?", "at": 1, "turns": {"t1": 5}})
+        self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 4}]
+        self.tick.tick_store(self.store, {"done": [], "started": []})
+        self.assertIn("question", t)  # same turn: still asked
+        self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 5}]
+        self.tick.tick_store(self.store, {"done": [], "started": []})
+        self.assertNotIn("question", t)
+
+
 class Store:
     """Enough of herdr_task.store.Store for the commands, in memory."""
     def __init__(self, tasks):
@@ -801,6 +1266,73 @@ class Store:
 
     def key(self, t):
         return f"f#{t['id']}"
+
+
+class OldRecords(unittest.TestCase):
+    """Upgrades: old saved records neither replay events nor lose triggers."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+
+    def test_old_automation_record_is_only_a_baseline(self):
+        import herdr_task.automations as automations
+        from unittest import mock
+        s = Store([{"id": 3, "title": "T", "state": "running", "started": 0, "assistant": True}])
+        old = {"state": "running", "status": "working", "needs": None, "needs_you": False}  # before failed/aside
+        seen = {"_init": True, "3": old}
+        with mock.patch.object(automations, "live_agents", lambda key: []), mock.patch.object(automations, "now", lambda: 10 ** 12):
+            names = [e for e, _ in automations.events_in(s, seen)]  # stopped: would be failed
+        self.assertNotIn("failed", names)
+        self.assertIn("failed", seen["3"])
+        with mock.patch.object(automations, "live_agents", lambda key: []), mock.patch.object(automations, "now", lambda: 10 ** 12):
+            self.assertEqual([e for e, _ in automations.events_in(s, seen)], [])
+
+    def test_saved_event_choices_widen_once(self):
+        import herdr_task.automations as automations
+        self.assertEqual(automations.widen_events(["needs-you"]), ["needs-you", "idle"])
+        self.assertEqual(automations.widen_events(["failed", "ready"]), ["failed", "attention", "ready"])
+        self.assertEqual(automations.widen_events(["failed", "attention"]), ["failed", "attention"])
+        self.assertEqual(automations.widen_events(None), [])
+        import herdr_task.store as store
+        d = {"automations": [{"on": ["needs-you", "failed"]}, {"on": ["ready"]}], "tasks": []}
+        st = store.Store.__new__(store.Store)
+        st.data, st.dirty, st.path = d, False, __file__
+        st.widen_automations()
+        self.assertEqual(d["automations"][0]["on"], ["needs-you", "idle", "failed", "attention"])
+        self.assertEqual(d["automations"][1]["on"], ["ready"])
+        self.assertEqual(d["events_v"], 2)
+        d["automations"][0]["on"].remove("idle")  # chosen away afterwards: stays away
+        st.widen_automations()
+        self.assertNotIn("idle", d["automations"][0]["on"])
+
+    def test_autopilot_everywhere_events_widen_with_the_version(self):
+        import herdr_task.autopilot as autopilot
+        d = {"version": 2, "everywhere": {"every": None, "events": ["needs-you"]}, "spaces": {}}
+        autopilot.migrate(d)
+        self.assertEqual((d["version"], d["everywhere"]["events"]), (3, ["needs-you", "idle"]))
+        d["everywhere"]["events"] = ["needs-you"]
+        autopilot.migrate(d)
+        self.assertEqual(d["everywhere"]["events"], ["needs-you"])
+
+
+class AssistantPane(unittest.TestCase):
+    """coordinator_in() counts an Assistant only while its agent runs in the pane."""
+
+    def test_a_bare_shell_is_not_an_assistant(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.launch as launch
+        from unittest import mock
+        records = {"a1": {"address": "a1", "state": "live", "template": "assistant", "labels": {"herdr.space": "sp1"},
+                          "foreground": {"name": "bash"}}}
+
+        def hc(*args):
+            if args[0] == "ls":
+                return {"terminals": [{"address": "a1", "state": "live", "template": "assistant"}]}
+            return records[args[1]]
+        with mock.patch.object(launch, "hc_json", hc), mock.patch.object(launch, "ASSISTANT_TEMPLATES", ("assistant",)):
+            self.assertIsNone(launch.coordinator_in("sp1"))
+            records["a1"]["foreground"] = {"name": "claude"}
+            self.assertEqual(launch.coordinator_in("sp1"), "a1")
 
 
 if __name__ == "__main__":

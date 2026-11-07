@@ -6,7 +6,7 @@ import { words } from "./asks.js";
 // At most this many characters, as Shepherdr's status lines (herdr-task's LINE_MAX).
 export const LINE_MAX = 40;
 export const REASONS = { plan: "Plan to approve", permission: "Asks permission", question: "Question for you",
-  reply: "Waits for your reply", signedOut: "Signed out", stopped: "Agent stopped", paused: "Paused for a box restart" };
+  reply: "Waits for your reply", flagged: "Question for you", signedOut: "Signed out", stopped: "Agent stopped", paused: "Paused for a box restart" };
 
 // One line of at most n characters, cut at a word ("…" at the end) when longer (herdr-task's fit()).
 export function fit(text, n = LINE_MAX) {
@@ -32,4 +32,16 @@ export function reportReason(msg) {
   const m = /^approve\s+(\S+?):\s*(.+)$/i.exec(String(msg ?? "").trim());
   if (!m) return null;
   return fit(m[1] === "Bash" ? `Run: ${m[2]}` : m[1] === "WebFetch" ? `Fetch ${m[2]}` : `${m[1]} ${m[2]}`);
+}
+
+// The inbox's kind for a task from `herdr-task list --json`, or null when it needs nothing from the person.
+// An aside (idle, stopped, provider, attention: the Assistant is told, the board says Working) is never one,
+// even with its attention line still on the record. With no Assistant the task has no aside and its
+// old kind counts again.
+export function needKind(x) {
+  if (x.aside) return null;
+  if (x.needs === "question") return "waiting";
+  return x.attention ? "check" : x.state === "ready" ? (x.status === "ready" ? "merge" : null)
+    : x.needs === "stopped" || x.status === "stopped" ? "stopped" : x.needs === "reply" || x.needs === "provider" ? "waiting"
+    : x.needs === "asks" ? "asks" : null;
 }

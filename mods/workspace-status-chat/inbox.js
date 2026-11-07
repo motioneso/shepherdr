@@ -32,7 +32,7 @@
 // Shared: the source is lib/inbox.js; bin/sync-shared copies it into each mod in lib/COPIES.
 // Edit lib/inbox.js, never a mod's copy, then run bin/sync-shared.
 
-import { LINE_MAX, REASONS, fit, reqReason, reportReason } from "./core/needs.js";
+import { LINE_MAX, REASONS, fit, reqReason, reportReason, needKind } from "./core/needs.js";
 import { notifies, spaceOfTerminal } from "./notify.js";
 import { toast, toastWho as whoOf } from "./ui.js";
 import { exec, appHome, home, focused, shared, setShared, watchFolder, readTextFile, writeTextFile, playSound, settings, run, layout } from "herdr";
@@ -234,9 +234,7 @@ async function readTasksNow() {
       // counts (not Merging, nor one whose agent asks: that agent is a "blocked" item).
       // "asks": its agent waits (a live blocked terminal, an item of its own): kept for its reason.
       // "provider": cut off by its model's provider, the tries used up (herdr-task tick).
-      const kind = x.attention ? "check" : x.state === "ready" ? (x.status === "ready" ? "merge" : null)
-        : x.needs === "stopped" || x.status === "stopped" ? "stopped" : x.needs === "reply" || x.needs === "provider" ? "waiting"
-        : x.needs === "asks" ? "asks" : null;
+      const kind = needKind(x);
       if (!kind) continue;
       const last = x.agents?.[x.agents.length - 1];
       tasks.push({ kind, machine, folder: g.folder, name: g.name, ref: x.ref ?? `#${x.id}`, title: x.title, attention: x.attention ?? null, why: x.why ?? null,

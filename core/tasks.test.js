@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
+import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
 const list = (tasks, more = {}) => ({ slug: "dev-x", prefix: "X", folder: "/f", machine: null, tasks, ...more });
-const at = (task, live = [], loaded = true) => place(list([task]), task, { live, loaded, now: NOW });
+// A task here has a running Assistant unless it says assistant: false (what the news pass stamps).
+const at = (t, live = [], loaded = true) => { const task = { assistant: true, ...t }; return place(list([task]), task, { live, loaded, now: NOW }); };
 
 describe("a task's status (as herdr-task's task_status)", () => {
   test("restart pause wins over state, attention and a blocked agent", () => {
@@ -27,9 +28,11 @@ describe("a task's status (as herdr-task's task_status)", () => {
     expect(at({ id: 1, state: "running" }, [{ address: "t1", status: "working" }]).section).toBe("working");
     expect(at({ id: 1, state: "running", started: NOW - 10_000 }).section).toBe("working");
   });
-  test("an idle live agent waits for a reply; no agent at all has stopped", () => {
-    expect(at({ id: 1, state: "running", started: NOW - 600_000 }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "needs", needs: "reply" });
-    expect(at({ id: 1, state: "running", started: NOW - 600_000 })).toMatchObject({ section: "needs", needs: "stopped" });
+  test("an idle live agent, or none at all, goes to the Assistant; with no Assistant it needs you", () => {
+    expect(at({ id: 1, state: "running", started: NOW - 600_000 }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "working", needs: null, aside: "idle" });
+    expect(at({ id: 1, state: "running", started: NOW - 600_000 })).toMatchObject({ section: "working", needs: null, aside: "stopped" });
+    expect(at({ id: 1, state: "running", started: NOW - 600_000, assistant: false }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "needs", needs: "reply" });
+    expect(at({ id: 1, state: "running", started: NOW - 600_000, assistant: false })).toMatchObject({ section: "needs", needs: "stopped" });
   });
   test("a machine still loading gives no verdict", () => {
     expect(at({ id: 1, state: "running", started: NOW - 600_000 }, [], false).section).toBe("working");
@@ -40,10 +43,11 @@ describe("a task's status (as herdr-task's task_status)", () => {
     expect(at({ id: 1, state: "ready", auto_merge: true, pr: { number: 3 } })).toMatchObject({ section: "merging", why: "Merges once its checks pass" });
   });
   test("attention and provider retries", () => {
-    expect(at({ id: 1, state: "running", attention: "Checks failed" })).toMatchObject({ section: "needs", why: "Checks failed" });
+    expect(at({ id: 1, state: "running", attention: "Checks failed" })).toMatchObject({ section: "working", aside: "attention", why: "Checks failed" });
+    expect(at({ id: 1, state: "running", attention: "Checks failed", assistant: false })).toMatchObject({ section: "needs", needs: "attention", why: "Checks failed" });
     const retry = { address: "t1", reason: "Provider overloaded", due: NOW + 90_000 };
     expect(at({ id: 1, state: "running", retry }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "working", why: "Provider overloaded · Retry in 2m" });
-    expect(at({ id: 1, state: "running", retry: { ...retry, over: true } }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "needs", needs: "provider" });
+    expect(at({ id: 1, state: "running", retry: { ...retry, over: true } }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "working", aside: "provider" });
   });
 });
 
@@ -100,5 +104,34 @@ describe("a Ready task back at work (as herdr-task's busy_again)", () => {
   test("asking the person while back at work needs them", () => {
     const task = { id: 7, state: "ready", ready_at: back.now - 600_000, ready_turns: { t1: 5 } };
     expect(place(list([task]), task, { live: [{ address: "t1", status: "blocked", turn: 5 }], now: back.now }).section).toBe("needs");
+  });
+});
+
+// The same cases herdr-task's status_aside() passes (test/test_herdr_task.py).
+const statusCases = JSON.parse(readFileSync(new URL("./task-status.cases.json", import.meta.url), "utf8"));
+
+describe("shared task-status cases", () => {
+  for (const c of statusCases.cases) {
+    test(c.name, () => {
+      const live = c.live.map(({ status_ms, ...a }) => ({ ...a, statusMs: status_ms }));
+      const p = place(list([c.task]), c.task, { live, now: statusCases.now });
+      expect({ section: p.section, needs: p.needs, aside: p.aside }).toEqual(c.expect);
+    });
+  }
+  test("a question is answered once a worker is on a later turn; a reviewer's turn does not count", () => {
+    const task = { question: { text: "?", at: 1, turns: { t1: 3 } } };
+    expect(questionAnswered(task, [{ address: "t1", status: "working", turn: 3, role: "worker" }])).toBe(true);
+    expect(questionAnswered(task, [{ address: "t1", status: "idle", turn: 3, role: "worker" }])).toBe(false);
+    expect(questionAnswered(task, [{ address: "t1", status: "idle", turn: 4, role: "worker" }])).toBe(true);
+    expect(questionAnswered(task, [{ address: "t1", status: "working", turn: 2, role: "worker" }])).toBe(false);
+    expect(questionAnswered(task, [{ address: "t9", status: "working", turn: 0, role: "reviewer" }])).toBe(false);
+    expect(BG_BUSY_MS).toBe(150_000);
+    expect(BG_HIDE_MS).toBe(20 * 60_000);
+  });
+  test("a flagged question shows its own words, else the standard reason", () => {
+    const live = [{ address: "t1", status: "idle", turn: 3 }];
+    const t = (text) => ({ id: 1, state: "running", started: 0, question: { text, at: 1, turns: { t1: 3 } } });
+    expect(place(list([t("Ship to prod?")]), t("Ship to prod?"), { live, now: NOW }).why).toBe("Ship to prod?");
+    expect(place(list([t("")]), t(""), { live, now: NOW }).why).toBe(REASONS.flagged);
   });
 });

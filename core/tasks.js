@@ -3,7 +3,7 @@
 // for the Tasks panel (mods/tasks) and the web app alike: what Herdr knows live (a task's agents and their
 // status) comes in as arguments, so nothing here reads Herdr.
 // Shared core: the source is core/tasks.js; bin/sync-shared copies it into the mods in lib/COPIES.
-import { REASONS } from "./needs.js";
+import { REASONS, fit } from "./needs.js";
 
 // An agent's own status, most urgent first.
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -60,29 +60,66 @@ export function retryLine(r, now = Date.now()) {
   return r.due ? `${r.reason} · Retry in ${Math.max(1, Math.ceil((r.due - now) / 60000))}m` : `${r.reason} · Retrying`;
 }
 
+// A running agent's turn counter ends a flagged question. Ask stores the first turn after the asking one, so an
+// agent at work on that turn or a later one has taken the question up, and one whose turn count passed it has
+// finished a turn since (the reply came and ended between two ticks). The asking turn's own end never counts.
+// A reviewer's turn never does.
+export function questionAnswered(task, live) {
+  const seen = task.question?.turns ?? {};
+  return live.some((a) => {
+    if (a.role === "reviewer") return false;
+    const turn = a.turn ?? 0, from = seen[a.address] ?? 0;
+    return (a.status === "working" && turn >= from) || (a.address in seen && turn > from);
+  });
+}
+
+// A task whose agent sits idle counts as busy while a background run of its own was seen this recently, but only
+// for BG_HIDE_MS after its last turn ended: a wait loop or a dev server cannot hide an idle agent for ever.
+export const BG_BUSY_MS = 150_000;
+export const BG_HIDE_MS = 20 * 60_000;
+
+// Whether a background run still hides an idle agent: one was seen lately and the agents' last turn ended within
+// BG_HIDE_MS. live agents carry statusMs, when their status last changed; none known means nothing to hide behind.
+export function bgHides(task, live, now = Date.now()) {
+  const ended = Math.max(0, ...live.map((a) => a.statusMs ?? 0));
+  return live.length > 0 && ended > 0 && now - (task.bg_busy ?? 0) < BG_BUSY_MS && now - ended < BG_HIDE_MS;
+}
+
 // A task's status (its section), why it needs the person, and its live agents. live: its agents now
 // ([{ address, status, ... }], only while it runs or is ready); loaded: false while its machine's agents
-// aren't known yet; each { address, status, turn, role }. The same rules as herdr-task's task_status(): its record,
-// then its agents' own status.
+// aren't known yet; each { address, status, turn, role }. The same rules as herdr-task's status_aside():
+// its record, then its agents' own status. Needs you holds only what the person must do (an agent asking,
+// a flagged question, signed out). Every other stop is an aside: Working on the board, the space's Assistant
+// told. aside: "idle" | "stopped" | "attention" | "provider" | null. Without a running Assistant an aside is Needs
+// you again, with the kind it had before asides. The news pass stamps task.assistant = true while the space's
+// Assistant runs; a task it never stamped counts as having none, the safe side.
 export function place(list, task, { live = [], loaded = true, now = Date.now() } = {}) {
   const st = task.state;
   if (!(st === "running" || st === "ready")) live = [];
   const status = live.reduce((s, a) => ((RANK[a.status] ?? 0) > (RANK[s] ?? 0) ? a.status : s), null);
   const states = live.map((a) => a.status);
-  let section = ["todo", "queued", "done"].includes(st) ? st : null, needs = null, why = null;
+  let section = ["todo", "queued", "done"].includes(st) ? st : null, needs = null, why = null, aside = null;
   const need = (kind, text) => { section = "needs"; needs = kind; why = text; };
-  if (task.restart_paused) return { list, task, live, status, section: "queued", needs: null, why: REASONS.paused };
-  if (section) return { list, task, live, status, section, needs, why };
+  // Goes to the Assistant; with none, the person gets it as before.
+  const toAssistant = (kind, text, needsKind, asideText = text) => {
+    if (!task.assistant) need(needsKind, text);
+    else { section = "working"; aside = kind; why = asideText; }
+  };
+  const done = () => ({ list, task, live, status, section, needs, why, aside });
+  if (task.restart_paused) return { list, task, live, status, section: "queued", needs: null, why: REASONS.paused, aside: null };
+  if (section) return done();
   // Cut off by its model's provider (herdr-task tick): Working while Herdr waits to tell it to
-  // carry on ("Provider overloaded · Retry in 2m"); Needs you once the tries are used up.
-  const retry = st === "running" && task.retry && live.some((a) => a.address === task.retry.address) && !states.includes("blocked") ? task.retry : null;
-  // Something Herdr found that only the person can sort out: failing checks, a conflict.
-  if (task.attention) need("attention", task.attention);
-  else if (retry?.over) need("provider", retry.reason);
-  else if (retry) { section = "working"; why = retryLine(retry, now); }
-  // Why it waits: herdr-task's words (its agent's own status line, its question or last words),
+  // carry on ("Provider overloaded · Retry in 2m"); an aside once the tries are used up, Needs you
+  // only when signed out.
+  const retry = st === "running" && task.retry && live.some((a) => a.address === task.retry.address) ? task.retry : null;
+  // Why it waits: herdr-task's words (a flagged question, its agent's own status line, its last words),
   // kept on the task by its scheduler (task.waits), else the standard reason.
-  else if (states.includes("blocked")) need("asks", task.waits ?? REASONS.question);
+  if (states.includes("blocked")) need("asks", task.question?.text ? fit(task.question.text) : task.waits ?? REASONS.question);
+  else if (task.question && !questionAnswered(task, live)) need("question", fit(task.question.text) || REASONS.flagged);
+  else if (retry?.over && retry.reason === REASONS.signedOut) need("provider", retry.reason);
+  else if (task.attention) toAssistant("attention", task.attention, "attention");
+  else if (retry?.over) toAssistant("provider", retry.reason, "provider");
+  else if (retry) { section = "working"; why = retryLine(retry, now); }
   // Back at work after it said ready: no Accept until it says ready again.
   else if (busyAgain(task, live, now)) { section = "working"; why = WORKING_AGAIN; }
   else if (st === "ready") {
@@ -95,11 +132,14 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   // Just started (herdr-task's starting()): its terminal still runs the shell that starts the
   // agent, or the agent is idle before its first message lands.
   else if (starting(task, now)) section = "working";
-  // Quiet without saying ready (herdr-task ready): alive, it ended its turn (on what: task.waits);
-  // its process gone, the agent stopped.
-  else if (live.length) need("reply", task.waits ?? REASONS.reply);
-  else need("stopped", REASONS.stopped);
-  return { list, task, live, status, section, needs, why };
+  // Idle but a background run of its own was seen lately, and its last turn ended less than BG_HIDE_MS ago: still
+  // at work. Never with no Assistant: then the person gets the idle agent as Needs you.
+  else if (task.assistant && bgHides(task, live, now)) { section = "working"; why = "Waiting on a background run"; }
+  // Quiet without saying ready: alive, it ended its turn (on what: task.waits); its process
+  // gone, the agent stopped.
+  else if (live.length) toAssistant("idle", task.waits ?? REASONS.reply, "reply", null);
+  else toAssistant("stopped", REASONS.stopped, "stopped");
+  return done();
 }
 
 // Why a queued task waits: the tasks it comes after that aren't done, else the folder is full.

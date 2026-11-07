@@ -22,6 +22,14 @@ class Repo(unittest.TestCase):
     def setUp(self):
         self.addons = json.load(open(J("lib", "addons.json")))
 
+    def test_worker_template_names_ask(self):
+        self.assertIn("herdr-task ask", open(J("templates", "worker.md")).read())
+
+    def test_assistant_template_handles_asides(self):
+        t = open(J("templates", "assistant.md")).read()
+        for word in ('event="idle"', 'event="failed"', 'event="attention"', "herdr-task ask"):
+            self.assertIn(word, t)
+
     def test_every_mod_is_in_one_addon(self):
         listed = list(self.addons["core"]["mods"]) + [m for a in self.addons["addons"] for m in a.get("mods", [])]
         self.assertEqual(len(listed), len(set(listed)), "a mod is listed twice in lib/addons.json")

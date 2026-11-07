@@ -4,7 +4,7 @@ import json
 
 from .base import now
 from .agents import (
-    agent_running, ask_reason, held_ask, last_words, own_line, status_word, STATUSES, task_status,
+    agent_running, ask_reason, fit, held_ask, last_words, own_line, status_word, STATUSES, status_aside,
 )
 from .queues import waiting_ext, waiting_for
 
@@ -17,13 +17,14 @@ def view(s, task, live=None):
     v = dict(task)
     v["key"] = s.key(task)
     v["folder"] = s.loc["folder"]
-    v["status"], v["needs"], v["why"] = task_status(task, running)
+    v["status"], v["needs"], v["why"], v["aside"] = status_aside(task, running)
     if v["needs"] == "asks":
         # Why it waits, at most LINE_MAX characters: a standard reason or its own question.
         k = next((k for k in running if status_word(k) == "blocked"), None)
         st = k.get("status") if k and isinstance(k.get("status"), dict) else {}
-        v["why"] = own_line(task, k and k["address"]) or (ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg")) if k else v["why"])
-    if v["needs"] == "reply":
+        flagged = (task.get("question") or {}).get("text")
+        v["why"] = (fit(flagged) if flagged else None) or own_line(task, k and k["address"]) or (ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg")) if k else v["why"])
+    if v["needs"] == "reply" or v["aside"] == "idle":
         # Refused ready with its rounds used up (review_refusal): the Assistant can add one.
         v["why"] = own_line(task) or ("Out of review rounds" if task.get("review_out") else None) or last_words(task)
     if known:

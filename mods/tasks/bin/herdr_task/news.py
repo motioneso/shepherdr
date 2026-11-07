@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare
 from .agents import (
-    agent_log, agent_running, detail, from_person, live_agents, log_tail, said, starting, status_word,
+    agent_log, agent_running, BG_BUSY_MS, detail, from_person, live_agents, log_tail, said, starting, status_word,
     STATUSES,
 )
 from .sessions import session_of
@@ -34,6 +34,9 @@ NEWS = os.path.join(STORE, ".news.json")
 NEWS_SETTLE_MS = 5000          # a line waits this long for others of the same moment
 NEWS_KEEP_MS = 6 * 3600000     # undelivered (no Assistant to tell) this long: dropped
 QUIET_MS = 20 * 60000          # Working with nothing happening this long: stalled
+NEWS_BG_GRACE_MS = 10 * 60000  # idle within this long of a background-run stamp (bg_busy): no line
+NEWS_VERSION = 2               # .news.json written by the aside rules; an older one is only a baseline
+TOLD_EVENTS = ("needs-you", "failed", "idle", "attention")  # each reason is told once (the "told" mark)
 
 
 def activity(task, live):
@@ -75,6 +78,8 @@ def news_line(s, t, v, event, words=None):
     text = {"ready": f"{ref} is ready: {title}" + (f" · {said}" if said else "") + (f" · For AGENTS.md: {note}" if note else ""),
             "needs-you": f"{ref} needs you: {v.get('why') or 'Needs you'} ({title})",
             "failed": f"{ref} failed: {v.get('why') or 'Agent stopped'} ({title})",
+            "idle": f"{ref} went idle: {v.get('why') or 'Waits for your reply'} ({title})",
+            "attention": f"{ref} needs a look: {v.get('why') or 'Needs a look'} ({title})",
             "stalled": f"{ref} {words} ({title})",
             "working-again": f"{ref} is working again: {(t.get('back') or {}).get('why') or 'its agent is at work again'} ({title})",
             "backup": f"{ref} backup: {words} ({title})",
@@ -90,10 +95,24 @@ def news_state(s, t, live):
     else:
         v = {"status": t["state"] if t["state"] in STATUSES else "todo", "needs": None, "why": None}
     event = {"ready": "ready", "done": "done", "needs": "needs-you"}.get(v["status"])
-    if event == "needs-you" and (v["needs"] in ("stopped", "provider") or str(v.get("why") or "").startswith("Couldn't start")):
-        event = "failed"
+    aside = v.get("aside")
+    if aside:
+        # Assistant-only stops: the board says Working, the Assistant is told.
+        event = {"idle": "idle", "stopped": "failed", "provider": "failed", "attention": "attention"}[aside]
+        if str(v.get("why") or "").startswith("Couldn't start"):
+            event = "failed"
+        # Idle past the window a background run may hide it: the news names what still runs.
+        if event == "idle" and t.get("bg_cmd") and now() - (t.get("bg_busy") or 0) < BG_BUSY_MS:
+            v["why"] = f"{v.get('why') or 'Waits for your reply'} (still running: {t['bg_cmd']})"
+    elif event == "needs-you" and t.get("assistant") and v["needs"] == "provider":
+        event = "failed"  # signed out: the person's, and the Assistant hears it failed
     stall = stall_of(t, v, live) if v["status"] == "working" else None
     return v, event, stall
+
+
+def cur_status_resets(status):
+    """Reaching one of these clears the reasons told so far."""
+    return status in ("ready", "merging", "done")
 
 
 def news_pass(report, folder=None):
@@ -104,6 +123,12 @@ def news_pass(report, folder=None):
             state = json.load(f)
     except (OSError, ValueError):
         state = {}
+    # A record from before asides only notes how things are now: old reasons aren't news.
+    upgrade = state.get("v") != NEWS_VERSION
+    if upgrade:
+        state["outbox"] = []  # lines queued under the old rules are old news
+    state["v"] = NEWS_VERSION
+    assistants = {}  # space -> its Assistant's address or None, looked up once a pass
     seen, outbox, quiet = state.setdefault("seen", {}), state.setdefault("outbox", []), state.setdefault("quiet", {})
     current = {}  # key -> (status, stall mark), to check queued lines against
     for path in store_files(folder):
@@ -114,8 +139,9 @@ def news_pass(report, folder=None):
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
             # The first look at a list only notes how its tasks are: old news isn't news.
-            first = "_init" not in mine
+            first = "_init" not in mine or mine.get("_v") != NEWS_VERSION  # per folder: a pass on one never baselines another
             mine["_init"] = True
+            mine["_v"] = NEWS_VERSION
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
                 prev = mine.get(str(t["id"]))
@@ -125,6 +151,18 @@ def news_pass(report, folder=None):
                     outbox[:] = [x for x in outbox if x["key"] != key]
                     continue
                 live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] if t["state"] in ("running", "ready") else []
+                # The Assistant's running or not, as the board's rule reads it (task["assistant"]); a task
+                # nobody stamped counts as having none, so Needs you, never an aside nobody hears.
+                space = bare(t["space"]) if t.get("space") else None
+                if s.write and space and t["state"] in ("running", "ready"):
+                    if space not in assistants:
+                        assistants[space] = coordinator_in(space)
+                    if bool(assistants[space]) != bool(t.get("assistant")):
+                        if assistants[space]:
+                            t["assistant"] = True
+                        else:
+                            t.pop("assistant", None)
+                        s.dirty = True
                 v, event, stall = news_state(s, t, live)
                 # The Tasks panel reads the store, not the log: why its agent waits (its own status
                 # line, its question, its last words), as `list` says it, it shows from here.
@@ -135,22 +173,38 @@ def news_pass(report, folder=None):
                     else:
                         t.pop("waits", None)
                     s.dirty = True
-                cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None}
+                # The reason last told, until the task reaches ready or done: the same reason is told once,
+                # however often the task flips back. Told marks are kept on first looks too.
+                tell = f"{event}:{v.get('why')}" if event in TOLD_EVENTS else None
+                told = [] if cur_status_resets(v["status"]) else list((prev or {}).get("told") or [])
+                cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "tell": tell}
                 current[key] = cur
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall")}
+                if told:
+                    mine[str(t["id"])]["told"] = told  # reasons delivered so far; news_pass adds on delivery
                 # Its backup took over (takeover()): told once; on a first look, old news.
                 b = t.get("backup") or {}
                 backup = s.write and b.get("state") == "started" and not b.get("told")
                 if backup:
                     b["told"] = True
                     s.dirty = True
+                # Idle just after a background run ended: waiting on that run, not news yet. A run still
+                # seen has outlasted what may hide the agent (BG_HIDE_MS), so that is told.
+                if event == "idle" and BG_BUSY_MS <= now() - (t.get("bg_busy") or 0) < NEWS_BG_GRACE_MS:
+                    event, tell = None, None
+                # Told already, or waiting in the outbox for its turn: not queued again. A reason
+                # the outbox drops unsent (a flicker) is not told, so it can still be queued.
+                if tell and not first and (tell in told or any(x["key"] == key and x.get("tell") == tell for x in outbox)):
+                    event = None
+                if first and tell and not (prev or {}).get("restart_paused"):
+                    mine[str(t["id"])]["told"] = told + [tell]  # a baseline: what is true now isn't news
                 if first or (prev or {}).get("restart_paused") or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("backup", news_line(s, t, v, "backup", backup_news(t)))] if backup else []
                 # Taken back to work after it said ready (back_to_work(), busy_again()): told as it happens.
-                if v["status"] == "working" and (prev or {}).get("status") in ("ready", "merging"):
+                if v["status"] == "working" and not v.get("aside") and (prev or {}).get("status") in ("ready", "merging"):
                     event = "working-again"
-                if event and (prev or {}).get("status") != v["status"]:
+                if event and (tell or (prev or {}).get("status") != v["status"]):
                     lines.append((event, news_line(s, t, v, event)))
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
@@ -160,9 +214,9 @@ def news_pass(report, folder=None):
                     outbox[:] = [x for x in outbox if not (x["key"] == key and "backup" not in (ev, x["event"])
                                                            and (x["event"] == ev or ev != "stalled"))]
                     outbox.append({"key": key, "space": bare(t["space"]), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
-                                   "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now()})
+                                   "stall": stall[0] if ev == "stalled" else None, "tell": tell if ev in TOLD_EVENTS else None, "text": text, "at": now()})
             ids = {str(t["id"]) for t in s.data["tasks"]}
-            for k in [k for k in mine if k not in ids and k != "_init"]:
+            for k in [k for k in mine if k not in ids and k not in ("_init", "_v")]:
                 mine.pop(k)
     report.setdefault("news", [])
     # Still true? A line whose task moved on since (or was removed) goes unsaid.
@@ -170,16 +224,29 @@ def news_pass(report, folder=None):
         c = current.get(x["key"])
         if (folder and c is None) or x["event"] == "backup":
             return True  # another folder's task: not looked at this time; a backup's line is news either way
-        return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
+        if not c:
+            return False
+        if x["event"] == "stalled":
+            return c["stall"] == x["stall"]
+        if x.get("tell"):
+            return c.get("tell") == x["tell"]
+        return c["status"] == x["status"]
     outbox[:] = [x for x in outbox if holds(x) and now() - x["at"] < NEWS_KEEP_MS]
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space]
         if now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
             continue
-        to = coordinator_in(space)
+        to = assistants[space] if space in assistants else coordinator_in(space)
         k = hc_json("get", to) if to else None
-        if to and news_send(to, "\n".join(x["text"] for x in batch)):
+        # Only a running agent hears it: a bare shell would run the line as a command.
+        if to and k and k.get("state") == "live" and agent_running(k) and news_send(to, "\n".join(x["text"] for x in batch)):
             outbox[:] = [x for x in outbox if x not in batch]
+            for x in batch:
+                if x.get("tell"):
+                    slug, tid = x["key"].rsplit("#", 1)
+                    rec = state["seen"].get(slug, {}).get(tid)
+                    if rec is not None and x["tell"] not in rec.setdefault("told", []):
+                        rec["told"].append(x["tell"])
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:

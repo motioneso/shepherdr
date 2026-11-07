@@ -22,7 +22,7 @@ from .automations import EVENTS, events_in, HOW, next_run, parse_every, parse_on
 # ---- autopilot ------------------------------------------------------------------------------
 # Everywhere's, and per space, in STORE/.autopilot.json (Settings, the header's switch and the web
 # read it; only herdr-task writes it, under its lock):
-#   {"version": 2,
+#   {"version": 3,
 #    "everywhere": {"every" (an --every rule, or null), "events" ([--on events])},
 #    "spaces": {"<space id>": {
 #      "on" (its Assistant header's switch), "name", "folder", "next_run",
@@ -105,7 +105,13 @@ def migrate(d):
         a.pop("every", None)
         a.pop("events", None)
     (d.get("everywhere") or {}).pop("on", None)
-    d["version"] = 2
+    # Version 3: Everywhere's event choice also hears idle and attention (as saved automations do).
+    if d.get("version", 1) < 3:
+        from .automations import widen_events
+        e = d.get("everywhere")
+        if e and e.get("events"):
+            e["events"] = widen_events(e["events"])
+    d["version"] = 3
 
 
 @contextlib.contextmanager
