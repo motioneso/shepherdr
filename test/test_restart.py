@@ -452,7 +452,29 @@ class Restart(unittest.TestCase):
                 self.assertEqual(restart.resume_argv(rec), expected)
                 self.assertEqual(rec["argv"], argv)
 
-    def test_resume_does_not_launch_over_bens_shell_input(self):
+    def test_held_drafts_do_not_starve_other_resumes(self):
+        run = self.resume_run(4)
+        for rec in run["agents"].values():
+            rec.update(status="launching", launch_sent=True)
+        restart.save_run(run)
+        with mock.patch.object(news, "typing", side_effect=lambda address: "input" if address != "t4" else None), \
+             mock.patch.object(base, "hc_json", return_value=self.idle_hc("get")), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
+             mock.patch.object(restart, "phone") as phone:
+            restart.resume_pass(run)
+        sent.assert_called_once_with(["hc", "send", "t4", restart.RESUME.format(note=run["agents"]["t4"]["note"])])
+        self.assertEqual(run["agents"]["t4"]["status"], "back")
+        self.assertTrue(all(run["agents"][f"t{i}"]["status"] not in ("back", "failed") for i in range(1, 4)))
+        self.assertEqual(run["phase"], "resuming")
+        phone.assert_not_called()
+        with mock.patch.object(base, "hc_json", return_value=self.idle_hc("get")), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
+             mock.patch.object(restart, "phone"):
+            restart.resume_pass(run)
+        self.assertEqual(sent.call_count, 3)
+        self.assertEqual(run["phase"], "done")
+
+    def test_resume_defers_launch_when_typing_is_reported(self):
         run = self.resume_run()
         with mock.patch.object(news, "typing", return_value="input"), \
              mock.patch.object(base, "hc_json", side_effect=self.idle_hc), \
@@ -464,6 +486,23 @@ class Restart(unittest.TestCase):
         rec = run["agents"]["t1"]
         self.assertNotIn(rec["status"], ("back", "failed"))
         self.assertFalse(rec.get("launch_sent"))
+
+    def test_new_launches_with_held_notes_still_use_batch_slots(self):
+        run = self.resume_run(4)
+        def typing(address):
+            return "input" if self.resume_polls.get(address, 0) > 1 else None
+
+        with mock.patch.object(news, "typing", side_effect=typing), \
+             mock.patch.object(base, "hc_json", side_effect=self.idle_hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
+             mock.patch.object(restart, "phone") as phone:
+            restart.resume_pass(run)
+        self.assertEqual([call.args[0] for call in sent.call_args_list],
+                         [["hc", "send", f"t{i}", "codex --no-daemon"] for i in range(1, 4)])
+        self.assertTrue(all(run["agents"][f"t{i}"]["launch_sent"] for i in range(1, 4)))
+        self.assertFalse(run["agents"]["t4"].get("launch_sent"))
+        self.assertEqual(run["phase"], "resuming")
+        phone.assert_not_called()
 
     def test_ask_does_not_type_over_bens_input(self):
         run, rec = self.wind_down_run()

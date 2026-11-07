@@ -628,10 +628,18 @@ def resume_pass(run: dict) -> None:
     if run["phase"] != "resuming":
         return
     pending = [rec for rec in run["agents"].values() if rec["status"] not in ("back", "failed")]
-    for rec in pending[:BATCH]:
+    attempted = 0
+    for rec in pending:
+        was_launched = rec.get("launch_sent")
         rec.setdefault("forced", bool(run.get("forced") and rec["status"] != "stopped"))
         resume_one(rec)
         save_run(run)
+        # A held draft leaves room for other agents. A new launch still uses a slot,
+        # even if its note is held, so we never start more than BATCH agents at once.
+        if rec["status"] in ("back", "failed") or (rec.get("launch_sent") and not was_launched):
+            attempted += 1
+            if attempted == BATCH:
+                break
     if any(rec["status"] not in ("back", "failed") for rec in run["agents"].values()):
         return
     unpause_tasks(run)
