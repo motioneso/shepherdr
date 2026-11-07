@@ -851,19 +851,20 @@ class Restart(unittest.TestCase):
         self.assertEqual(restart.busy_runs(10, 1000, [{"pid": 10, "ppid": 1, "start_s": 1000, "argv": ["codex"]}]), [])
 
     def test_busy_runs_reads_ps(self):
-        output = """    PID    PPID                  STARTED COMMAND
-     10       1 Fri Nov  6 10:00:00 2026 claude
-     11      10 Fri Nov  6 10:00:05 2026 node mcp-server
-     12      10 Fri Nov  6 10:03:00 2026 bash -c 'pytest -q'
-     13      12 Fri Nov  6 10:03:01 2026 python3 -m pytest -q
-     99       1 Fri Nov  6 10:03:00 2026 unrelated
+        output = """    PID    PPID STAT                  STARTED COMMAND
+     10       1 Sl   Fri Nov  6 10:00:00 2026 claude
+     11      10 Sl   Fri Nov  6 10:00:05 2026 node mcp-server
+     12      10 S    Fri Nov  6 10:03:00 2026 bash -c 'pytest -q'
+     13      12 S    Fri Nov  6 10:03:01 2026 python3 -m pytest -q
+     15      10 Z    Fri Nov  6 10:04:00 2026 [sh] <defunct>
+     99       1 S    Fri Nov  6 10:03:00 2026 unrelated
 invalid row
-     14      10 invalid start time goes here ignored
+     14      10 S    invalid start time goes here ignored
 """
         started_s = restart.time.mktime(restart.time.strptime("2026-11-06 10:00:00", "%Y-%m-%d %H:%M:%S"))
         with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output)) as ps:
             self.assertEqual(restart.busy_runs(10, started_s), ["bash -c 'pytest -q'"])
-        self.assertEqual(ps.call_args.args[0], ["ps", "-eo", "pid,ppid,lstart,args"])
+        self.assertEqual(ps.call_args.args[0], ["ps", "-eo", "pid,ppid,stat,lstart,args"])
         self.assertEqual(ps.call_args.kwargs["env"]["LC_ALL"], "C")
         self.assertTrue(ps.call_args.kwargs["check"])
         self.assertLessEqual(ps.call_args.kwargs["timeout"], 10)
@@ -883,6 +884,17 @@ invalid row
                  {"pid": 99, "ppid": 1, "start_s": 1300, "argv": ["unrelated"]}]
         # An ignored helper may still have a later busy child; the CLI row need not be present.
         self.assertEqual(restart.busy_runs(10, 1000, procs), ["bash -c unity-proof.sh", "pytest -q"])
+
+    def test_busy_runs_times_helpers_from_the_cli_not_its_terminal(self):
+        # The terminal is days older than the CLI, whose MCP servers started with it.
+        procs = [{"pid": 10, "ppid": 1, "start_s": 500_000, "argv": ["claude"]},
+                 {"pid": 11, "ppid": 10, "start_s": 500_002, "argv": ["node", "mcp-server.js"]},
+                 {"pid": 12, "ppid": 10, "start_s": 500_300, "argv": ["sleep", "90"]}]
+        self.assertEqual(restart.busy_runs(10, 1000, procs), ["sleep 90"])
+
+    def test_busy_runs_skips_zombies(self):
+        procs = [{"pid": 12, "ppid": 10, "stat": "Z", "start_s": 1500, "argv": ["[sh]", "<defunct>"]}]
+        self.assertEqual(restart.busy_runs(10, 1000, procs), [])
 
     def test_busy_runs_empty_snapshot_is_idle(self):
         self.assertEqual(restart.busy_runs(10, 1000, []), [])

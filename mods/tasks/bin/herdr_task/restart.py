@@ -75,28 +75,34 @@ def agent_terms(ls: list[dict]) -> list[dict]:
 
 
 def busy_runs(pid: int, cli_started_s: float, procs: list[dict] | None = None) -> list[str]:
-    """List top-most busy descendants, ignoring helpers started with the CLI."""
+    """List top-most busy descendants, ignoring helpers started with the CLI.
+
+    The CLI's own row in ps sets its start; cli_started_s is the fallback when that row is missing.
+    """
     if procs is None:
         try:
-            output = subprocess.run(["ps", "-eo", "pid,ppid,lstart,args"], stdout=subprocess.PIPE,
+            output = subprocess.run(["ps", "-eo", "pid,ppid,stat,lstart,args"], stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, text=True, timeout=10, check=True,
                                     env=dict(os.environ, LC_ALL="C")).stdout
         except (OSError, subprocess.SubprocessError) as error:
             raise Fail("Could not read background runs") from error
         procs = []
         for line in output.splitlines():
-            fields = line.split(None, 7)
-            if len(fields) < 8:
+            fields = line.split(None, 8)
+            if len(fields) < 9:
                 continue
             try:
-                started_s = time.mktime(time.strptime(" ".join(fields[2:7]), "%a %b %d %H:%M:%S %Y"))
-                procs.append({"pid": int(fields[0]), "ppid": int(fields[1]), "start_s": started_s,
-                              "argv": fields[7].split()})
+                started_s = time.mktime(time.strptime(" ".join(fields[3:8]), "%a %b %d %H:%M:%S %Y"))
+                procs.append({"pid": int(fields[0]), "ppid": int(fields[1]), "stat": fields[2],
+                              "start_s": started_s, "argv": fields[8].split()})
             except (ValueError, OverflowError):
                 continue
     children = {}
     for proc in procs:
-        children.setdefault(proc["ppid"], []).append(proc)
+        if proc["pid"] == pid:
+            cli_started_s = proc["start_s"]
+        if not proc.get("stat", "").startswith("Z"):
+            children.setdefault(proc["ppid"], []).append(proc)
     labels, seen = [], {pid}
     pending = list(reversed(children.get(pid, [])))
     while pending:
