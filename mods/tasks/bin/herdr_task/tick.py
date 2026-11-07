@@ -257,6 +257,7 @@ STALE_CUT_MS = 30 * 60000
 def retry_one(row, k, log, report):
     """One agent's provider retry: the row it has now (None: no cut). The row is
     {address, role, space, log, cut, tries, reason, due | over, nudged}."""
+    from .restart import active_run
     addr = k["address"]
     cut = provider_cut(log) if log else None
     if not cut:
@@ -274,7 +275,7 @@ def retry_one(row, k, log, report):
                "at": now(), **({"due": now() + wait * 60000} if wait else {"over": True})}
         report["retries"].append({"address": addr, "reason": row["reason"], "tries": row["tries"], "over": bool(row.get("over"))})
     # Not into words the person is writing to it (HERD-71): the next round tries again.
-    if row.get("due") and row["due"] <= now() and status_word(k) != "working" and not typing(addr, k):
+    if row.get("due") and row["due"] <= now() and not active_run() and status_word(k) != "working" and not typing(addr, k):
         r = run(["hc", "send", addr, NUDGE.format(row["reason"].lower())])
         if r.returncode == 0:
             row = {**row, "nudged": now()}

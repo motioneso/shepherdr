@@ -15,7 +15,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mods/tasks/bin"))
-from herdr_task import base, news, restart, store  # noqa: E402
+from herdr_task import base, ghnews, news, restart, store, tick  # noqa: E402
 
 
 class Restart(unittest.TestCase):
@@ -759,6 +759,78 @@ class Restart(unittest.TestCase):
                     status = {"state": "working"}
                     self.assertFalse(restart.poll(run, 4000)["ready"])
                     self.assertNotEqual(rec["status"], "stopped")
+
+    def test_pr_news_pauses_during_restart_and_delivers_afterward(self):
+        run, _ = self.wind_down_run()
+        for end_phase in ("done", "cancelled"):
+            with self.subTest(end_phase=end_phase):
+                task = {"id": 1, "state": "ready", "ready_at": 1000,
+                        "pr": {"news": {"since": 1000, "at": 1000, "text": "A check failed."}}}
+                tasks = mock.Mock()
+                tasks.ref.return_value = "TEST-1"
+                with mock.patch.object(ghnews, "now", return_value=2000), \
+                     mock.patch.object(ghnews, "resting", return_value={"address": "t1"}), \
+                     mock.patch.object(ghnews, "news_send", return_value=True) as sent:
+                    for phase in ("winding-down", "rebooting", "resuming"):
+                        run["phase"] = phase
+                        restart.save_run(run)
+                        ghnews.pr_deliver(tasks, task, {})
+                        sent.assert_not_called()
+                    run["phase"] = end_phase
+                    restart.save_run(run)
+                    ghnews.pr_deliver(tasks, task, {})
+                    sent.assert_called_once_with("t1", "A check failed.")
+                    self.assertNotIn("news", task["pr"])
+
+    def test_provider_nudge_pauses_during_restart_and_sends_afterward(self):
+        run, _ = self.wind_down_run()
+        for end_phase in ("done", "cancelled"):
+            with self.subTest(end_phase=end_phase):
+                agent = {"address": "t1", "status": {"state": "idle"}}
+                row = {"cut": "cut-1", "due": 1000, "reason": "Provider busy"}
+                with mock.patch.object(tick, "now", return_value=2000), \
+                     mock.patch.object(tick, "provider_cut", return_value={"id": "cut-1"}), \
+                     mock.patch.object(tick, "typing", return_value=None), \
+                     mock.patch.object(tick, "run", return_value=subprocess.CompletedProcess([], 0)) as sent:
+                    for phase in ("winding-down", "rebooting", "resuming"):
+                        run["phase"] = phase
+                        restart.save_run(run)
+                        row = tick.retry_one(row, agent, "agent.jsonl", {"retries": []})
+                        sent.assert_not_called()
+                    run["phase"] = end_phase
+                    restart.save_run(run)
+                    row = tick.retry_one(row, agent, "agent.jsonl", {"retries": []})
+                    self.assertEqual(sent.call_args.args[0][:3], ["hc", "send", "t1"])
+                    self.assertEqual(row["nudged"], 2000)
+                    self.assertNotIn("due", row)
+
+    def test_held_messages_stay_held_during_restart_and_send_afterward(self):
+        run, _ = self.wind_down_run()
+        for end_phase in ("done", "cancelled"):
+            with self.subTest(end_phase=end_phase):
+                held_file = self.tmp / "held.json"
+                with mock.patch.object(news, "HELD", str(held_file)), \
+                     mock.patch.object(news, "STORE", str(self.tmp)), \
+                     mock.patch.object(news, "now", return_value=2000), \
+                     mock.patch.object(news, "hc_json", return_value={"state": "live"}), \
+                     mock.patch.object(news, "news_send", return_value=True) as news_sent, \
+                     mock.patch.object(news, "run", return_value=subprocess.CompletedProcess([], 0)) as sent:
+                    news.hold("t1", "A held message.")
+                    news.hold("t1", "Held news.", how="news")
+                    original = held_file.read_text()
+                    for phase in ("winding-down", "rebooting", "resuming"):
+                        run["phase"] = phase
+                        restart.save_run(run)
+                        news.held_pass({})
+                        sent.assert_not_called()
+                        news_sent.assert_not_called()
+                        self.assertEqual(held_file.read_text(), original)
+                    run["phase"] = end_phase
+                    restart.save_run(run)
+                    news.held_pass({})
+                    sent.assert_called_once_with(["hc", "send", "t1", "A held message."])
+                    news_sent.assert_called_once_with("t1", "Held news.", check=False)
+                    self.assertEqual(json.loads(held_file.read_text()), {})
 
     def test_stopped_needs_note_and_no_runs(self):
         run, rec = self.wind_down_run()

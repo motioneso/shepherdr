@@ -411,6 +411,9 @@ def send_or_hold(address, text, how="send"):
 def held_pass(report):
     """Sends what was held for agents the person no longer writes to, one message per agent and
     kind. Dropped once its agent has ended, or after NEWS_KEEP_MS."""
+    from .restart import active_run
+    if active_run():
+        return
     if not os.path.exists(HELD):
         return
     with held_messages() as held:

@@ -163,6 +163,9 @@ def pr_news(s, t, v, report):
 def pr_deliver(s, t, report):
     """Passes a Ready task's waiting GitHub news to its agent once, when it rests. News of an
     earlier ready, or older than NOTICE_KEEP_MS, is dropped."""
+    from .restart import active_run
+    if active_run():
+        return
     pr = t.get("pr") or {}
     n = pr.get("news")
     if not n:
