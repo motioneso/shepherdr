@@ -437,13 +437,30 @@ def boot_ms() -> int:
 
 
 DRY_QUIT = {"codex": "/quit"}
+DRY_QUIT_WAIT_S = 60
+
+
+def _at_shell(address: str) -> bool:
+    name = ((base.hc_json("get", address) or {}).get("foreground") or {}).get("name")
+    return bool(name) and os.path.basename(name) in base.SHELLS
 
 
 def _dry_reboot(run):
     # Quitting each agent leaves its terminal at a shell, as after a real boot.
+    # The command goes in as key presses: hc send would wrap it as a chat message.
     for rec in run["agents"].values():
-        if base.run(["hc", "send", rec["address"], DRY_QUIT.get(rec["agent"], "/exit")]).returncode:
+        keys = list(DRY_QUIT.get(rec["agent"], "/exit")) + ["enter"]
+        if base.run(["hc", "keys", rec["address"], *keys]).returncode:
             raise Fail(f"Could not quit {rec['address']}")
+    deadline = time.monotonic() + DRY_QUIT_WAIT_S
+    waiting = set(run["agents"])
+    while waiting:
+        waiting = {key for key in waiting if not _at_shell(run["agents"][key]["address"])}
+        if not waiting:
+            break
+        if time.monotonic() > deadline:
+            raise Fail(f"Still not at a shell: {', '.join(sorted(waiting))}")
+        time.sleep(2)
     run["dry_boot_ms"] = base.now()
     save_run(run)
 

@@ -1117,11 +1117,26 @@ invalid row
         run.update(only=["t1", "t2"], dry_reboot=True, phase="rebooting", reboot_ms=2000)
         restart.save_run(run)
         with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
+             mock.patch.object(base, "hc_json", return_value={"foreground": {"name": "bash"}}), \
              mock.patch.object(base, "now", return_value=2500):
             restart.reboot()
-        self.assertEqual(sent.call_args_list, [mock.call(["hc", "send", "t1", "/quit"]),
-                                               mock.call(["hc", "send", "t2", "/exit"])])
+        self.assertEqual(sent.call_args_list,
+                         [mock.call(["hc", "keys", "t1", "/", "q", "u", "i", "t", "enter"]),
+                          mock.call(["hc", "keys", "t2", "/", "e", "x", "i", "t", "enter"])])
         self.assertEqual(restart.active_run()["dry_boot_ms"], 2500)
+
+    def test_dry_reboot_waits_for_a_shell_before_counting_the_boot(self):
+        run, _ = self.wind_down_run()
+        run.update(only=["t1"], dry_reboot=True, phase="rebooting", reboot_ms=2000)
+        restart.save_run(run)
+        clock = iter([0, 1, 100])
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+             mock.patch.object(base, "hc_json", return_value={"foreground": {"name": "codex"}}), \
+             mock.patch.object(restart.time, "monotonic", side_effect=lambda: next(clock)), \
+             mock.patch.object(restart.time, "sleep"), \
+             self.assertLogs(restart.__name__, level="WARNING"):
+            restart.reboot()
+        self.assertNotIn("dry_boot_ms", restart.active_run())
 
     def test_failed_dry_reboot_is_not_booted(self):
         run, _ = self.wind_down_run()
