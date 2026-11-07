@@ -1053,6 +1053,73 @@ invalid row
         self.assertIsNone(restart.session_of("opencode", 42, "/w", 111000))
         self.assertEqual(path.read_bytes(), before)
 
+    def test_only_limits_discovery_asking_and_pausing(self):
+        loc = {"folder": str(self.tmp / "project"), "kind": "folder", "name": "project", "common": None}
+        with store.Store(loc) as tasks:
+            tasks.data["prefix"] = "TEST"
+            tasks.data["tasks"] = [{"id": 1, "agents": [{"address": "t1"}]},
+                                   {"id": 2, "agents": [{"address": "t2"}]}]
+            tasks.dirty = True
+        def hc(*args):
+            if args[0] == "ls":
+                return [{"address": "t1", "agent": "codex"}, {"address": "t2", "agent": "claude-code"}]
+            return self.screen_hc(*args)
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+            run = restart.start(1000, only=["t1"])
+        self.assertEqual(set(run["agents"]), {"t1"})
+        self.assertEqual(run["only"], ["t1"])
+        self.assertEqual([call.args[0][:3] for call in sent.call_args_list], [["hc", "send", "t1"]])
+        with store.Store(loc, write=False) as tasks:
+            self.assertEqual(tasks.data["tasks"][0]["restart_paused"], run["id"])
+            self.assertNotIn("restart_paused", tasks.data["tasks"][1])
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            self.assertEqual(restart.poll(run, 2000)["total"], 1)
+        sent.assert_not_called()
+
+    def test_only_matching_no_agent_fails_without_a_run(self):
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             self.assertRaisesRegex(base.Fail, "t7"):
+            restart.start(1000, only=["t7"])
+        self.assertIsNone(restart.active_run())
+
+    def test_dry_reboot_needs_only(self):
+        with self.assertRaisesRegex(base.Fail, "--only"):
+            restart.start(1000, dry_reboot=True)
+        self.assertFalse(restart.RESTART_DIR.exists() and any(restart.RESTART_DIR.glob("*/run.json")))
+
+    def test_dry_reboot_quits_agents_instead_of_rebooting(self):
+        run, rec = self.wind_down_run()
+        run["agents"]["t2"] = dict(rec, address="t2", agent="claude-code")
+        run.update(only=["t1", "t2"], dry_reboot=True, phase="rebooting", reboot_ms=2000)
+        restart.save_run(run)
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
+             mock.patch.object(base, "now", return_value=2500):
+            restart.reboot()
+        self.assertEqual(sent.call_args_list, [mock.call(["hc", "send", "t1", "/quit"]),
+                                               mock.call(["hc", "send", "t2", "/exit"])])
+        self.assertEqual(restart.active_run()["dry_boot_ms"], 2500)
+
+    def test_failed_dry_reboot_is_not_booted(self):
+        run, _ = self.wind_down_run()
+        run.update(only=["t1"], dry_reboot=True, phase="rebooting", reboot_ms=2000)
+        restart.save_run(run)
+        with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 1, "", "")), \
+             self.assertLogs(restart.__name__, level="WARNING"):
+            restart.reboot()
+        self.assertNotIn("dry_boot_ms", restart.active_run())
+
+    def test_step_treats_a_dry_boot_as_the_box_coming_back(self):
+        run, _ = self.wind_down_run()
+        run.update(only=["t1"], dry_reboot=True, phase="rebooting", reboot_ms=2000, dry_boot_ms=2500)
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=0), \
+             mock.patch.object(restart, "resume_pass") as resumed:
+            self.assertEqual(restart.step(restart.active_run(), 4000)["phase"], "resuming")
+        resumed.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

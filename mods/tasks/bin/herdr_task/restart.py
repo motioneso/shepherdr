@@ -259,6 +259,8 @@ def _discover(run, now_ms):
         raise Fail("Could not read the agents on this box")
     for term in agent_terms(terms):
         address = term["address"]
+        if run.get("only") and address not in run["only"]:
+            continue
         if address in run["agents"] and not run["agents"][address].get("snapshot_pending"):
             continue
         details = base.hc_json("get", address)
@@ -280,10 +282,19 @@ def _discover(run, now_ms):
     save_run(run)
 
 
-def start(now_ms: int) -> dict:
+def start(now_ms: int, only: list[str] | None = None, dry_reboot: bool = False) -> dict:
+    """Begin a wind-down. only limits it to those terminals; dry_reboot quits them instead of rebooting."""
+    if dry_reboot and not only:
+        raise Fail("--dry-reboot needs --only, so it quits only the agents you name")
     run = new_run(now_ms)
     with _run_lock():
+        if only:
+            run.update(only=list(only), dry_reboot=dry_reboot)
         _discover(run, now_ms)
+        if only and not run["agents"]:
+            run["phase"] = "cancelled"
+            save_run(run)
+            raise Fail(f"No agent found in {', '.join(only)}")
     return run
 
 
@@ -421,8 +432,31 @@ def boot_ms() -> int:
     return int((time.time() - uptime_s) * 1000)
 
 
+DRY_QUIT = {"codex": "/quit"}
+
+
+def _dry_reboot(run):
+    # Quitting each agent leaves its terminal at a shell, as after a real boot.
+    for rec in run["agents"].values():
+        if base.run(["hc", "send", rec["address"], DRY_QUIT.get(rec["agent"], "/exit")]).returncode:
+            raise Fail(f"Could not quit {rec['address']}")
+    run["dry_boot_ms"] = base.now()
+    save_run(run)
+
+
+def _booted(run):
+    return bool(run.get("dry_boot_ms")) or boot_ms() > run["reboot_ms"]
+
+
 def reboot() -> None:
     # Persist the request before calling this; a refusal is recovered by step().
+    run = active_run()
+    if run and run.get("dry_reboot"):
+        try:
+            _dry_reboot(run)
+        except (Fail, OSError):
+            logging.getLogger(__name__).warning("Could not quit the agents for a dry reboot")
+        return
     try:
         result = base.run(REBOOT)
         if result.returncode:
@@ -587,7 +621,7 @@ def step(run: dict, now_ms: int) -> dict:
             save_run(run)
             reboot()
         elif run["phase"] == "rebooting":
-            if boot_ms() > run["reboot_ms"]:
+            if _booted(run):
                 run["phase"] = "resuming"
                 run.pop("reboot_failed", None)
                 save_run(run)
@@ -630,7 +664,7 @@ def cancel() -> None:
     with _run_lock():
         run = _require_run()
         failed = (run["phase"] == "rebooting" and run.get("reboot_failed") and
-                  boot_ms() <= run["reboot_ms"])
+                  not _booted(run))
         if run["phase"] != "winding-down" and not failed:
             raise Fail("The restart cannot be cancelled after the box has begun restarting")
         for rec in run["agents"].values():

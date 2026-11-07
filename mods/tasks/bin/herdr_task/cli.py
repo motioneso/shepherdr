@@ -112,7 +112,8 @@ def remote(machine, argv):
 
 def cmd_restart(args):
     if args.restart == "start":
-        result = restart.start(now())
+        only = [address.strip() for address in (args.only or "").split(",") if address.strip()]
+        result = restart.start(now(), only=only or None, dry_reboot=args.dry_reboot)
     elif args.restart == "status":
         result = restart.active_run()
         if result is not None:
@@ -390,6 +391,9 @@ def main():
     c = cmd("restart", cmd_restart, "wind down this machine's agents, restart the box and resume them", id=False)
     c.add_argument("restart", choices=("start", "status", "stopped", "cancel", "force", "retry", "daemon"))
     c.add_argument("address", nargs="?", help="the agent terminal for stopped")
+    c.add_argument("--only", help="start: wind down only these terminals (comma list), for a check")
+    c.add_argument("--dry-reboot", action="store_true",
+                   help="start: quit the --only agents instead of restarting the box, then resume them")
     c = sub.add_parser("_allow")  # Codex's PermissionRequest hook (own_argv)
     c.add_argument("--command", required=True)
     c.set_defaults(fn=cmd_allow, json=False)
@@ -402,6 +406,8 @@ def main():
     args = p.parse_args(argv)
     if args.cmd == "restart" and (args.restart == "stopped") != bool(args.address):
         p.error("restart stopped needs an address; other restart commands take no address")
+    if args.cmd == "restart" and args.restart != "start" and (args.only or args.dry_reboot):
+        p.error("--only and --dry-reboot go with restart start")
     if not getattr(args, "fn", None):
         p.print_help()
         return 1
