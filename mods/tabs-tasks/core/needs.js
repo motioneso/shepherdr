@@ -33,3 +33,14 @@ export function reportReason(msg) {
   if (!m) return null;
   return fit(m[1] === "Bash" ? `Run: ${m[2]}` : m[1] === "WebFetch" ? `Fetch ${m[2]}` : `${m[1]} ${m[2]}`);
 }
+
+// The inbox's kind for a task from `herdr-task list --json`, or null when it needs nothing from the person.
+// An aside (idle, stopped, provider, attention: the Assistant is told, the board says Working) is never one,
+// even with its attention line still on the record. With no Assistant the task has no aside and its
+// old kind counts again.
+export function needKind(x) {
+  if (x.aside) return null;
+  return x.attention ? "check" : x.state === "ready" ? (x.status === "ready" ? "merge" : null)
+    : x.needs === "stopped" || x.status === "stopped" ? "stopped" : x.needs === "reply" || x.needs === "provider" ? "waiting"
+    : x.needs === "asks" ? "asks" : x.needs === "question" ? "waiting" : null;
+}
