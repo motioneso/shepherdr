@@ -147,6 +147,75 @@ class RestartCommands(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
 
 
+class RemoteInstall(unittest.TestCase):
+    """remote() never writes herdr-task over a machine's own Shepherdr install."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from herdr_task import cli
+        self.cli = cli
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = tmp.name
+        self.calls = []
+        self.own = ""
+        patches = [mock.patch.object(cli, "STORE", self.store), mock.patch.object(cli, "sync_held", return_value=None),
+                   mock.patch.object(cli, "install_secret"), mock.patch.object(cli, "guard"),
+                   mock.patch.object(cli, "bundle", return_value=b"zipapp"),
+                   mock.patch.object(cli, "run", side_effect=self.fake_run),
+                   mock.patch.object(cli.subprocess, "run", side_effect=self.fake_subprocess)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def done(self, out="", code=0):
+        return subprocess.CompletedProcess([], code, out, "")
+
+    def fake_run(self, args, **kw):
+        self.calls.append(list(args))
+        return self.done(self.own if "echo own" in args[-1] else "ok")
+
+    def fake_subprocess(self, args, **kw):
+        self.calls.append(list(args))
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    def go(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+            code = self.cli.remote("xbmx", ["list"])
+        return code, err.getvalue()
+
+    def writes(self):
+        return [c for c in self.calls if c[:3] == ["hc", "file", "write"]]
+
+    def test_own_install_is_not_written_and_still_runs(self):
+        self.own = "own\n"
+        code, err = self.go()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.writes(), [])
+        self.assertIn("xbmx runs its own Shepherdr install; update it there", err)
+        self.assertTrue(any("exec" in c and c[-2:] == ["herdr-task", "list"] for c in self.calls))
+
+    def test_own_install_warns_once_per_change(self):
+        self.own = "own\n"
+        self.go()
+        _, err = self.go()
+        self.assertEqual(err, "")
+
+    def test_plain_remote_gets_the_zipapp(self):
+        code, err = self.go()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.writes()), 1)
+        self.assertNotIn("own Shepherdr", err)
+
+    def test_plain_remote_mark_skips_the_next_write(self):
+        self.go()
+        self.calls.clear()
+        self.go()
+        self.assertEqual(self.writes(), [])
+        with open(os.path.join(self.store, ".remote", "xbmx")) as f:
+            self.assertEqual(f.read(), __import__("hashlib").sha1(b"zipapp").hexdigest())
+
+
 class Autopilot(unittest.TestCase):
     """Autopilot's Everywhere and each space's own (herdr_task/autopilot.py), in a throwaway store and
     heartbeat folder: herdr-app and hc are never run (the window's spaces are given)."""
