@@ -37,7 +37,8 @@ class Calls:
 
     def __call__(self, args, *a, **k):
         self.calls.append(list(args))
-        return types.SimpleNamespace(returncode=self.code, stdout="", stderr="")
+        probe = "echo own" in args[-1]
+        return types.SimpleNamespace(returncode=self.code, stdout="plain\n" if probe else "", stderr="")
 
     def writes(self):
         return [c for c in self.calls if c[:3] == ["hc", "file", "write"]]

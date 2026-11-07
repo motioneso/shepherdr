@@ -49,10 +49,10 @@ def install_secret(machine):
             f.write(digest)
 
 
-# Run on the other machine in one hc exec: prints "own" when its herdr-task is a link or it holds a
+# Run on the other machine in one hc exec: prints "own" (else "plain") when its herdr-task is a link or it holds a
 # Shepherdr install (its entry script under ~/.config/herdr-app), so a zipapp never replaces that.
 OWN_INSTALL = ('if [ -L "$HOME/.local/bin/herdr-task" ] || '
-               '[ -e "$HOME/.config/herdr-app/mods/tasks/bin/herdr-task" ]; then echo own; fi')
+               '[ -e "$HOME/.config/herdr-app/mods/tasks/bin/herdr-task" ]; then echo own; else echo plain; fi')
 
 
 def remote(machine, argv):
@@ -68,6 +68,8 @@ def remote(machine, argv):
     except OSError:
         installed = False
 
+    warned = []
+
     def install():
         held = sync_held()
         if held:
@@ -75,12 +77,15 @@ def remote(machine, argv):
                        "Run `shepherdr doctor` once the install is whole.")
         guard(["hc"])
         probe = run(["hc", "exec", "--on", machine, "--", "sh", "-c", OWN_INSTALL])
-        if probe.returncode == 0 and probe.stdout.strip() == "own":
-            # Its own Shepherdr install runs there. Marked so this says so once per change here.
-            sys.stderr.write(f"herdr-task: {machine} runs its own Shepherdr install; update it there\n")
-            os.makedirs(os.path.dirname(mark), exist_ok=True)
-            with open(mark, "w") as f:
-                f.write(digest)
+        answer = probe.stdout.strip() if probe.returncode == 0 else ""
+        if answer != "plain":
+            # Its own install, or no clear answer: nothing is written, the copy there runs.
+            if answer == "own" and not warned:
+                warned.append(1)
+                sys.stderr.write(f"herdr-task: {machine} runs its own Shepherdr install; update it there\n")
+                os.makedirs(os.path.dirname(mark), exist_ok=True)
+                with open(mark, "w") as f:
+                    f.write(digest)
             return
         r = subprocess.run(["hc", "file", "write", "--on", machine, target], input=body, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if r.returncode != 0:

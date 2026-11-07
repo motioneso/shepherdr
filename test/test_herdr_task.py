@@ -158,7 +158,9 @@ class RemoteInstall(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = tmp.name
         self.calls = []
-        self.own = ""
+        self.own = "plain\n"
+        self.probe_code = 0
+        self.run_code = 0
         patches = [mock.patch.object(cli, "STORE", self.store), mock.patch.object(cli, "sync_held", return_value=None),
                    mock.patch.object(cli, "install_secret"), mock.patch.object(cli, "guard"),
                    mock.patch.object(cli, "bundle", return_value=b"zipapp"),
@@ -173,7 +175,9 @@ class RemoteInstall(unittest.TestCase):
 
     def fake_run(self, args, **kw):
         self.calls.append(list(args))
-        return self.done(self.own if "echo own" in args[-1] else "ok")
+        if "echo own" in args[-1]:
+            return self.done(self.own, self.probe_code)
+        return self.done("ok", self.run_code if args[-2:-1] != ["chmod"] and "herdr-task" in args else 0)
 
     def fake_subprocess(self, args, **kw):
         self.calls.append(list(args))
@@ -200,6 +204,19 @@ class RemoteInstall(unittest.TestCase):
         self.go()
         _, err = self.go()
         self.assertEqual(err, "")
+
+    def test_unclear_probe_writes_nothing_but_runs(self):
+        self.probe_code = 1
+        code, _ = self.go()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.writes(), [])
+
+    def test_missing_command_retry_warns_once(self):
+        self.own = "own\n"
+        self.run_code = 127
+        _, err = self.go()
+        self.assertEqual(err.count("own Shepherdr"), 1)
+        self.assertEqual(self.writes(), [])
 
     def test_plain_remote_gets_the_zipapp(self):
         code, err = self.go()
