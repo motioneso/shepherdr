@@ -46,7 +46,7 @@ function chromeHarness(space = "xbmx/spranger") {
   const deps = {
     View: class {}, focused: () => ({ space }), shared: (k) => state.get(k), setShared: (k, v) => state.set(k, v),
     machineOfSpace: (id) => String(id).includes("/") ? id.split("/")[0] : "local",
-    exec: async (...args) => { calls.push(args); if (fail) throw Error("offline"); return { stdout: JSON.stringify(last) }; },
+    exec: async (...args) => { calls.push(args); if (fail) throw Error("offline"); return { code: 0, stdout: JSON.stringify(last) }; },
     openOverlay: (o) => overlays.push(o), props: () => ({}),
   };
   const api = load("mods/workspace-chrome-shepherdr/main.js", "restartOpen, WorkspaceChrome", deps);
@@ -77,14 +77,14 @@ test("header keeps the run's machine through focus changes and offline reads", a
   assert.equal(h.state.get("restart.machine"), "xbmx");
 });
 
-function dialogHarness({ machine = "xbmx", available = true, view = "restart-confirm" } = {}) {
+function dialogHarness({ machine = "xbmx", available = true, view = "restart-confirm", startResult = JSON.stringify({ id: "run-1" }) } = {}) {
   const calls = [], footers = [], state = new Map();
   const deps = {
     shared: (k) => state.get(k), setShared: (k, v) => state.set(k, v), INSTRUCTIONS: { notes: {} }, View: class {}, props: () => ({ view, machine }),
     restartStatus: async (m) => { calls.push(["poll", m]); return { id: "run-1", phase: "rebooting" }; },
     restartLast: async (m) => { calls.push(["last", m]); return { id: "run-1", phase: "done" }; },
     restartCounts: async (m) => { calls.push(["counts", m]); return { agents: 2, spaces: 1 }; },
-    restartCommand: async (v, m, ...flags) => { calls.push([v, m, ...flags]); if (!available) throw Error(`${m} does not have the restart button installed yet`); return JSON.stringify(v === "start" ? { id: "run-1" } : {}); },
+    restartCommand: async (v, m, ...flags) => { calls.push([v, m, ...flags]); if (!available) throw Error(`${m} does not have the restart button installed yet`); return v === "start" ? startResult : "{}"; },
     theme: () => ({}), div: chain, v_flex: chain, h_flex: chain,
     dialogFooter: (o) => { footers.push(o); return chain(); }, TEXT: {}, plainError: (e) => e.message,
   };
@@ -186,4 +186,30 @@ test("starting pins the captured machine and cancelling releases it", async () =
   assert.equal(h.state.get("restart.run"), "run-1");
   await view.restartDo({ notify() {} }, "cancel");
   assert.equal(h.state.get("restart.machine"), null);
+});
+
+test("successful empty status releases a stale pin and selects the focused space", async () => {
+  const h = chromeHarness();
+  h.last({ id: "run-old", phase: "winding-down" });
+  await h.restartOpen();
+  h.focus("spranger");
+  // A later finished run replaced run-old in history. The status command now reports no active run.
+  h.last({});
+  await h.restartOpen();
+  assert.equal(h.state.get("restart.machine"), null);
+  assert.equal(h.state.get("restart.run"), null);
+  assert.equal(h.overlays.at(-1).props.view, "restart-confirm");
+  assert.equal(h.overlays.at(-1).props.machine, "");
+  assert.deepEqual(h.calls.at(-1)[2], {});
+});
+
+test("a successful start stays successful when its reply has no readable run id", async () => {
+  const h = dialogHarness({ startResult: "" });
+  const view = new h.Coordinator();
+  view.machine = "xbmx";
+  let opened = false;
+  await view.restartDo({ notify() {} }, "start", () => { opened = true; });
+  assert.equal(opened, true);
+  assert.equal(view.error, null);
+  assert.equal(h.state.get("restart.machine"), "xbmx");
 });

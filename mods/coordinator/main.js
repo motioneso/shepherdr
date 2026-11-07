@@ -248,7 +248,9 @@ export default class Coordinator extends View {
       const result = await restartCommand(verb, this.machine, ...(verb === "start" ? ["--json"] : []));
       if (verb === "start") {
         setShared("restart.machine", this.machine);
-        setShared("restart.run", JSON.parse(result).id);
+        let id = null;
+        try { id = JSON.parse(result)?.id ?? null; } catch { /* status polling can recover the run id */ }
+        setShared("restart.run", id);
       } else if (verb === "cancel" && shared("restart.machine") === this.machine) {
         setShared("restart.machine", null);
         setShared("restart.run", null);

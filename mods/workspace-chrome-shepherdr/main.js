@@ -36,12 +36,19 @@ const restartMachine = () => {
 const restartScreen = (view, height, machine) => openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height, props: { view, machine } });
 async function restartOpen() {
   const machine = restartMachine();
-  const r = await exec("herdr-task", ["restart", "status", "--json"], machine ? { on: machine } : {}).catch(() => ({ stdout: "" }));
-  let run = {};
-  try { run = JSON.parse(r.stdout || "{}"); } catch { /* none */ }
-  if (run.id || shared("restart.run")) {
+  const r = await exec("herdr-task", ["restart", "status", "--json"], machine ? { on: machine } : {}).catch(() => ({ code: 1, stdout: "" }));
+  let run = null;
+  if (!r.code) try { run = JSON.parse(r.stdout || "{}"); } catch { /* failed read */ }
+  if (run && !run.id && shared("restart.machine") != null) {
+    // An empty successful status ends a persisted pin, even if a newer run replaced its history.
+    // Choose the focused space again now that the previous run is known to have ended.
+    setShared("restart.machine", null);
+    setShared("restart.run", null);
+    return restartOpen();
+  }
+  if (run?.id || (!run && shared("restart.run"))) {
     setShared("restart.machine", machine);
-    if (run.id) setShared("restart.run", run.id);
+    if (run?.id) setShared("restart.run", run.id);
     restartScreen("restart-wait", 460, machine);
   } else restartScreen("restart-confirm", 300, machine);
 }
