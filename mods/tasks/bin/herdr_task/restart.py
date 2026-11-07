@@ -364,6 +364,9 @@ def poll(run: dict, now_ms: int) -> dict:
                 continue
             try:
                 text = _screen(rec["address"])
+                details = base.hc_json("get", rec["address"]) or {}
+                status = details.get("status")
+                state = status.get("state") if isinstance(status, dict) else status
                 runs = busy_runs(rec["pid"], rec["started_ms"] / 1000) if rec.get("pid") else []
             except (Fail, OSError):
                 _unreadable(rec, now_ms)
@@ -382,6 +385,11 @@ def poll(run: dict, now_ms: int) -> dict:
                 rec["status"] = "running"
                 if not was_running:
                     rec["since_ms"] = now_ms
+            elif state not in ("idle", "done"):
+                # A stop signal can arrive before the turn ends, or another agent can
+                # wake a stopped agent. Neither is safe to reboot between tool calls.
+                if rec["status"] == "stopped":
+                    rec["status"] = "writing"
             elif (rec.get("blocked") or rec.get("stopped_ms") is not None) and Path(rec["note"]).is_file():
                 rec["status"] = "stopped"
                 rec.pop("since_ms", None)

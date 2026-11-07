@@ -66,7 +66,7 @@ class Restart(unittest.TestCase):
         if args[0] == "read":
             return {"text": "Working"}
         if args[0] == "get":
-            return {"foreground": {"pid": 10}, "created_ms": 1000}
+            return {"foreground": {"pid": 10}, "created_ms": 1000, "status": {"state": "idle"}}
         self.fail(f"unexpected hc call: {args}")
 
     def test_ready_reboots_once(self):
@@ -733,6 +733,32 @@ class Restart(unittest.TestCase):
              mock.patch.object(restart, "busy_runs", return_value=[]):
             self.assertEqual(restart.poll(run, 2000), {"stopped": 1, "total": 1, "ready": True})
         self.assertTrue(restart.active_run()["agents"]["t1"]["blocked"])
+
+    def test_stopped_signal_waits_for_idle_and_rechecks_woken_agent(self):
+        run, rec = self.wind_down_run()
+        Path(rec["note"]).write_text("Resume this work.")
+        restart.mark_stopped("t1")
+        status = {"state": "working"}
+
+        def hc(*args):
+            data = self.screen_hc(*args)
+            if args[0] == "get":
+                data["status"] = status
+            return data
+
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]):
+            for status in ({"state": "working"}, {"state": "blocked"}, None, {}):
+                with self.subTest(status=status):
+                    self.assertFalse(restart.poll(run, 2000)["ready"])
+                    self.assertEqual(rec["status"], "asked")
+            for status in ({"state": "idle"}, "done"):
+                with self.subTest(status=status):
+                    self.assertTrue(restart.poll(run, 3000)["ready"])
+                    self.assertEqual(rec["status"], "stopped")
+                    status = {"state": "working"}
+                    self.assertFalse(restart.poll(run, 4000)["ready"])
+                    self.assertNotEqual(rec["status"], "stopped")
 
     def test_stopped_needs_note_and_no_runs(self):
         run, rec = self.wind_down_run()
