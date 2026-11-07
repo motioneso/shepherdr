@@ -114,10 +114,11 @@ def proc_table():
     return table
 
 
-def run_busy(agent_pids, root, table):
-    """The pid of a process the agents started that still runs (see above), else None: of the shell
-    it runs under when it has one. root is the task's worktree, or None when it has none: then only
+def busy_pids(agent_pids, root, table):
+    """Every pid a process the agents started that still runs (see above) gives: of the shell it
+    runs under when it has one. root is the task's worktree, or None when it has none: then only
     the agents' own descendants count."""
+    found = []
     for pid, (ppid, name, cwd) in table.items():
         if pid in agent_pids:
             continue
@@ -130,12 +131,28 @@ def run_busy(agent_pids, root, table):
         if p in agent_pids:
             top = chain[-1] if chain else name
             if top in SHELLS:
-                return ids[-1] if ids else pid  # the agent's own shell, or a program under it
+                found.append(ids[-1] if ids else pid)  # the agent's own shell, or a program under it
             continue
         inside = root and (cwd == root or cwd.startswith(root + os.sep))
         if inside and name not in SHELLS and not any(c in SHELLS for c in chain):
-            return pid  # detached inside the worktree
-    return None
+            found.append(pid)  # detached inside the worktree
+    return list(dict.fromkeys(found))
+
+
+def run_busy(agent_pids, root, table):
+    """The first pid busy_pids() finds, else None."""
+    found = busy_pids(agent_pids, root, table)
+    return found[0] if found else None
+
+
+def program_of(pid, table):
+    """The pid whose command the person recognises: a shell's first child that is not itself a
+    shell (Claude Code wraps every command in a long shell line), else pid."""
+    if table.get(pid, (0, "", ""))[1] in SHELLS:
+        kids = sorted(k for k, v in table.items() if v[0] == pid and v[1] not in SHELLS)
+        if kids:
+            return kids[0]
+    return pid
 
 
 def command_of(pid):
@@ -149,6 +166,8 @@ def command_of(pid):
 
 
 def bg_pass(s, t, table):
+    """Stamp bg_busy only for a process seen on two passes in a row: the status line and hooks the
+    agent runs after each turn live for less than one pass. bg_seen holds last pass's pids."""
     live = live_agents(s.key(t))
     pids = set()
     for k in live:
@@ -157,10 +176,17 @@ def bg_pass(s, t, table):
         if isinstance(pid, int) and agent_running(d):
             pids.add(pid)
     root = os.path.realpath(t["worktree"]) if t.get("worktree") else None
-    busy = run_busy(pids, root, table) if pids else None
-    if busy:
+    found = busy_pids(pids, root, table) if pids else []
+    before = t.get("bg_seen") or []
+    steady = [p for p in found if p in before]
+    if steady:
         t["bg_busy"] = now()
-        t["bg_cmd"] = command_of(busy) or t.get("bg_cmd") or ""
+        t["bg_cmd"] = command_of(program_of(steady[0], table)) or command_of(steady[0]) or t.get("bg_cmd") or ""
+    if found:
+        t["bg_seen"] = found
+    else:
+        t.pop("bg_seen", None)
+    if steady or found != before:
         s.dirty = True
 
 

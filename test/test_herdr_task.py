@@ -1137,20 +1137,59 @@ class BackgroundRuns(unittest.TestCase):
             self.tick.bg_pass(s, t, table)
         self.assertNotIn("bg_busy", t)
 
-    def test_bg_pass_stamps(self):
+    def passes(self, tables, cmds=None, t=None):
+        """Run bg_pass once per table (agent is pid 100, worktree /w/task); returns the task dict."""
         from unittest import mock
         s = mock.Mock(dirty=False)
         s.key.return_value = "k"
-        t = {"id": 1, "worktree": "/w/task"}
-        table = {100: (50, "claude", "/w/task"), 101: (100, "bash", "/w/task")}
+        t = {"id": 1, "worktree": "/w/task"} if t is None else t
+        cmds = cmds or {}
+        clock = iter(range(5000, 90000, 1000))
         with mock.patch.object(self.tick, "live_agents", lambda key: [{"address": "t1"}]), \
              mock.patch.object(self.tick, "detail", lambda k: {"foreground": {"pid": 100, "name": "claude"}}), \
-             mock.patch.object(self.tick, "command_of", lambda pid: "bash -c sleep 600" if pid == 101 else ""), \
-             mock.patch.object(self.tick, "now", lambda: 5000):
-            self.tick.bg_pass(s, t, table)
+             mock.patch.object(self.tick, "command_of", lambda pid: cmds.get(pid, "")), \
+             mock.patch.object(self.tick, "now", lambda: next(clock)):
+            for table in tables:
+                self.tick.bg_pass(s, t, {100: (50, "claude", "/w/task"), **table})
+        return t
+
+    def test_bg_pass_stamps_when_seen_on_two_passes(self):
+        table = {101: (100, "bash", "/w/task")}
+        t = self.passes([table, table], {101: "bash -c sleep 600"})
         self.assertEqual(t["bg_busy"], 5000)
         self.assertEqual(t["bg_cmd"], "bash -c sleep 600")
-        self.assertTrue(s.dirty)
+
+    def test_bg_pass_first_sighting_does_not_stamp(self):
+        t = self.passes([{101: (100, "bash", "/w/task")}])
+        self.assertNotIn("bg_busy", t)
+
+    def test_status_line_shell_seen_once_never_stamps(self):
+        status = {101: (100, "sh", "/w/task"), 102: (101, "bash", "/w/task")}
+        t = self.passes([status, {}, {}])
+        self.assertNotIn("bg_busy", t)
+        self.assertNotIn("bg_seen", t)
+
+    def test_pid_reused_after_a_gap_does_not_match(self):
+        table = {101: (100, "bash", "/w/task")}
+        t = self.passes([table, {}, table])
+        self.assertNotIn("bg_busy", t)
+
+    def test_short_helper_does_not_hide_a_long_run(self):
+        helper = {101: (100, "sh", "/w/task")}
+        long_run = {105: (100, "bash", "/w/task"), 106: (105, "sleep", "/w/task")}
+        t = self.passes([{**helper, **long_run}, long_run], {105: "bash -c x", 106: "sleep 1500"})
+        self.assertEqual(t["bg_busy"], 5000)
+
+    def test_claude_wrapper_shell_names_its_child_command(self):
+        wrapper = "/bin/bash -c source /home/ben/.claude/shell-snapshots/snapshot-bash-1.sh && eval 'sleep 1500'"
+        table = {105: (100, "bash", "/w/task"), 106: (105, "sleep", "/w/task")}
+        t = self.passes([table, table], {105: wrapper, 106: "sleep 1500"})
+        self.assertEqual(t["bg_cmd"], "sleep 1500")
+
+    def test_shell_without_a_program_child_names_itself(self):
+        table = {105: (100, "bash", "/w/task"), 106: (105, "bash", "/w/task")}
+        t = self.passes([table, table], {105: "bash -c wait", 106: "bash -c inner"})
+        self.assertEqual(t["bg_cmd"], "bash -c wait")
 
 
 class AskCommand(unittest.TestCase):
