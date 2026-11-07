@@ -7,17 +7,52 @@
 // space's own. herdr-task keeps it (`herdr-task autopilot ... --everywhere`, its scheduler wakes the
 // spaces that are on); this shows it and asks herdr-task to change it. The heartbeat is one plain
 // text file, edited here in a small box, saved a moment after typing stops and on leaving it.
+// Every space's scheduler runs on its Assistant's machine, so this page shows the settings of the machine whose
+// Assistants it serves (this computer if it has one, else the first connected machine that does) and saves to this
+// computer and to every machine (`herdr-task --on <machine> ...`); a machine it can't reach is skipped, with a note.
 // Words and picks: core/autopilot.js (the web's too).
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { exec, appHome, home, readTextFile, writeTextFile } from "herdr";
+import { exec, appHome, home, terminals, machines } from "herdr";
 import { TEXT, RADIUS, H, segmented } from "./ui.js";
 import * as AP from "./core/autopilot.js";
 
 const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 const CUSTOM = "custom";
 const MONO = "JetBrains Mono";
+// Where the settings are written: this computer (null) and every machine Herdr lists as reachable.
+const targets = () => [null, ...machines().filter((m) => m.name && !m.temporary && m.layout !== "unavailable").map((m) => m.name)];
+// The machine whose settings the page shows (null: this computer).
+const sourceNow = () => AP.sourceMachine(terminals(), machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name));
+const onArgs = (machine, args) => (machine ? ["--on", machine, ...args] : args);
+
+// herdr-task <argv> (already pointed at its machine): { out } (its JSON), { refused } (it answered with an error),
+// or throws when it could not be reached (no answer from herdr-task at all).
+async function run(argv) {
+  const r = await exec(CLI(), argv).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch {}
+  if (out && !out.error && r.code === 0) return { out };
+  if (out?.error) return { refused: out.error };
+  throw new Error((r.stderr || "herdr-task failed").replace(/^herdr-task: /, "").trim());
+}
+
+// Writes to every target; fills view.ap's error and note, and gives back the shown machine's answer.
+async function writeAll(view, mk) {
+  const ap = view.ap, shown = ap.source ?? null;
+  let mine = null;
+  const refused = [];
+  const r = await AP.fanOut(targets(), async (m) => {
+    const got = await run(mk(m));
+    if (got.refused) refused.push(got.refused);
+    else if (m === shown) mine = got.out;
+  });
+  ap.err = refused[0] ?? "";
+  ap.note = AP.skipNote(r.skipped.map((x) => ({ machine: x.machine ?? "this computer" })));
+  return mine;
+}
+
 const tilde = (p) => (p && p.startsWith(`${home()}/`) ? `~${p.slice(home().length)}` : p ?? "");
 
 // The section's state, made in the window's init (the boxes need a live host call).
@@ -36,8 +71,10 @@ export function autopilotInit(view, cx) {
   });
   b.box.on("focus", (_e, cx) => { b.focus = true; cx.notify(); });
   b.box.on("blur", (_e, cx) => { b.focus = false; saveBeat(view, cx); });
+  ap.source = sourceNow();
+  ap.note = "";
   ap.reload = (cx) => cx.spawn(async (cx) => {
-    const r = await exec(CLI(), ["autopilot", "show", "--everywhere", "--json"]).catch(() => null);
+    const r = await exec(CLI(), onArgs(ap.source, ["autopilot", "show", "--everywhere", "--json"])).catch(() => null);
     try { ap.e = AP.everywhereOf({ everywhere: JSON.parse(r?.stdout ?? "") }); } catch { ap.e ??= AP.everywhereOf(null); }
     cx.notify();
   });
@@ -46,25 +83,25 @@ export function autopilotInit(view, cx) {
   cx.timer.every(1000, (cx) => { if (b.savedAt && Date.now() - b.savedAt < 3000) cx.notify(); });
   // The heartbeat file (made with herdr-task's starter when missing), read once into the box.
   cx.spawn(async (cx) => {
-    const r = await exec(CLI(), ["autopilot", "heartbeat", "--json"]).catch(() => null);
-    try { b.file = JSON.parse(r?.stdout ?? "").heartbeat ?? null; } catch {}
+    const r = await exec(CLI(), onArgs(ap.source, ["autopilot", "heartbeat", "--read", "--json"])).catch(() => null);
+    let got = null;
+    try { got = JSON.parse(r?.stdout ?? ""); } catch {}
+    b.file = got?.heartbeat ?? null;
     if (!b.file) { ap.err = AP.NO_HEARTBEAT; cx.notify(); return; }
-    b.saved = (await readTextFile(b.file).catch(() => null)) ?? AP.STARTER;
+    b.saved = got.text ?? AP.STARTER;
     b.box.set_value(b.saved);
     cx.notify();
   });
   return ap;
 }
 
-// herdr-task autopilot <args> --everywhere; its refusal shows under the settings.
+// herdr-task autopilot <args> --everywhere, here and on every machine; its refusal shows under the settings, and
+// a machine that couldn't be reached in a small note.
 function act(view, args, cx) {
   const ap = view.ap;
   cx.spawn(async (cx) => {
-    const r = await exec(CLI(), ["autopilot", ...args, "--everywhere", "--json"]).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
-    let out = null;
-    try { out = JSON.parse(r.stdout); } catch {}
-    ap.err = r.code === 0 ? "" : (out?.error ?? (r.stderr || "herdr-task failed").replace(/^herdr-task: /, "").trim());
-    if (out && !out.error) ap.e = AP.everywhereOf({ everywhere: out });
+    const out = await writeAll(view, (m) => onArgs(m, ["autopilot", ...args, "--everywhere", "--json"]));
+    if (out) ap.e = AP.everywhereOf({ everywhere: out });
     cx.notify();
   });
 }
@@ -84,8 +121,8 @@ function saveBeat(view, cx) {
   if (!b.file || b.saved === null || v === b.saved) return;
   b.saved = v;
   cx.spawn(async (cx) => {
-    try { await writeTextFile(b.file, v); b.savedAt = Date.now(); }
-    catch (e) { view.ap.err = String(e?.message ?? e); }
+    await writeAll(view, (m) => AP.heartbeatArgv(m, v));
+    if (!view.ap.err) b.savedAt = Date.now();
     cx.notify();
   });
 }
@@ -141,6 +178,9 @@ export function autopilotSection(view, t, cx) {
   return v_flex()
     .child(view.title(t, AP.TITLE))
     .child(div().pb(8).text_size(TEXT.label).line_height("17px").text_color(t.dim).child(AP.ABOUT))
+    .when(Boolean(ap.source), (el) => el.child(div().pb(8).text_size(TEXT.label).line_height("17px").text_color(t.dim)
+      .child(`Showing ${ap.source}'s settings, where the Assistants run. Changes are saved on this computer and on every machine.`)))
+    .when(Boolean(ap.note), (el) => el.child(div().pb(8).text_size(TEXT.label).line_height("17px").text_color(t.blocked).child(ap.note)))
     .child(view.row(t, AP.ROWS.heartbeat.label, AP.ROWS.heartbeat.about, null, null, beatBox))
     .child(view.row(t, AP.ROWS.every.label, AP.ROWS.every.about,
       segmented("ap-every", [...AP.PRESETS, [CUSTOM, AP.CUSTOM]], preset, pick), null, customBox))
@@ -154,5 +194,5 @@ export function autopilotFlush(view) {
   const b = view.ap?.beat;
   if (!b?.file || b.saved === null || b.box.value() === b.saved) return Promise.resolve();
   b.saved = b.box.value();
-  return writeTextFile(b.file, b.saved).catch(() => {});
+  return writeAll(view, (m) => AP.heartbeatArgv(m, b.saved)).catch(() => {});
 }
