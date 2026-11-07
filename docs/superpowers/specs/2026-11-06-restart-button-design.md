@@ -28,7 +28,15 @@ Date: 2026-11-06. Status: design, awaiting Ben's approval.
 
 - Anything not run by an agent (Ben, 2026-11-06). Hand-run programs, editors and plain shells are neither listed
   nor waited on. Services already come back by themselves.
-- Other machines. Only agents on the machine whose button was pressed. (My call.)
+- Other machines. The window's restart button belongs to the machine of the focused space when pressed:
+  `xbmx/spranger` means `xbmx`; a plain space id means this machine. Pin that machine for the whole run,
+  including waiting, force, after and header polling, even if focus moves. Every window restart helper
+  executes on that machine; counts run `hc ls --json` there and keep the existing local-address filter.
+  The confirm title adds the remote machine name (for example, "Restart xbmx?"); all other screen copy
+  stays the same. Failed reads while the machine reboots are nothing new and are retried. If status fails
+  with "invalid choice: 'restart'", the confirm screen refuses plainly (for example, "xbmx does not have
+  the restart button installed yet") and nothing starts. The phone service still acts on its own machine.
+  (My call.)
 - Picking which agents restart. It is all agents on the box or none.
 - Fixing why the box freezes.
 

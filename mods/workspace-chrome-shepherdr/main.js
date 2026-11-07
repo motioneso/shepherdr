@@ -1,7 +1,8 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay, focused } from "herdr";
 import { openSettings } from "./ui.js";
+import { machineOfSpace } from "./core/notify.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -25,18 +26,29 @@ function toggleSidebar() {
 }
 
 // The restart screens live in mods/coordinator. A run in progress opens the waiting screen, none the confirm.
-const restartScreen = (view, height) => openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height, props: { view } });
+// Empty string pins this computer; null means no run is pinned.
+const restartMachine = () => {
+  const pinned = shared("restart.machine");
+  if (pinned != null) return pinned;
+  const machine = machineOfSpace(focused()?.space);
+  return machine === "local" ? "" : machine;
+};
+const restartScreen = (view, height, machine) => openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height, props: { view, machine } });
 async function restartOpen() {
-  const r = await exec("herdr-task", ["restart", "status", "--json"]).catch(() => ({ stdout: "" }));
+  const machine = restartMachine();
+  const r = await exec("herdr-task", ["restart", "status", "--json"], machine ? { on: machine } : {}).catch(() => ({ stdout: "" }));
   let run = {};
   try { run = JSON.parse(r.stdout || "{}"); } catch { /* none */ }
-  if (run.id) restartScreen("restart-wait", 460);
-  else restartScreen("restart-confirm", 300);
+  if (run.id || shared("restart.run")) {
+    setShared("restart.machine", machine);
+    if (run.id) setShared("restart.run", run.id);
+    restartScreen("restart-wait", 460, machine);
+  } else restartScreen("restart-confirm", 300, machine);
 }
 
-// The newest saved run, or null.
-async function lastRestart() {
-  const r = await exec("sh", ["-c", 'f=$(ls -d "$HOME"/.herdr/restart/*/run.json 2>/dev/null | sort | tail -n1); [ -n "$f" ] && cat "$f"; true']).catch(() => null);
+// The newest saved run on the selected machine, or null while it cannot be reached.
+async function lastRestart(machine) {
+  const r = await exec("sh", ["-c", 'f=$(ls -d "$HOME"/.herdr/restart/*/run.json 2>/dev/null | sort | tail -n1); [ -n "$f" ] && cat "$f"; true'], machine ? { on: machine } : {}).catch(() => null);
   try { return r?.stdout ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
 
@@ -46,10 +58,15 @@ export default class WorkspaceChrome extends View {
     if (props()?.footer) return;
     cx.spawn(async (cx) => {
       for (;;) {
-        const last = await lastRestart();
-        if (last?.phase === "done" && last.id !== shared("restart.seen")) {
-          setShared("restart.seen", last.id);
-          restartScreen("restart-after", 460);
+        const machine = restartMachine();
+        const last = await lastRestart(machine);
+        if (last?.phase === "done" && (shared("restart.run") == null || last.id === shared("restart.run")) && `${machine}/${last.id}` !== shared("restart.seen")) {
+          setShared("restart.seen", `${machine}/${last.id}`);
+          restartScreen("restart-after", 460, machine);
+        }
+        if (last && last.id === shared("restart.run") && ["done", "cancelled"].includes(last.phase) && shared("restart.machine") === machine) {
+          setShared("restart.machine", null);
+          setShared("restart.run", null);
         }
         await cx.sleep(5000);
       }

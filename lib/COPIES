@@ -11,7 +11,7 @@ core/menus.js: spaces-chat tasks-menu menu-tasks new-menu-tasks pane-chat tabs-t
 core/asks.js: chat jump spaces-chat tabs-tasks tasks workspace-status-chat toasts
 core/needs.js: chat jump spaces-chat tabs-tasks tasks workspace-status-chat toasts
 core/tasks.js: chat jump tasks
-core/notify.js: chat spaces-chat tabs-tasks tasks shepherdr-settings workspace-status-chat
+core/notify.js: chat spaces-chat tabs-tasks tasks shepherdr-settings workspace-status-chat workspace-chrome-shepherdr
 parked.js: chat spaces-chat tabs-tasks workspace-status-chat
 unread.js: chat spaces-chat
 agent.js: chat newspace shepherdr-settings

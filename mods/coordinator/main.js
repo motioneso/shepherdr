@@ -8,7 +8,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { props, theme, settings, knownAgents, closeOverlay, home, exec, readTextFile, writeTextFile, watchFolder } from "herdr";
+import { props, theme, settings, knownAgents, closeOverlay, home, exec, readTextFile, writeTextFile, watchFolder, shared, setShared } from "herdr";
 import { terminals, inRender } from "./live.js";
 import { coordinatorIn, workersOf, entryFor, restartAgent, closeCoordinator, taskOf, switchTask,
   restartCommand, restartStatus, restartCounts, restartLast, openRestart } from "./coordinator.js";
@@ -56,6 +56,7 @@ const unfinished = (run) => Object.values(run.agents ?? {}).filter((r) => r.stat
 export default class Coordinator extends View {
   init(_props, cx) {
     const view = props()?.view;
+    if (view?.startsWith("restart-")) this.machine = props()?.machine ?? "";
     if (view === "close") {
       this.stop = true;
       this.handle = cx.focus_handle();
@@ -63,7 +64,13 @@ export default class Coordinator extends View {
     } else if (view === "restart-confirm") {
       this.handle = cx.focus_handle();
       this.handle.focus();
-      cx.spawn(async (cx) => { this.counts = await restartCounts(); cx.notify(); });
+      cx.spawn(async (cx) => {
+        try {
+          await restartCommand("status", this.machine, "--json");
+          this.counts = await restartCounts(this.machine);
+        } catch (e) { this.error = plainError(e); }
+        cx.notify();
+      });
     } else if (view === "restart-wait" || view === "restart-force") {
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -72,7 +79,7 @@ export default class Coordinator extends View {
       // A failed read keeps what was shown and tries again.
       cx.spawn(async (cx) => {
         while (!this.gone) {
-          const run = await restartStatus();
+          const run = await restartStatus(this.machine);
           if (this.gone) return;
           if (run && !run.id) { closeOverlay(props().overlay); return; }
           if (run) { this.run = run; cx.notify(); }
@@ -82,7 +89,7 @@ export default class Coordinator extends View {
     } else if (view === "restart-after") {
       this.handle = cx.focus_handle();
       this.handle.focus();
-      cx.spawn(async (cx) => { this.last = await restartLast(); cx.notify(); });
+      cx.spawn(async (cx) => { this.last = await restartLast(this.machine); cx.notify(); });
     } else if (view === "agents") {
       this.agents = null;
       this.handle = cx.focus_handle();
@@ -238,7 +245,14 @@ export default class Coordinator extends View {
   // Runs a restart command; a refusal shows in the footer's note.
   async restartDo(cx, verb, then) {
     try {
-      await restartCommand(verb);
+      const result = await restartCommand(verb, this.machine, ...(verb === "start" ? ["--json"] : []));
+      if (verb === "start") {
+        setShared("restart.machine", this.machine);
+        setShared("restart.run", JSON.parse(result).id);
+      } else if (verb === "cancel" && shared("restart.machine") === this.machine) {
+        setShared("restart.machine", null);
+        setShared("restart.run", null);
+      }
       this.error = null;
       then?.();
     } catch (e) {
@@ -258,9 +272,9 @@ export default class Coordinator extends View {
 
   restartConfirm() {
     const t = theme();
-    const go = (cx) => this.restartDo(cx, "start", () => { closeOverlay(props().overlay); openRestart("restart-wait"); });
+    const go = (cx) => this.restartDo(cx, "start", () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); });
     const n = this.counts;
-    return this.restartFrame("restart-confirm", RESTART.confirmTitle,
+    return this.restartFrame("restart-confirm", this.machine ? `Restart ${this.machine}?` : RESTART.confirmTitle,
       div().flex_1().text_color(t.muted).child(n ? RESTART.confirm(n.agents, n.spaces) : ""),
       dialogFooter({ cancelLabel: RESTART.notNow, onCancel: () => closeOverlay(props().overlay), note: this.error ?? "", error: Boolean(this.error),
         primary: { id: "restart-start", label: RESTART.start, disabled: !n, onClick: (_e, cx) => go(cx) } }),
@@ -284,7 +298,7 @@ export default class Coordinator extends View {
           primary: { id: "restart-retry", label: RESTART.tryAgain, onClick: (_e, cx) => this.restartDo(cx, "retry") } })
       : winding
         ? dialogFooter({ cancelLabel: RESTART.cancel, onCancel: (_e, cx) => cancel(cx), note: this.error ?? "", error: Boolean(this.error),
-            primary: { id: "restart-force", label: RESTART.force, disabled: !run, onClick: () => { closeOverlay(props().overlay); openRestart("restart-force"); } } })
+            primary: { id: "restart-force", label: RESTART.force, disabled: !run, onClick: () => { closeOverlay(props().overlay); openRestart("restart-force", this.machine); } } })
         : div().h(H.lg).flex_none();
     return this.restartFrame("restart-wait", title,
       failed ? div().flex_1().text_color(t.muted).child("The box did not restart. Try again, or cancel and the agents carry on where they stopped.")
@@ -300,9 +314,9 @@ export default class Coordinator extends View {
       v_flex().flex_1().min_h(0).gap(10)
         .child(div().text_color(t.muted).child(RESTART.forceBody))
         .child(this.restartRows(rows)),
-      dialogFooter({ cancelLabel: RESTART.forceBack, onCancel: () => { closeOverlay(props().overlay); openRestart("restart-wait"); },
+      dialogFooter({ cancelLabel: RESTART.forceBack, onCancel: () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); },
         note: this.error ?? "", error: Boolean(this.error),
-        primary: { id: "restart-go", label: RESTART.forceGo, disabled: !run, onClick: (_e, cx) => this.restartDo(cx, "force", () => { closeOverlay(props().overlay); openRestart("restart-wait"); }) } }));
+        primary: { id: "restart-go", label: RESTART.forceGo, disabled: !run, onClick: (_e, cx) => this.restartDo(cx, "force", () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); }) } }));
   }
 
   restartAfter() {

@@ -523,20 +523,24 @@ export const closeCoordinator = (tabId, coord, mode) => script("close", [tabId, 
 const RESTART_AGENTS = new Set(["claude-code", "codex", "muse", "opencode"]);
 
 // Runs `herdr-task restart <verb> [flags]`; throws the command's own message when it refuses.
-export async function restartCommand(verb, ...flags) {
-  const r = await exec("herdr-task", ["restart", verb, ...flags]);
-  if (r.code) throw new Error((r.stderr || r.stdout || "").trim() || "The restart command failed.");
+export async function restartCommand(verb, machine, ...flags) {
+  const r = await exec("herdr-task", ["restart", verb, ...flags], machine ? { on: machine } : {});
+  if (r.code) {
+    const message = (r.stderr || r.stdout || "").trim();
+    if (message.includes("invalid choice: 'restart'")) throw new Error(`${machine || "This machine"} does not have the restart button installed yet`);
+    throw new Error(message || "The restart command failed.");
+  }
   return r.stdout;
 }
 
 // The unfinished run plus { stopped, total, ready }, {} with none, or null when it could not be read.
-export async function restartStatus() {
-  try { return JSON.parse((await restartCommand("status", "--json")) || "{}"); } catch { return null; }
+export async function restartStatus(machine) {
+  try { return JSON.parse((await restartCommand("status", machine, "--json")) || "{}"); } catch { return null; }
 }
 
 // The agents this box would ask to stop and the spaces they sit in: { agents, spaces }.
-export async function restartCounts() {
-  const r = await exec("hc", ["ls", "--json"]).catch(() => ({ stdout: "" }));
+export async function restartCounts(machine) {
+  const r = await exec("hc", ["ls", "--json"], machine ? { on: machine } : {}).catch(() => ({ stdout: "" }));
   let list = [];
   try { const d = JSON.parse(r.stdout || "[]"); list = Array.isArray(d) ? d : d.terminals ?? []; } catch { /* none */ }
   const mine = list.filter((x) => !String(x.address ?? "/").includes("/") && RESTART_AGENTS.has(x.agent) && x.name !== "herdr-automations");
@@ -544,12 +548,12 @@ export async function restartCounts() {
 }
 
 // The newest run on disk, finished or not, or null.
-export async function restartLast() {
-  const r = await exec("sh", ["-c", 'f=$(ls -d "$HOME"/.herdr/restart/*/run.json 2>/dev/null | sort | tail -n1); [ -n "$f" ] && cat "$f"; true']).catch(() => null);
+export async function restartLast(machine) {
+  const r = await exec("sh", ["-c", 'f=$(ls -d "$HOME"/.herdr/restart/*/run.json 2>/dev/null | sort | tail -n1); [ -n "$f" ] && cat "$f"; true'], machine ? { on: machine } : {}).catch(() => null);
   try { return r?.stdout ? JSON.parse(r.stdout) : null; } catch { return null; }
 }
 
 // Opens a restart screen: "restart-confirm", "restart-wait", "restart-force" or "restart-after".
-export function openRestart(view) {
-  openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height: view === "restart-confirm" ? 300 : 460, props: { view } });
+export function openRestart(view, machine) {
+  openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height: view === "restart-confirm" ? 300 : 460, props: { view, machine } });
 }
