@@ -234,6 +234,11 @@ class Repo(unittest.TestCase):
         chrome = open(J("mods", "workspace-chrome-shepherdr", "main.js")).read()
         self.assertIn('"restart-confirm"', chrome)
         self.assertTrue(os.path.isfile(J("mods", "workspace-chrome-shepherdr", "power.svg")))
+
+        # The power button lives in the header branch, so the layout's header block must be ours.
+        layout = json.load(open(J("layouts", "shepherdr.json")))
+        brand = next(n for n in layout["children"][0]["children"] if n["id"] == "brand")
+        self.assertEqual(brand["content"]["mod"], "workspace-chrome-shepherdr")
         self.assertIn("openRestart", open(J("lib", "coordinator.js")).read())
 
     def test_version_everywhere(self):
