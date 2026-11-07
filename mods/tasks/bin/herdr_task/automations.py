@@ -355,7 +355,7 @@ def events_in(s, seen):
         # Assistant, every stop), "failed" for a stopped agent or a provider that gave up.
         signed_out = needs == "provider" and not t.get("no_assistant")
         needs_you = st_ == "needs" and not signed_out
-        failed = aside in ("stopped", "provider") or signed_out or (aside == "attention" and str(t.get("attention")).startswith("Couldn't start"))
+        failed = aside in ("stopped", "provider") or signed_out or str(t.get("attention") or "").startswith("Couldn't start")
         look = aside == "attention" and not failed
         cur = {"state": t["state"], "status": status, "needs": needs, "aside": aside, "needs_you": needs_you, "failed": failed, "look": look, "attention": t.get("attention"),
                "quiet": (prev or {}).get("quiet"), "stalled": (prev or {}).get("stalled")}

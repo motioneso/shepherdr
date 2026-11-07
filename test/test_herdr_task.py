@@ -993,6 +993,17 @@ class BoardNews(unittest.TestCase):
             names = [e for e, _ in automations.events_in(self.store, seen)]
         self.assertEqual(names, ["attention"])
 
+    def test_automation_failed_for_queued_start_failure(self):
+        from herdr_task import automations
+        task = self.task(state="queued")
+        seen = {}
+        with self.mock.patch.object(automations, "live_agents", lambda key: []), \
+             self.mock.patch.object(automations, "now", lambda: self.clock):
+            automations.events_in(self.store, seen)
+            task["attention"] = "Couldn't start: no space"
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+        self.assertEqual(names, ["failed"])
+
     def test_question_is_needs_you_event(self):
         task = self.task()
         self.live = self.working
