@@ -923,6 +923,64 @@ class BoardNews(unittest.TestCase):
         self.settle()
         self.sent.assert_not_called()  # told for that reason already
 
+    def test_flicker_before_delivery_is_not_told(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["attention"] = "A"
+        self.pass_news()  # queued, not settled
+        del task["attention"]
+        self.pass_news()  # dropped unsent
+        self.sent.assert_not_called()
+        task["attention"] = "A"
+        self.settle(3)
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_told_remembers_every_reason(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        for why in ("A", "B", "A"):
+            task["attention"] = why
+            self.settle(3)
+        self.assertEqual(len(self.lines()), 2)
+
+    def test_upgrade_drops_old_outbox(self):
+        self.task(state="ready")
+        self.live = []
+        old = {"key": f"{self.store.slug}#7", "space": "sp1", "folder": "f", "event": "ready", "status": "ready",
+               "stall": None, "text": "OLD", "at": self.clock - 60000}
+        with open(self.news.NEWS, "w") as f:
+            json.dump({"seen": {self.store.slug: {"_init": True, "7": {"status": "ready"}}}, "outbox": [old], "quiet": {}}, f)
+        self.settle(3)
+        self.sent.assert_not_called()
+
+    def test_automation_events(self):
+        from herdr_task import automations
+        task = self.task()
+        seen = {}
+        with self.mock.patch.object(automations, "live_agents", lambda key: self.live), \
+             self.mock.patch.object(automations, "now", lambda: self.clock):
+            self.live = self.working
+            automations.events_in(self.store, seen)
+            self.live = []  # stopped
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+            self.assertIn("failed", names)
+            self.assertNotIn("needs-you", names)
+            self.live = self.working
+            automations.events_in(self.store, seen)
+            task["no_assistant"] = True
+            self.live = []
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+            self.assertIn("needs-you", names)
+            self.live = self.working
+            task.pop("no_assistant")
+            automations.events_in(self.store, seen)
+            self.live = self.idle
+            names = [e for e, _ in automations.events_in(self.store, seen)]
+            self.assertEqual(names.count("idle"), 1)
+            self.assertNotIn("needs-you", names)
+
     def test_question_is_needs_you_event(self):
         task = self.task()
         self.live = self.working

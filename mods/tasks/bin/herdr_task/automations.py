@@ -350,8 +350,12 @@ def events_in(s, seen):
         live = [k for k in live_agents(s.key(t))] if t["state"] in ("running", "ready") else []
         working_ones = [k for k in live if agent_running(k)]
         status = status_of(t, working_ones) if t["state"] == "running" else t["state"]
-        _, needs, _, aside = status_aside(t, working_ones)
-        cur = {"state": t["state"], "status": status, "needs": needs, "aside": aside, "attention": t.get("attention"),
+        st_, needs, _, aside = status_aside(t, working_ones)
+        # What Autopilot and saved automations hear: "needs-you" for what the person must do (and with no
+        # Assistant, every stop), "failed" for a stopped agent or a provider that gave up.
+        needs_you = st_ == "needs" and needs != "provider"
+        failed = aside in ("stopped", "provider") or needs == "provider"
+        cur = {"state": t["state"], "status": status, "needs": needs, "aside": aside, "needs_you": needs_you, "failed": failed, "attention": t.get("attention"),
                "quiet": (prev or {}).get("quiet"), "stalled": (prev or {}).get("stalled")}
         # Quiet since: a running task whose agents aren't working.
         cur["quiet"] = None if status in ("working",) or t["state"] != "running" else (cur["quiet"] or now())
@@ -366,8 +370,10 @@ def events_in(s, seen):
             if t.get("attention") and t.get("attention") != prev.get("attention"):
                 out.append(("failed", t))
             # Needs you: its agent asks something, or waits for a reply (the status people see).
-            if needs in ("asks", "question", "reply") and prev.get("needs") not in ("asks", "question", "reply"):
+            if needs_you and not prev.get("needs_you", bool(prev.get("needs"))):
                 out.append(("needs-you", t))
+            if failed and not prev.get("failed"):
+                out.append(("failed", t))
             # The Assistant's stops: its agent went idle, or Herdr found something to look at.
             if aside == "idle" and prev.get("aside") != "idle":
                 out.append(("idle", t))

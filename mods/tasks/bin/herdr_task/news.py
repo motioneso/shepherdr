@@ -122,6 +122,8 @@ def news_pass(report, folder=None):
         state = {}
     # A record from before asides only notes how things are now: old reasons aren't news.
     upgrade = state.get("v") != NEWS_VERSION
+    if upgrade:
+        state["outbox"] = []  # lines queued under the old rules are old news
     state["v"] = NEWS_VERSION
     assistants = {}  # space -> its Assistant's address or None, looked up once a pass
     seen, outbox, quiet = state.setdefault("seen", {}), state.setdefault("outbox", []), state.setdefault("quiet", {})
@@ -169,12 +171,12 @@ def news_pass(report, folder=None):
                 # The reason last told, until the task reaches ready or done: the same reason is told once,
                 # however often the task flips back. Told marks are kept on first looks too.
                 tell = f"{event}:{v.get('why')}" if event in TOLD_EVENTS else None
-                told = None if cur_status_resets(v["status"]) else (prev or {}).get("told")
+                told = [] if cur_status_resets(v["status"]) else list((prev or {}).get("told") or [])
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "tell": tell}
                 current[key] = cur
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall")}
                 if told:
-                    mine[str(t["id"])]["told"] = told
+                    mine[str(t["id"])]["told"] = told  # reasons delivered so far; news_pass adds on delivery
                 # Its backup took over (takeover()): told once; on a first look, old news.
                 b = t.get("backup") or {}
                 backup = s.write and b.get("state") == "started" and not b.get("told")
@@ -184,12 +186,12 @@ def news_pass(report, folder=None):
                 # Idle with a background run seen lately: waiting on that run, not news yet.
                 if event == "idle" and now() - (t.get("bg_busy") or 0) < NEWS_BG_GRACE_MS:
                     event, tell = None, None
-                if tell and not first and tell == told:
+                # Told already, or waiting in the outbox for its turn: not queued again. A reason
+                # the outbox drops unsent (a flicker) is not told, so it can still be queued.
+                if tell and not first and (tell in told or any(x["key"] == key and x.get("tell") == tell for x in outbox)):
                     event = None
-                if tell and event:
-                    mine[str(t["id"])]["told"] = tell
                 if first and tell and not (prev or {}).get("restart_paused"):
-                    mine[str(t["id"])]["told"] = tell
+                    mine[str(t["id"])]["told"] = told + [tell]  # a baseline: what is true now isn't news
                 if first or (prev or {}).get("restart_paused") or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("backup", news_line(s, t, v, "backup", backup_news(t)))] if backup else []
@@ -232,6 +234,12 @@ def news_pass(report, folder=None):
         k = hc_json("get", to) if to else None
         if to and news_send(to, "\n".join(x["text"] for x in batch)):
             outbox[:] = [x for x in outbox if x not in batch]
+            for x in batch:
+                if x.get("tell"):
+                    slug, tid = x["key"].rsplit("#", 1)
+                    rec = state["seen"].get(slug, {}).get(tid)
+                    if rec is not None and x["tell"] not in rec.setdefault("told", []):
+                        rec["told"].append(x["tell"])
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:
