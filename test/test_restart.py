@@ -33,6 +33,7 @@ class Restart(unittest.TestCase):
         for obj, name, value in (
             (restart, "RESTART_DIR", self.tmp / "restart"),
             (restart, "HOME_DIR", self.home),
+            (restart, "boot_ms", mock.Mock(return_value=0)),
             (store, "STORE", str(self.tmp / "tasks")),
             (store, "LEGACY", str(self.tmp / "legacy")),
             (base, "run", never), (base, "hc_json", never),
@@ -113,6 +114,54 @@ class Restart(unittest.TestCase):
             self.assertTrue(restart.active_run()["reboot_failed"])
             restart.step(restart.active_run(), 127000)
             phone.assert_called_once_with("The box did not restart. Open Herdr to try again or cancel.")
+
+    def test_boot_during_wind_down_recovers_stopped_and_interrupted_agents(self):
+        run, rec = self.wind_down_run()
+        rec.update(status="stopped", argv=["codex"], session=None)
+        Path(rec["note"]).write_text("Continue from here.")
+        run["agents"]["t2"] = dict(rec, address="t2", status="asked",
+                                   runs=["pytest -q", "bun build"])
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=3000), \
+             mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]) as busy, \
+             mock.patch.object(restart, "resume_pass") as resumed, \
+             mock.patch.object(restart, "reboot") as reboot:
+            result = restart.step(restart.active_run(), 4000)
+        self.assertEqual(result["phase"], "resuming")
+        self.assertTrue(result["forced"])
+        self.assertEqual(restart.active_run(), result)
+        busy.assert_not_called()
+        reboot.assert_not_called()
+        resumed.assert_called_once_with(result)
+
+        with mock.patch.object(base, "hc_json", side_effect=self.idle_hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0)) as sent, \
+             mock.patch.object(restart, "phone"):
+            result = restart.step(restart.active_run(), 9000)
+        messages = {call.args[0][2]: call.args[0][3] for call in sent.call_args_list
+                    if call.args[0][3].startswith("You were stopped")}
+        normal = (f"You were stopped for a box restart. Carry on from your note at {rec['note']}.\n"
+                  "If you were waiting on Ben, keep waiting and ask again.")
+        self.assertEqual(messages, {"t1": normal, "t2": normal + "\nThe restart was forced while you "
+                                   "were still running pytest -q, bun build. "
+                                   "Check that work before trusting it finished."})
+        self.assertEqual(result["phase"], "done")
+
+    def test_dry_boot_during_wind_down_recovers_without_polling_old_pids(self):
+        run, _ = self.wind_down_run()
+        run.update(dry_reboot=True, dry_boot_ms=2500)
+        restart.save_run(run)
+        with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+             mock.patch.object(restart, "busy_runs", return_value=[]) as busy, \
+             mock.patch.object(restart, "resume_pass") as resumed, \
+             mock.patch.object(restart, "reboot") as reboot:
+            result = restart.step(restart.active_run(), 4000)
+        self.assertEqual(result["phase"], "resuming")
+        self.assertTrue(result["forced"])
+        busy.assert_not_called()
+        reboot.assert_not_called()
+        resumed.assert_called_once_with(result)
 
     def test_restart_mid_wind_down_keeps_waiting(self):
         run, _ = self.wind_down_run()
