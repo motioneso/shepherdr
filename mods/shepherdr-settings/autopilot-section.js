@@ -14,7 +14,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { exec, appHome, home, terminals, machines } from "herdr";
+import { exec, appHome, home, terminals, machines, shared } from "herdr";
 import { TEXT, RADIUS, H, segmented } from "./ui.js";
 import * as AP from "./core/autopilot.js";
 
@@ -22,9 +22,10 @@ const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 const CUSTOM = "custom";
 const MONO = "JetBrains Mono";
 // Where the settings are written: this computer (null) and every machine Herdr lists as reachable.
-const targets = () => [null, ...machines().filter((m) => m.name && !m.temporary && m.layout !== "unavailable").map((m) => m.name)];
+const named = () => machines().filter((m) => m.name && !m.temporary);
+const targets = () => [null, ...named().filter((m) => m.layout !== "unavailable").map((m) => m.name)];
 // The machine whose settings the page shows (null: this computer).
-const sourceNow = () => AP.sourceMachine(terminals(), machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name));
+const sourceNow = () => AP.sourceMachine(terminals(), machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name), shared("coordinator.slots"));
 const onArgs = (machine, args) => (machine ? ["--on", machine, ...args] : args);
 
 // herdr-task <argv> (already pointed at its machine): { out } (its JSON), { refused } (it answered with an error),
@@ -38,6 +39,9 @@ async function run(argv) {
   throw new Error((r.stderr || "herdr-task failed").replace(/^herdr-task: /, "").trim());
 }
 
+// Writes run one after another, so the newest words are the last to land on every machine.
+const queued = (view, fn) => (view.ap.chain = (view.ap.chain ?? Promise.resolve()).then(fn, fn));
+
 // Writes to every target; fills view.ap's error and note, and gives back the shown machine's answer.
 async function writeAll(view, mk) {
   const ap = view.ap, shown = ap.source ?? null;
@@ -49,7 +53,9 @@ async function writeAll(view, mk) {
     else if (m === shown) mine = got.out;
   });
   ap.err = refused[0] ?? "";
-  ap.note = AP.skipNote(r.skipped.map((x) => ({ machine: x.machine ?? "this computer" })));
+  // Machines known to be down are not tried; they are named too.
+  const down = named().filter((m) => m.layout === "unavailable").map((m) => ({ machine: m.name }));
+  ap.note = AP.skipNote([...r.skipped.map((x) => ({ machine: x.machine ?? "this computer" })), ...down]);
   return mine;
 }
 
@@ -79,10 +85,18 @@ export function autopilotInit(view, cx) {
     cx.notify();
   });
   ap.reload(cx);
+  // The shown machine follows where Assistants are (they can start after the window opens).
+  cx.timer.every(5000, (cx) => {
+    const now = sourceNow();
+    if (now === ap.source) return;
+    ap.source = now;
+    ap.reload(cx);
+    if (!b.focus && b.box.value() === b.saved) ap.readBeat(cx);
+  });
   // "Saved" goes again a moment after a save.
   cx.timer.every(1000, (cx) => { if (b.savedAt && Date.now() - b.savedAt < 3000) cx.notify(); });
-  // The heartbeat file (made with herdr-task's starter when missing), read once into the box.
-  cx.spawn(async (cx) => {
+  // The heartbeat file (made with herdr-task's starter when missing), read into the box.
+  ap.readBeat = (cx) => cx.spawn(async (cx) => {
     const r = await exec(CLI(), onArgs(ap.source, ["autopilot", "heartbeat", "--read", "--json"])).catch(() => null);
     let got = null;
     try { got = JSON.parse(r?.stdout ?? ""); } catch {}
@@ -92,6 +106,7 @@ export function autopilotInit(view, cx) {
     b.box.set_value(b.saved);
     cx.notify();
   });
+  ap.readBeat(cx);
   return ap;
 }
 
@@ -100,7 +115,7 @@ export function autopilotInit(view, cx) {
 function act(view, args, cx) {
   const ap = view.ap;
   cx.spawn(async (cx) => {
-    const out = await writeAll(view, (m) => onArgs(m, ["autopilot", ...args, "--everywhere", "--json"]));
+    const out = await queued(view, () => writeAll(view, (m) => onArgs(m, ["autopilot", ...args, "--everywhere", "--json"])));
     if (out) ap.e = AP.everywhereOf({ everywhere: out });
     cx.notify();
   });
@@ -121,7 +136,7 @@ function saveBeat(view, cx) {
   if (!b.file || b.saved === null || v === b.saved) return;
   b.saved = v;
   cx.spawn(async (cx) => {
-    await writeAll(view, (m) => AP.heartbeatArgv(m, v));
+    await queued(view, () => writeAll(view, (m) => AP.heartbeatArgv(m, v)));
     if (!view.ap.err) b.savedAt = Date.now();
     cx.notify();
   });
@@ -194,5 +209,6 @@ export function autopilotFlush(view) {
   const b = view.ap?.beat;
   if (!b?.file || b.saved === null || b.box.value() === b.saved) return Promise.resolve();
   b.saved = b.box.value();
-  return writeAll(view, (m) => AP.heartbeatArgv(m, b.saved)).catch(() => {});
+  const v = b.saved;
+  return queued(view, () => writeAll(view, (m) => AP.heartbeatArgv(m, v))).catch(() => {});
 }

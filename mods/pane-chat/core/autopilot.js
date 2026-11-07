@@ -133,11 +133,14 @@ export const isBlankBeat = (text) => text == null || text.trim() === "" || text.
 
 // The settings page: Autopilot is one setting, kept by herdr-task on this computer and on every machine.
 // The machine whose Assistants the page serves: null (this computer) if it has an Assistant, else the first of the
-// connected machines (their names, in order) that has one, else null. ts: Herdr's terminals.
-export function sourceMachine(ts, machines) {
-  const live = (ts ?? []).filter((k) => k.state === "live" && k.labels?.["herdr.role"] === "coordinator");
-  if (live.some((k) => !String(k.address).includes("/"))) return null;
-  const on = new Set(live.map((k) => String(k.address).split("/")[0]));
+// connected machines (their names, in order) that has one, else null. ts: Herdr's terminals; slots: the lazy slots
+// (shared "coordinator.slots"), whose Assistant has not started yet.
+export function sourceMachine(ts, machines, slots) {
+  const live = (ts ?? []).filter((k) => k.state === "live" && k.labels?.["herdr.role"] === "coordinator").map((k) => String(k.address));
+  const lazy = Object.values(slots ?? {}).map((r) => r?.space).filter(Boolean).map(String);
+  const homes = [...live, ...lazy].map((id) => (id.includes("/") ? id.split("/")[0] : null));
+  if (homes.includes(null)) return null;
+  const on = new Set(homes);
   return (machines ?? []).find((m) => on.has(m)) ?? null;
 }
 

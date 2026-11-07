@@ -99,6 +99,9 @@ test("the settings page shows the machine whose Assistants it serves", () => {
   expect(sourceMachine([coordinator("gone/t1"), { address: "vm/t9", state: "live", labels: { "herdr.role": "worker" } },
     { address: "t5", state: "gone", labels: { "herdr.role": "coordinator" } }], ["vm"])).toBe(null);
   expect(sourceMachine([], ["vm"])).toBe(null);
+  // A lazy slot (Assistant not started) counts, here or on a machine.
+  expect(sourceMachine([], ["xbmx"], { 1: { space: "xbmx/sp1" } })).toBe("xbmx");
+  expect(sourceMachine([], ["xbmx"], { 1: { space: "xbmx/sp1" }, 2: { space: "sp4" } })).toBe(null);
 });
 
 test("the heartbeat is written by a command that goes to its machine", () => {
