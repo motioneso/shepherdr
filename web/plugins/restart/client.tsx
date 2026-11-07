@@ -89,7 +89,7 @@ function Confirm() {
   useEffect(() => { call('counts').then((c) => setN(c as never), () => setNote('Could not count the agents.')) }, [])
   return (
     <Dialog title={WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => show(null)}
-      buttons={<Primary disabled={!n?.agents} onClick={() => run('start', () => show('wait'))}>{WORDS.start}</Primary>}>
+      buttons={<Primary disabled={!n} onClick={() => run('start', () => show('wait'))}>{WORDS.start}</Primary>}>
       {n ? WORDS.confirm(n.agents, n.spaces) : ''}
       <Note text={note} />
     </Dialog>
@@ -140,7 +140,7 @@ function Wait() {
   const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
   const cancel = () => go('cancel', () => show(null))
   return (
-    <Dialog title={title} cancel={WORDS.cancel} onCancel={() => (failed || winding ? void cancel() : show(null))}
+    <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={() => (failed || winding ? void cancel() : show(null))}
       buttons={failed
         ? <Primary onClick={() => go('retry')}>{WORDS.tryAgain}</Primary>
         : winding ? <Primary disabled={!run} onClick={() => show('force')}>{WORDS.force}</Primary> : <span />}>
@@ -188,10 +188,15 @@ const SCREENS = { confirm: Confirm, wait: Wait, force: Force, after: After }
 
 function Screens() {
   const v = useView()
-  // opening the page: a run already going shows its waiting screen, a finished one not yet seen shows the After screen
+  // while no screen is open, every 5 s: a run started elsewhere shows its waiting screen, a finished one not yet seen the
+  // After screen. A failed read tries again.
   useEffect(() => {
-    call('status').then((r) => (r as Run).id ? show('wait') : after(), () => undefined)
-  }, [])
+    if (v) return
+    const look = () => call('status').then((r) => ((r as Run).id ? show('wait') : after()), () => undefined)
+    void look()
+    const t = setInterval(look, 5000)
+    return () => clearInterval(t)
+  }, [v])
   const S = v ? SCREENS[v] : null
   return S ? <S /> : null
 }
