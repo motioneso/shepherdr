@@ -25,5 +25,17 @@
       "space": "sp1",
       "expect": { "on": false, "every": "every 60 minutes", "events": [] }
     }
-  ]
+  ],
+  "blank": {
+    "about": "Whether a heartbeat file still counts as empty (core/autopilot.js isBlankBeat, herdr-task's heartbeat_blank). text: null is a missing file; \"$STARTER\" is the starter, and a leading $STARTER inside a longer text stands for it.",
+    "cases": [
+      { "name": "missing file", "text": null, "blank": true },
+      { "name": "empty file", "text": "", "blank": true },
+      { "name": "spaces and newlines only", "text": "  \n\n ", "blank": true },
+      { "name": "the starter unchanged", "text": "$STARTER", "blank": true },
+      { "name": "the starter with trailing blank lines", "text": "$STARTER\n\n", "blank": true },
+      { "name": "words written", "text": "Direction: ship the release.", "blank": false },
+      { "name": "the starter with a line added", "text": "$STARTER\nExtra.", "blank": false }
+    ]
+  }
 }

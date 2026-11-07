@@ -96,3 +96,69 @@ export function headerDetail(a, now = Date.now()) {
   }
   return a.events?.length ? "On events" : "Run now only";
 }
+
+// ---- Assistants on another machine -------------------------------------------------------------------------
+// herdr-task runs there (`herdr-task --on <machine> autopilot ...`): its scheduler and files live on the Assistant's
+// own machine, so the header's reads and flips and the settings page's writes go through --on.
+
+// An Assistant's machine (null: this computer) and its own id for the space there, else null. address is a terminal's
+// ("<machine>/<id>" on another machine) and labels its labels; lazy is a lazy slot's { space } (the app's space id,
+// "<machine>/<id>" on another machine). As herdr-task finds an Assistant's own space (my_space).
+export function apTarget(address, labels, lazy) {
+  const split = (id) => {
+    const s = String(id ?? "");
+    if (!s) return null;
+    const i = s.indexOf("/");
+    return i < 0 ? { machine: null, space: s } : s.indexOf("/", i + 1) < 0 && i > 0 && i < s.length - 1 ? { machine: s.slice(0, i), space: s.slice(i + 1) } : null;
+  };
+  if (lazy) return split(lazy.space);
+  if (!address || labels?.["herdr.role"] !== "coordinator") return null;
+  const sp = labels["herdr.space"] ?? labels["herdr.coordinator.space"];
+  if (!sp || String(sp).includes("/")) return null;
+  const at = String(address).indexOf("/");
+  return { machine: at > 0 ? String(address).slice(0, at) : null, space: String(sp) };
+}
+
+// herdr-task's arguments for one space's command: sent to its machine when it is not this one.
+export const apArgv = (target, args) =>
+  [...(target.machine ? ["--on", target.machine] : []), "autopilot", ...args, "--space", target.space, "--json"];
+
+// A remote space is read over the network: at most this often, and at once after a flip.
+export const READ_EVERY_MS = 15000;
+export const readDue = (last, now, force) => Boolean(force) || last == null || now - last >= READ_EVERY_MS;
+
+// Whether a heartbeat file still counts as empty: missing (null), blank, or the starter unchanged (herdr-task's
+// heartbeat_blank; core/autopilot.cases.json "blank").
+export const isBlankBeat = (text) => text == null || text.trim() === "" || text.trim() === STARTER.trim();
+
+// The settings page: Autopilot is one setting, kept by herdr-task on this computer and on every machine.
+// The machine whose Assistants the page serves: null (this computer) if it has an Assistant, else the first of the
+// connected machines (their names, in order) that has one, else null. ts: Herdr's terminals.
+export function sourceMachine(ts, machines) {
+  const live = (ts ?? []).filter((k) => k.state === "live" && k.labels?.["herdr.role"] === "coordinator");
+  if (live.some((k) => !String(k.address).includes("/"))) return null;
+  const on = new Set(live.map((k) => String(k.address).split("/")[0]));
+  return (machines ?? []).find((m) => on.has(m)) ?? null;
+}
+
+// herdr-task's arguments to replace the heartbeat's words on a machine (null: this computer). --text=... keeps a
+// leading "-" in the words from reading as a flag.
+export const heartbeatArgv = (machine, text) =>
+  [...(machine ? ["--on", machine] : []), "autopilot", "heartbeat", `--text=${text}`, "--json"];
+
+// Runs write(machine) for each machine at once; one that fails is skipped and the rest still go.
+// -> { saved: [machine], skipped: [{ machine, error }] }, in the machines' order.
+export async function fanOut(machines, write) {
+  const results = await Promise.all(machines.map((m) => Promise.resolve().then(() => write(m)).then(() => null, (e) => String(e?.message ?? e))));
+  const saved = [], skipped = [];
+  machines.forEach((m, i) => (results[i] === null ? saved.push(m) : skipped.push({ machine: m, error: results[i] })));
+  return { saved, skipped };
+}
+
+// The small note under the settings for machines that were skipped.
+export function skipNote(skipped) {
+  const names = (skipped ?? []).map((s) => s.machine);
+  if (!names.length) return "";
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `Couldn't reach ${list}, so ${names.length === 1 ? "it wasn't" : "they weren't"} saved there.`;
+}

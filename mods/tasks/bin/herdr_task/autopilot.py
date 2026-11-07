@@ -70,6 +70,21 @@ def heartbeat_words(path):
         return ""
 
 
+def heartbeat_read(path):
+    """The heartbeat's words, or None when there is no file."""
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def heartbeat_blank(text):
+    """Whether the heartbeat is still empty: missing (None), blank, or the starter unchanged. Same rule as
+    core/autopilot.js isBlankBeat (core/autopilot.cases.json "blank")."""
+    return text is None or text.strip() in ("", STARTER.strip())
+
+
 def ensure_heartbeat():
     p = heartbeat_path()
     if not os.path.exists(p):
@@ -208,7 +223,7 @@ def view(d, space, a):
     eff = resolve(d, a)
     v = {k: a.get(k) for k in ("name", "folder", "next_run", "pending", "inflight", "last_wake", "wakes", "progress", "completed")}
     v.update(space=space, on=eff["on"], every=(eff["every"] or {}).get("text"), events=eff["events"],
-             heartbeat=heartbeat_path(), trigger=trigger_of(eff))
+             heartbeat=heartbeat_path(), trigger=trigger_of(eff), heartbeat_blank=heartbeat_blank(heartbeat_read(heartbeat_path())))
     return v
 
 
@@ -444,7 +459,13 @@ def cmd_autopilot(args):
             msg = "Woke its Assistant." if got == "delivered" else f"Queued: {(a.get('pending') or {}).get('note') or 'it goes when its Assistant is idle'}."
         elif sub == "heartbeat":
             msg = ensure_heartbeat()
+            text = getattr(args, "text", None)
+            if text is not None:
+                with open(msg, "w") as f:
+                    f.write(text)
         v = everywhere_view(d) if space is None else view(d, space, a)
+        if sub == "heartbeat" and getattr(args, "read", False):
+            v["text"] = heartbeat_words(heartbeat_path())
     say(args, v, msg or line_of(v))
 
 

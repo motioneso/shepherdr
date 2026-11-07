@@ -191,6 +191,31 @@ class Autopilot(unittest.TestCase):
             got = {"on": eff["on"], "every": (eff["every"] or {}).get("text"), "events": eff["events"]}
             self.assertEqual(got, c["expect"], c["name"])
 
+    def test_the_empty_heartbeat_rule_is_cores(self):
+        """The cases core/autopilot.test.js checks isBlankBeat() on: missing, blank, starter-only and written."""
+        with open(os.path.join(ROOT, "core", "autopilot.cases.json")) as f:
+            cases = json.load(f)["blank"]["cases"]
+        for c in cases:
+            text = None if c["text"] is None else c["text"].replace("$STARTER", self.ap.STARTER)
+            self.assertEqual(self.ap.heartbeat_blank(text), c["blank"], c["name"])
+
+    def test_show_reports_whether_the_heartbeat_is_empty(self):
+        """A window on another machine reads this, so it needs no file read there."""
+        self.assertTrue(self.cmd("show", space="sp1")["heartbeat_blank"])  # no file yet
+        self.cmd("on", space="sp1")  # makes the starter
+        self.assertTrue(self.cmd("show", space="sp1")["heartbeat_blank"])
+        self.cmd("heartbeat", text="Direction: ship it.")
+        self.assertFalse(self.cmd("show", space="sp1")["heartbeat_blank"])
+        self.cmd("heartbeat", text="  \n")
+        self.assertTrue(self.cmd("show", space="sp1")["heartbeat_blank"])
+
+    def test_heartbeat_text_is_written_and_read(self):
+        v = self.cmd("heartbeat", text="-- keep going\n", read=True)
+        self.assertEqual(v["text"], "-- keep going\n")
+        with open(v["heartbeat"]) as f:
+            self.assertEqual(f.read(), "-- keep going\n")
+        self.assertNotIn("text", self.cmd("heartbeat"))
+
     def test_a_spaces_old_settings_go(self):
         """Version 1's per-space schedule and events (and a switch on Everywhere) go on the next
         read; a space keeps its on/off and how its wakes went."""
