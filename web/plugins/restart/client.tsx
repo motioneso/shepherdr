@@ -39,6 +39,8 @@ interface AgentRec { where?: string; address: string; status: string; runs?: str
 interface Run { id?: string; phase?: string; stopped?: number; total?: number; reboot_failed?: boolean; reboot_ms?: number; done_ms?: number; agents?: Record<string, AgentRec> }
 type View = null | 'confirm' | 'wait' | 'force' | 'after'
 
+/** the run whose waiting screen was closed by hand: it stays closed until the next run */
+let dismissed: string | undefined
 const SEEN = 'shepherdr.restart.seen'
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const label = (r: AgentRec) => String(r.where ?? r.address).replace(' / ', ' · ')
@@ -122,10 +124,10 @@ async function endOfRun() {
   await after()
 }
 
-async function after() {
+async function after(live: () => boolean = () => true) {
   try {
     const last = (await call('last')) as Run
-    if (last.id && last.phase === 'done' && localStorage.getItem(SEEN) !== last.id) show('after')
+    if (live() && last.id && last.phase === 'done' && localStorage.getItem(SEEN) !== last.id) show('after')
   } catch { /* nothing to show */ }
 }
 
@@ -140,7 +142,7 @@ function Wait() {
   const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
   const cancel = () => go('cancel', () => show(null))
   return (
-    <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={() => (failed || winding ? void cancel() : show(null))}
+    <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={() => (failed || winding ? void cancel() : ((dismissed = run?.id), show(null)))}
       buttons={failed
         ? <Primary onClick={() => go('retry')}>{WORDS.tryAgain}</Primary>
         : winding ? <Primary disabled={!run} onClick={() => show('force')}>{WORDS.force}</Primary> : <span />}>
@@ -192,10 +194,15 @@ function Screens() {
   // After screen. A failed read tries again.
   useEffect(() => {
     if (v) return
-    const look = () => call('status').then((r) => ((r as Run).id ? show('wait') : after()), () => undefined)
+    let gone = false
+    const look = () => call('status').then((r) => {
+      if (gone) return
+      if ((r as Run).id) return (r as Run).id === dismissed ? undefined : show('wait')
+      return after(() => !gone)
+    }, () => undefined)
     void look()
     const t = setInterval(look, 5000)
-    return () => clearInterval(t)
+    return () => { gone = true; clearInterval(t) }
   }, [v])
   const S = v ? SCREENS[v] : null
   return S ? <S /> : null
