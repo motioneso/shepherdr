@@ -483,7 +483,7 @@ def _dry_reboot(run):
 
 
 def _booted(run):
-    return bool(run.get("dry_boot_ms")) or boot_ms() > run["reboot_ms"]
+    return bool(run.get("dry_boot_ms")) or boot_ms() > run.get("reboot_ms", run["started_ms"])
 
 
 def reboot() -> None:
@@ -667,7 +667,8 @@ def resume_pass(run: dict) -> None:
 def step(run: dict, now_ms: int) -> dict:
     ready = False
     failure_message = None
-    if run["phase"] == "winding-down":
+    # Saved pids may belong to unrelated processes after a boot. Do not poll them.
+    if run["phase"] == "winding-down" and not _booted(run):
         ready = poll(run, now_ms)["ready"]
         if not ready:
             message = holdout_ping(run, now_ms)
@@ -678,7 +679,11 @@ def step(run: dict, now_ms: int) -> dict:
         saved = _read_run(run)
         run.clear()
         run.update(saved)
-        if run["phase"] == "winding-down" and ready:
+        if run["phase"] == "winding-down" and _booted(run):
+            run.update(forced=True, phase="resuming")
+            save_run(run)
+            resume_pass(run)
+        elif run["phase"] == "winding-down" and ready:
             run.update(phase="rebooting", reboot_ms=now_ms)
             save_run(run)
             reboot()

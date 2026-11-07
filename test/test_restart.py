@@ -26,6 +26,7 @@ class Restart(unittest.TestCase):
         self.home = self.tmp / "home"
         self.home.mkdir()
         self.resume_polls = {}
+        self.read_boot_ms = restart.boot_ms
 
         def never(*a, **k):
             raise AssertionError("ran an external program or sent a message")
@@ -167,10 +168,12 @@ class Restart(unittest.TestCase):
         run, _ = self.wind_down_run()
         with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
              mock.patch.object(restart, "busy_runs", return_value=["pytest -q"]), \
+             mock.patch.object(restart, "boot_ms", return_value=1000), \
              mock.patch.object(restart, "reboot", create=True) as requested:
             result = restart.step(restart.active_run(), 2000)
         self.assertEqual(result["id"], run["id"])
         self.assertEqual(result["phase"], "winding-down")
+        self.assertFalse(result["forced"])
         self.assertEqual(result["agents"]["t1"]["runs"], ["pytest -q"])
         self.assertEqual(restart.active_run(), result)
         requested.assert_not_called()
@@ -326,7 +329,7 @@ class Restart(unittest.TestCase):
     def test_boot_ms_reads_uptime(self):
         with mock.patch.object(Path, "read_text", return_value="12.50 45.67\n") as read, \
              mock.patch.object(restart.time, "time", return_value=1000):
-            self.assertEqual(restart.boot_ms(), 987500)
+            self.assertEqual(self.read_boot_ms(), 987500)
         read.assert_called_once_with()
 
     def test_reboot_uses_systemctl_and_survives_refusal(self):
