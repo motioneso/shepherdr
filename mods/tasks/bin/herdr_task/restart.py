@@ -723,7 +723,13 @@ def retry() -> None:
         reboot()
 
 
+HC_SENDER_VARS = ("HC_TERMINAL_ID", "HC_SCOPE")
+
+
 def daemon() -> None:
+    # Started from an agent's shell, hc would wrap every typed line as that agent's chat note.
+    for name in HC_SENDER_VARS:
+        os.environ.pop(name, None)
     while True:
         try:
             run = active_run()

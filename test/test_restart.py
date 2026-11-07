@@ -288,6 +288,14 @@ class Restart(unittest.TestCase):
              self.assertLogs(restart.__name__, level="WARNING"):
             restart.reboot()
 
+    def test_daemon_types_as_nobody(self):
+        with mock.patch.dict(restart.os.environ, {"HC_TERMINAL_ID": "t71", "HC_SCOPE": "s"}), \
+             mock.patch.object(restart.time, "sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                restart.daemon()
+            self.assertNotIn("HC_TERMINAL_ID", restart.os.environ)
+            self.assertNotIn("HC_SCOPE", restart.os.environ)
+
     def test_daemon_idles_and_steps_every_five_seconds(self):
         with mock.patch.object(restart.time, "sleep", side_effect=[None, KeyboardInterrupt]) as sleep:
             with self.assertRaises(KeyboardInterrupt):
