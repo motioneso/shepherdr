@@ -55,16 +55,32 @@ STATUSES = {"todo": "To do", "queued": "Queued", "working": "Working", "needs": 
 PAUSED = "Paused for a box restart"
 
 
-# An idle agent counts as busy while a background run of its own was seen this recently (bg_busy).
+# An idle agent counts as busy while a background run of its own was seen this recently (bg_busy),
+# but only for BG_HIDE_MS after its last turn ended: a wait loop cannot hide an idle agent for ever.
 BG_BUSY_MS = 150_000
+BG_HIDE_MS = 20 * 60_000
+
+
+def bg_hides(task, live):
+    """A background run still hides this idle task: one was seen lately and its agents' last turn
+    ended less than BG_HIDE_MS ago (status_ms; unknown means nothing to hide behind)."""
+    ended = max([k.get("status_ms") or 0 for k in live] + [0])
+    return bool(live) and ended > 0 and now() - (task.get("bg_busy") or 0) < BG_BUSY_MS and now() - ended < BG_HIDE_MS
 
 
 def question_answered(task, live):
-    """A flagged question (herdr-task ask) ends once a non-reviewer agent works on the asking turn or
-    a later one (as busy_again()); ask stores the turn after the asking one, so it never counts."""
+    """A flagged question (herdr-task ask) ends once a non-reviewer agent works on the turn ask stored
+    (the one after the asking turn) or a later one, or has finished a turn since (its turn count
+    passed it), so a reply that came and ended between two ticks still counts. The asking turn's own
+    end never does."""
     seen = (task.get("question") or {}).get("turns") or {}
-    return any(status_word(k) == "working" and (k.get("labels") or {}).get("herdr.role") != "reviewer"
-               and (k.get("turn") or 0) >= seen.get(k.get("address"), 0) for k in live)
+    for k in live:
+        if (k.get("labels") or {}).get("herdr.role") == "reviewer":
+            continue
+        turn, first = k.get("turn") or 0, seen.get(k.get("address"), 0)
+        if (status_word(k) == "working" and turn >= first) or (k.get("address") in seen and turn > first):
+            return True
+    return False
 
 
 def task_status(task, live):
@@ -77,15 +93,16 @@ def task_status(task, live):
 def status_aside(task, live):
     """(status, needs, why, aside): as task_status(), plus aside, the Assistant-only stop that shows as
     Working: "idle", "stopped", "attention", "provider" or None. Needs you holds only what the person
-    must do (an agent asking, a flagged question, signed out); with no Assistant (no_assistant) an
-    aside is Needs you again, with the kind it had before asides. Same rules as core/tasks.js place()."""
+    must do (an agent asking, a flagged question, signed out); with no running
+    Assistant (the news pass stamps task["assistant"]; a task never stamped counts as having none,
+    the safe side) an aside is Needs you again, with the kind it had before asides. Same rules as core/tasks.js place()."""
     if task.get("restart_paused"):
         return "queued", None, PAUSED, None
     st = task["state"]
     if st not in ("running", "ready"):
         return (st if st in STATUSES else "todo"), None, None, None
     states = [status_word(k) for k in live]
-    no_assistant = bool(task.get("no_assistant"))
+    no_assistant = not task.get("assistant")
 
     def aside(kind, why, needs, board_why=True):
         # board_why False: the board shows no line (view() fills idle's with the last words).
@@ -123,8 +140,9 @@ def status_aside(task, live):
     # before its first message lands. Working, until it ends or STARTING_MS pass.
     if starting(task):
         return "working", None, None, None
-    # Idle, but a background run of its own was seen lately: still at work.
-    if live and now() - (task.get("bg_busy") or 0) < BG_BUSY_MS:
+    # Idle, but a background run of its own was seen lately and its last turn ended less than
+    # BG_HIDE_MS ago: still at work. Never with no Assistant: then the person gets Needs you.
+    if not no_assistant and bg_hides(task, live):
         return "working", None, "Waiting on a background run", None
     # Quiet without saying ready: alive, it ended its turn (view() says on what: its question or
     # its last sentence); its process gone, the agent stopped.

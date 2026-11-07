@@ -10,7 +10,7 @@ import time
 
 from .base import Fail, guard, hc_json, now, PR_EVERY, run, SHELLS, STORE
 from .settings import machine_name, worker_argv
-from .agents import agent_log, agent_running, busy_again, detail, held_ask, live_agents, question_answered, status_word, task_status
+from .agents import agent_log, agent_running, busy_again, detail, fit, held_ask, live_agents, question_answered, status_word, task_status
 from .provider import NUDGE, provider_cut, provider_error, PROVIDER_WAITS
 from .sessions import refresh_sessions, session_of
 from .github import finish, merged_here, pr_pending, pr_problem, pr_view, watch_main
@@ -82,18 +82,19 @@ def back_pass(s, t, report):
 
 
 def ask_pass(s, t):
-    """A flagged question ends once its agent works a later turn (question_answered())."""
-    live = live_agents(s.key(t))
-    if any(status_word(k) == "working" for k in live) and question_answered(t, [detail(k) for k in live]):
+    """A flagged question ends once its agent works a later turn or has finished one since
+    (question_answered()). Only tasks with a question get here, so its records are read in full."""
+    if question_answered(t, [detail(k) or k for k in live_agents(s.key(t))]):
         t.pop("question", None)
         s.dirty = True
 
 
 # ---- Background runs -------------------------------------------------------------------------
-# A worker that ends its turn while a test run goes on is Working, not Needs you. Each pass
-# stamps bg_busy (task_status() reads it) while a shell the agent started is open, or a program
-# runs under one, or (with a worktree) a program runs detached inside it. Helpers the agent
-# starts directly (MCP servers) and the person's own shells never count.
+# A worker that ends its turn while a test run goes on is Working, not Needs you, for up to
+# BG_HIDE_MS. Each pass stamps bg_busy (task_status() reads it) and bg_cmd (the command, for the
+# idle news line) while a shell the agent started is open, or a program runs under one, or (with
+# a worktree) a program runs detached inside it. Helpers the agent starts directly (MCP servers)
+# and the person's own shells never count.
 
 
 def proc_table():
@@ -114,25 +115,37 @@ def proc_table():
 
 
 def run_busy(agent_pids, root, table):
-    """True while a process the agents started runs (see above). root is the task's worktree, or
-    None when it has none: then only the agents' own descendants count."""
+    """The pid of a process the agents started that still runs (see above), else None: of the shell
+    it runs under when it has one. root is the task's worktree, or None when it has none: then only
+    the agents' own descendants count."""
     for pid, (ppid, name, cwd) in table.items():
         if pid in agent_pids:
             continue
-        chain, p, seen = [], ppid, {pid}
+        chain, ids, p, seen = [], [], ppid, {pid}
         while p in table and p not in agent_pids and p not in seen and not table[p][1] == "systemd":
             chain.append(table[p][1])
+            ids.append(p)
             seen.add(p)
             p = table[p][0]
         if p in agent_pids:
             top = chain[-1] if chain else name
             if top in SHELLS:
-                return True  # the agent's own shell, or a program under it
+                return ids[-1] if ids else pid  # the agent's own shell, or a program under it
             continue
         inside = root and (cwd == root or cwd.startswith(root + os.sep))
         if inside and name not in SHELLS and not any(c in SHELLS for c in chain):
-            return True  # detached inside the worktree
-    return False
+            return pid  # detached inside the worktree
+    return None
+
+
+def command_of(pid):
+    """What a process was started with, one short line ("" once it is gone)."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            words = f.read().decode(errors="replace").replace("\0", " ").split()
+    except OSError:
+        return ""
+    return fit(" ".join(words), 80)
 
 
 def bg_pass(s, t, table):
@@ -144,8 +157,10 @@ def bg_pass(s, t, table):
         if isinstance(pid, int) and agent_running(d):
             pids.add(pid)
     root = os.path.realpath(t["worktree"]) if t.get("worktree") else None
-    if pids and run_busy(pids, root, table):
+    busy = run_busy(pids, root, table) if pids else None
+    if busy:
         t["bg_busy"] = now()
+        t["bg_cmd"] = command_of(busy) or t.get("bg_cmd") or ""
         s.dirty = True
 
 

@@ -123,6 +123,7 @@ class Store:
         self.new_prefix = False
         if self.write:
             self.migrate()
+            self.widen_automations()
             if not d.get("prefix"):
                 # Its id prefix, unique on this machine; lists made before prefixes get one too.
                 taken, base = prefixes_in_use(self.path), auto_prefix(os.path.basename(self.loc["folder"]))
@@ -182,6 +183,19 @@ class Store:
 
     # The Tasks panel's old lists: <repo>/.git/herdr-tasks.json, and data/tasks/<slug>.json in the
     # app's home for folders outside git. Read once, then set aside as *.migrated.
+    def widen_automations(self):
+        """Once, as a version bump: saved automations hear the idle and attention events too
+        wherever they heard needs-you or failed (automations.widen_events)."""
+        d = self.data
+        if d.get("events_v", 1) >= 2:
+            return
+        from .automations import widen_events
+        for a in d.get("automations") or []:
+            if a.get("on"):
+                a["on"] = widen_events(a["on"])
+        d["events_v"] = 2
+        self.dirty = self.dirty or os.path.exists(self.path)
+
     def migrate(self):
         old = []
         if self.loc["common"]:

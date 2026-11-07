@@ -338,6 +338,16 @@ def matches(a, t):
     return all(w in title for w in m.lower().split())
 
 
+def widen_events(events):
+    """A saved event choice from before the Assistant's asides: whoever heard "needs-you" also hears
+    "idle", and whoever heard "failed" also "attention" (what those stops were then). New list."""
+    out = list(events or [])
+    for old, new in (("needs-you", "idle"), ("failed", "attention")):
+        if old in out and new not in out:
+            out.insert(out.index(old) + 1, new)
+    return out
+
+
 def events_in(s, seen):
     """What happened to this folder's tasks since the last look: [(event, task)]. `seen` is this
     folder's record of how each task was, updated in place. The first look only records."""
@@ -353,7 +363,7 @@ def events_in(s, seen):
         st_, needs, _, aside = status_aside(t, working_ones)
         # What Autopilot and saved automations hear: "needs-you" for what the person must do (and with no
         # Assistant, every stop), "failed" for a stopped agent or a provider that gave up.
-        signed_out = needs == "provider" and not t.get("no_assistant")
+        signed_out = needs == "provider" and bool(t.get("assistant"))
         needs_you = st_ == "needs" and not signed_out
         failed = aside in ("stopped", "provider") or signed_out or str(t.get("attention") or "").startswith("Couldn't start")
         look = aside == "attention" and not failed
@@ -365,6 +375,8 @@ def events_in(s, seen):
             if not first and not t.get("automation") and t["state"] != "done":
                 out.append(("added", t))
         else:
+            # A record from before the failed and idle events lacks their fields: only a baseline for those.
+            old = "failed" not in prev or "aside" not in prev
             if t["state"] == "ready" and prev["state"] != "ready":
                 out.append(("ready", t))
             if t["state"] == "done" and prev["state"] != "done" and t.get("merged"):
@@ -372,12 +384,12 @@ def events_in(s, seen):
             # Needs you: its agent asks something, or waits for a reply (the status people see).
             if needs_you and not prev.get("needs_you", bool(prev.get("needs"))):
                 out.append(("needs-you", t))
-            if failed and not prev.get("failed"):
+            if failed and not old and not prev.get("failed"):
                 out.append(("failed", t))
             # The Assistant's stops: its agent went idle, or Herdr found something to look at.
-            if aside == "idle" and prev.get("aside") != "idle":
+            if aside == "idle" and not old and prev.get("aside") != "idle":
                 out.append(("idle", t))
-            if look and not prev.get("look"):
+            if look and not old and not prev.get("look"):
                 out.append(("attention", t))
             stalled = t["state"] == "running" and ((status == "stopped" and not starting(t)) or (cur["quiet"] and now() - cur["quiet"] >= STALL_MS))
             if stalled and not prev.get("stalled"):

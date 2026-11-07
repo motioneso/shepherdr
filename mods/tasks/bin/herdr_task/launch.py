@@ -18,7 +18,7 @@ import time
 from .base import ENTRY, Fail, git, hc_json, now, run, WORKTREES
 from .settings import agent_key, ASSISTANT_TEMPLATES, bare, notes, notes_part, review_limits, settings_block
 from .templates import instructions
-from .agents import detail, LINE_MAX, live_agents, SUMMARY_MAX
+from .agents import agent_running, detail, LINE_MAX, live_agents, SUMMARY_MAX
 from .github import finish, remote_of
 from .browsers import browser_line, browser_path
 
@@ -482,7 +482,8 @@ def coordinator_tab(addr):
 
 
 def coordinator_in(space):
-    """The space's live coordinator on this machine, or None."""
+    """The space's coordinator on this machine, live and with its agent running (not a bare shell
+    left after the agent quit), or None."""
     if not space:
         return None
     # Only coordinators get an hc get (labels): there can be thousands of terminals.
@@ -491,7 +492,7 @@ def coordinator_in(space):
     for addr in dict.fromkeys(k["address"] for k in found if k.get("state") == "live" and "/" not in k["address"]):
         k = hc_json("get", addr) or {}
         labels = k.get("labels") or {}
-        if k.get("state") == "live" and bare(space) in (labels.get("herdr.space"), labels.get("herdr.coordinator.space")):
+        if k.get("state") == "live" and agent_running(k) and bare(space) in (labels.get("herdr.space"), labels.get("herdr.coordinator.space")):
             return addr
     return None
 

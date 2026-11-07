@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare
 from .agents import (
-    agent_log, agent_running, detail, from_person, live_agents, log_tail, said, starting, status_word,
+    agent_log, agent_running, BG_BUSY_MS, detail, from_person, live_agents, log_tail, said, starting, status_word,
     STATUSES,
 )
 from .sessions import session_of
@@ -101,7 +101,10 @@ def news_state(s, t, live):
         event = {"idle": "idle", "stopped": "failed", "provider": "failed", "attention": "attention"}[aside]
         if str(v.get("why") or "").startswith("Couldn't start"):
             event = "failed"
-    elif event == "needs-you" and not t.get("no_assistant") and v["needs"] == "provider":
+        # Idle past the window a background run may hide it: the news names what still runs.
+        if event == "idle" and t.get("bg_cmd") and now() - (t.get("bg_busy") or 0) < BG_BUSY_MS:
+            v["why"] = f"{v.get('why') or 'Waits for your reply'} (still running: {t['bg_cmd']})"
+    elif event == "needs-you" and t.get("assistant") and v["needs"] == "provider":
         event = "failed"  # signed out: the person's, and the Assistant hears it failed
     stall = stall_of(t, v, live) if v["status"] == "working" else None
     return v, event, stall
@@ -148,16 +151,17 @@ def news_pass(report, folder=None):
                     outbox[:] = [x for x in outbox if x["key"] != key]
                     continue
                 live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] if t["state"] in ("running", "ready") else []
-                # A space without a live Assistant: its asides are Needs you again (the rule reads no_assistant).
+                # The Assistant's running or not, as the board's rule reads it (task["assistant"]); a task
+                # nobody stamped counts as having none, so Needs you, never an aside nobody hears.
                 space = bare(t["space"]) if t.get("space") else None
                 if s.write and space and t["state"] in ("running", "ready"):
                     if space not in assistants:
                         assistants[space] = coordinator_in(space)
-                    if not assistants[space] and t.get("no_assistant") is not True:
-                        t["no_assistant"] = True
-                        s.dirty = True
-                    elif assistants[space] and "no_assistant" in t:
-                        t.pop("no_assistant")
+                    if bool(assistants[space]) != bool(t.get("assistant")):
+                        if assistants[space]:
+                            t["assistant"] = True
+                        else:
+                            t.pop("assistant", None)
                         s.dirty = True
                 v, event, stall = news_state(s, t, live)
                 # The Tasks panel reads the store, not the log: why its agent waits (its own status
@@ -184,8 +188,9 @@ def news_pass(report, folder=None):
                 if backup:
                     b["told"] = True
                     s.dirty = True
-                # Idle with a background run seen lately: waiting on that run, not news yet.
-                if event == "idle" and now() - (t.get("bg_busy") or 0) < NEWS_BG_GRACE_MS:
+                # Idle just after a background run ended: waiting on that run, not news yet. A run still
+                # seen has outlasted what may hide the agent (BG_HIDE_MS), so that is told.
+                if event == "idle" and BG_BUSY_MS <= now() - (t.get("bg_busy") or 0) < NEWS_BG_GRACE_MS:
                     event, tell = None, None
                 # Told already, or waiting in the outbox for its turn: not queued again. A reason
                 # the outbox drops unsent (a flicker) is not told, so it can still be queued.
@@ -233,7 +238,8 @@ def news_pass(report, folder=None):
             continue
         to = assistants[space] if space in assistants else coordinator_in(space)
         k = hc_json("get", to) if to else None
-        if to and news_send(to, "\n".join(x["text"] for x in batch)):
+        # Only a running agent hears it: a bare shell would run the line as a command.
+        if to and k and k.get("state") == "live" and agent_running(k) and news_send(to, "\n".join(x["text"] for x in batch)):
             outbox[:] = [x for x in outbox if x not in batch]
             for x in batch:
                 if x.get("tell"):
