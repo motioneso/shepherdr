@@ -1,6 +1,6 @@
 # Board accuracy: "Needs you" means only Ben can solve it
 
-Date: 2026-11-06. Approved by: pending. Branch: board-accuracy (from main 1a13cb4d).
+Date: 2026-11-06. Approved by: Ben, 2026-11-06. Branch: board-accuracy (from main 1a13cb4d).
 
 ## Why
 
