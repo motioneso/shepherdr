@@ -13,6 +13,7 @@
     "voice",
     "health",
     "limits",
+    "restart",
     "alerts",
     "keyboard",
     "autopilot"

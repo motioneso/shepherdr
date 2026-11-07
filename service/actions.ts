@@ -16,6 +16,7 @@ import { worktreeAct } from "./worktrees.ts";
 import { execTemplate } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
+import { boxRestart } from "./restart.ts";
 
 const APP = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
 const ATTACH = join(process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app"), "data", "chat-attach");
@@ -500,6 +501,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!text) throw new Error("Nothing to send.");
     return compat.artifacts.say(str(b.artifact, 100), Number(b.v) || 1, text, typeof b.target === "string" ? b.target.slice(0, 300) : undefined);
   }
+  // the restart button (this machine only): wind the agents down, restart the box, wake them
+  if (b?.type === "box-restart") return boxRestart(b.verb, { run });
   switch (b?.type) {
     case "send": {
       const a = addr(b.addr);

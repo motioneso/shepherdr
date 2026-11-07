@@ -1,0 +1,214 @@
+// The restart button on the phone: the window's three screens (confirm, waiting, after) with the same words
+// (mods/coordinator/main.js RESTART). It acts on the machine this page is served from, through the box-restart action.
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { act, definePlugin } from '@client/kernel.ts'
+import { Dialog } from '@client/rowmenu.tsx'
+import { FootButton, Primary, RestartIcon } from '@client/ui.tsx'
+
+const WORDS = {
+  confirmTitle: 'Restart the box?',
+  confirm: (m: number, k: number) => `This asks all ${m} agents in ${k} ${k === 1 ? 'space' : 'spaces'} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box restarts by itself, logs back in, and wakes each agent from its notes.`,
+  notNow: 'Not now',
+  start: 'Start wind-down',
+  waiting: (n: number, m: number) => `Winding down (${n} of ${m} stopped)`,
+  running: (runs: string, min: number) => `Waiting on ${runs}, ${min} min so far`,
+  writing: 'Writing notes',
+  stopped: 'Stopped',
+  silent: 'Not answering',
+  cancel: 'Cancel',
+  force: 'Restart now anyway',
+  rebooting: 'Restarting the box',
+  resuming: 'Waking the agents from their notes',
+  rebootFailed: "Reboot didn't happen",
+  rebootFailedBody: 'The box did not restart. Try again, or cancel and the agents carry on where they stopped.',
+  tryAgain: 'Try again',
+  forceTitle: 'Restart now anyway?',
+  forceBack: 'Go back',
+  forceGo: 'Restart now',
+  forceBody: 'These agents have not stopped. Restarting now ends whatever they are still running.',
+  forceIdle: 'Has not stopped yet',
+  backAt: (t: string) => `Back up at ${t}`,
+  restartedAt: (t: string, n: number) => `Restarted at ${t}. ${n} ${n === 1 ? 'agent' : 'agents'} woke from their notes.`,
+  back: 'Working again',
+  failed: 'Did not come back',
+  blocked: 'Was waiting on you, still is',
+  done: 'Done',
+}
+
+interface AgentRec { where?: string; address: string; status: string; runs?: string[]; since_ms?: number; blocked?: boolean }
+interface Run { id?: string; phase?: string; stopped?: number; total?: number; reboot_failed?: boolean; reboot_ms?: number; done_ms?: number; agents?: Record<string, AgentRec> }
+type View = null | 'confirm' | 'wait' | 'force' | 'after'
+
+const SEEN = 'shepherdr.restart.seen'
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+const label = (r: AgentRec) => String(r.where ?? r.address).replace(' / ', ' · ')
+const windText = (r: AgentRec) =>
+  r.status === 'running' ? WORDS.running((r.runs ?? []).join(', '), Math.max(0, Math.floor((Date.now() - (r.since_ms ?? Date.now())) / 60000))) : r.status === 'stopped' ? WORDS.stopped : r.status === 'silent' ? WORDS.silent : WORDS.writing
+const call = (verb: string) => act({ type: 'box-restart', verb } as never) as Promise<Record<string, unknown>>
+
+// which screen is open: shared by the foot button and the overlay
+let view: View = null
+const listeners = new Set<() => void>()
+const show = (v: View) => { view = v; listeners.forEach((f) => f()) }
+const useView = () => useSyncExternalStore((f) => (listeners.add(f), () => void listeners.delete(f)), () => view)
+
+function Rows({ rows }: { rows: [string, string, boolean][] }) {
+  return (
+    <div data-restart-rows className="mt-3 flex max-h-[50vh] flex-col gap-2 overflow-y-auto text-sm">
+      {rows.map(([name, text, dim], i) => (
+        <div key={i} className={`flex items-start justify-between gap-3 ${dim ? 'text-fg3' : 'text-fg'}`}>
+          <span className="min-w-0 flex-1 truncate">{name}</span>
+          <span className="max-w-[55%] shrink-0 text-right">{text}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** runs a command; a refusal shows in the screen's note */
+function useDo(setNote: (s: string) => void) {
+  return useCallback(async (verb: string, then?: () => void) => {
+    setNote('')
+    try {
+      await call(verb)
+      then?.()
+    } catch (e) {
+      setNote((e as Error).message)
+    }
+  }, [setNote])
+}
+
+function Note({ text }: { text: string }) {
+  return text ? <p role="alert" className="mt-3 text-sm text-need-fg">{text}</p> : null
+}
+
+function Confirm() {
+  const [n, setN] = useState<{ agents: number; spaces: number } | null>(null)
+  const [note, setNote] = useState('')
+  const run = useDo(setNote)
+  useEffect(() => { call('counts').then((c) => setN(c as never), () => setNote('Could not count the agents.')) }, [])
+  return (
+    <Dialog title={WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => show(null)}
+      buttons={<Primary disabled={!n?.agents} onClick={() => run('start', () => show('wait'))}>{WORDS.start}</Primary>}>
+      {n ? WORDS.confirm(n.agents, n.spaces) : ''}
+      <Note text={note} />
+    </Dialog>
+  )
+}
+
+/** the unfinished run, read every 2 s while a screen shows it. A failed read keeps what was shown. */
+function useRun(): Run | null {
+  const [run, setRun] = useState<Run | null>(null)
+  useEffect(() => {
+    let gone = false
+    const tick = async () => {
+      try {
+        const r = (await call('status')) as Run
+        if (gone) return
+        if (!r.id) return endOfRun()
+        setRun(r)
+      } catch { /* keep the last read */ }
+    }
+    void tick()
+    const t = setInterval(tick, 2000)
+    return () => { gone = true; clearInterval(t) }
+  }, [])
+  return run
+}
+
+/** the run has ended: a finished one opens the After screen once, a cancelled one just closes */
+async function endOfRun() {
+  show(null)
+  await after()
+}
+
+async function after() {
+  try {
+    const last = (await call('last')) as Run
+    if (last.id && last.phase === 'done' && localStorage.getItem(SEEN) !== last.id) show('after')
+  } catch { /* nothing to show */ }
+}
+
+function Wait() {
+  const run = useRun()
+  const [note, setNote] = useState('')
+  const go = useDo(setNote)
+  const failed = run?.phase === 'rebooting' && run.reboot_failed
+  const winding = !run || run.phase === 'winding-down'
+  const order: Record<string, number> = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 }
+  const rows = Object.values(run?.agents ?? {}).sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), windText(r), r.status === 'stopped'])
+  const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
+  const cancel = () => go('cancel', () => show(null))
+  return (
+    <Dialog title={title} cancel={WORDS.cancel} onCancel={() => (failed || winding ? void cancel() : show(null))}
+      buttons={failed
+        ? <Primary onClick={() => go('retry')}>{WORDS.tryAgain}</Primary>
+        : winding ? <Primary disabled={!run} onClick={() => show('force')}>{WORDS.force}</Primary> : <span />}>
+      {failed ? WORDS.rebootFailedBody : <Rows rows={winding ? rows : []} />}
+      <Note text={note} />
+    </Dialog>
+  )
+}
+
+function Force() {
+  const run = useRun()
+  const [note, setNote] = useState('')
+  const go = useDo(setNote)
+  const rows = Object.values(run?.agents ?? {}).filter((r) => r.status !== 'stopped').map((r): [string, string, boolean] => [label(r), (r.runs ?? []).join(', ') || WORDS.forceIdle, false])
+  return (
+    <Dialog title={WORDS.forceTitle} cancel={WORDS.forceBack} safe onCancel={() => show('wait')}
+      buttons={<Primary disabled={!run} onClick={() => go('force', () => show('wait'))}>{WORDS.forceGo}</Primary>}>
+      {WORDS.forceBody}
+      <Rows rows={rows} />
+      <Note text={note} />
+    </Dialog>
+  )
+}
+
+function After() {
+  const [run, setRun] = useState<Run | null>(null)
+  useEffect(() => {
+    call('last').then((r) => {
+      setRun(r as Run)
+      if ((r as Run).id) localStorage.setItem(SEEN, (r as Run).id!)
+    }, () => undefined)
+  }, [])
+  const recs = Object.values(run?.agents ?? {})
+  const back = recs.filter((r) => r.status === 'back').length
+  const text = (r: AgentRec) => (r.status === 'back' ? (r.blocked ? WORDS.blocked : WORDS.back) : r.status === 'failed' ? WORDS.failed : WORDS.done)
+  return (
+    <Dialog title={run?.done_ms ? WORDS.backAt(clock(run.done_ms)) : ''} cancel={WORDS.done} safe onCancel={() => show(null)} buttons={<span />}>
+      {run?.reboot_ms ? WORDS.restartedAt(clock(run.reboot_ms), back) : ''}
+      <Rows rows={recs.map((r): [string, string, boolean] => [label(r), text(r), false])} />
+    </Dialog>
+  )
+}
+
+const SCREENS = { confirm: Confirm, wait: Wait, force: Force, after: After }
+
+function Screens() {
+  const v = useView()
+  // opening the page: a run already going shows its waiting screen, a finished one not yet seen shows the After screen
+  useEffect(() => {
+    call('status').then((r) => (r as Run).id ? show('wait') : after(), () => undefined)
+  }, [])
+  const S = v ? SCREENS[v] : null
+  return S ? <S /> : null
+}
+
+function RestartButton() {
+  return (
+    <FootButton aria-label="Restart the box" onClick={() => show('confirm')}>
+      <RestartIcon className="size-4 shrink-0 text-fg3 coarse:text-fg2 phone:size-5 phone:text-fg2" />
+      <span className="sr-only">Restart the box</span>
+    </FootButton>
+  )
+}
+
+export default definePlugin({
+  name: 'restart',
+  setup(reg) {
+    reg.sideFoot.push({ order: 80, View: RestartButton })
+    reg.overlays.push(Screens)
+  },
+})
