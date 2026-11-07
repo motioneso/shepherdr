@@ -52,7 +52,7 @@ def save_run(run: dict) -> None:
             path.unlink(missing_ok=True)
 
 
-def new_run(now_ms: int) -> dict:
+def new_run(now_ms: int, **fields) -> dict:
     RESTART_DIR.mkdir(parents=True, exist_ok=True)
     # The window and phone can both start a run at the same time.
     with (RESTART_DIR / ".lock").open("a") as lock:
@@ -60,7 +60,7 @@ def new_run(now_ms: int) -> dict:
         if active_run():
             raise Fail("A restart is already running")
         run = {"id": time.strftime("%Y%m%d-%H%M%S"), "phase": "winding-down", "started_ms": now_ms,
-               "forced": False, "agents": {}}
+               "forced": False, "agents": {}, **fields}
         try:
             (RESTART_DIR / run["id"]).mkdir()
         except FileExistsError:
@@ -254,7 +254,8 @@ def _unreadable(rec, now_ms):
 
 
 def _discover(run, now_ms):
-    terms = base.hc_json("ls")
+    listing = base.hc_json("ls")
+    terms = listing.get("terminals") if isinstance(listing, dict) else None
     if not isinstance(terms, list):
         raise Fail("Could not read the agents on this box")
     for term in agent_terms(terms):
@@ -286,15 +287,18 @@ def start(now_ms: int, only: list[str] | None = None, dry_reboot: bool = False) 
     """Begin a wind-down. only limits it to those terminals; dry_reboot quits them instead of rebooting."""
     if dry_reboot and not only:
         raise Fail("--dry-reboot needs --only, so it quits only the agents you name")
-    run = new_run(now_ms)
+    run = new_run(now_ms, **({"only": list(only), "dry_reboot": dry_reboot} if only else {}))
     with _run_lock():
-        if only:
-            run.update(only=list(only), dry_reboot=dry_reboot)
-        _discover(run, now_ms)
-        if only and not run["agents"]:
+        try:
+            _discover(run, now_ms)
+            if only and not run["agents"]:
+                raise Fail(f"No agent found in {', '.join(only)}")
+        except BaseException:
+            # A run left winding down with no agents reads as ready, and the daemon would reboot.
+            unpause_tasks(run)
             run["phase"] = "cancelled"
             save_run(run)
-            raise Fail(f"No agent found in {', '.join(only)}")
+            raise
     return run
 
 

@@ -61,7 +61,7 @@ class Restart(unittest.TestCase):
 
     def screen_hc(self, *args):
         if args[0] == "ls":
-            return [{"address": "t1", "agent": "codex"}]
+            return {"terminals": [{"address": "t1", "agent": "codex"}]}
         if args[0] == "read":
             return {"text": "Working"}
         if args[0] == "get":
@@ -629,8 +629,8 @@ class Restart(unittest.TestCase):
         run, _ = self.wind_down_run()
         def hc(*args):
             if args[0] == "ls":
-                return [{"address": "t1", "agent": "codex"}, {"address": "t9", "agent": "claude-code"},
-                        {"address": "t3", "agent": "bash"}]
+                return {"terminals": [{"address": "t1", "agent": "codex"}, {"address": "t9", "agent": "claude-code"},
+                                      {"address": "t3", "agent": "bash"}]}
             return self.screen_hc(*args)
         with mock.patch.object(base, "hc_json", side_effect=hc), \
              mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent, \
@@ -741,7 +741,7 @@ class Restart(unittest.TestCase):
         restart.save_run(run)
         def hc(*args):
             if args[0] == "ls":
-                return [{"address": "t1", "agent": "codex"}, {"address": "t2", "agent": "codex"}]
+                return {"terminals": [{"address": "t1", "agent": "codex"}, {"address": "t2", "agent": "codex"}]}
             if args[0] == "read" and args[1] == "t1":
                 return None
             return self.screen_hc(*args)
@@ -760,7 +760,7 @@ class Restart(unittest.TestCase):
         unavailable = True
         def hc(*args):
             if args[0] == "ls":
-                return [{"address": "t1", "agent": "codex"}, {"address": "t9", "agent": "codex"}]
+                return {"terminals": [{"address": "t1", "agent": "codex"}, {"address": "t9", "agent": "codex"}]}
             if args[0] == "get" and args[1] == "t9" and unavailable:
                 return None
             return self.screen_hc(*args)
@@ -1062,7 +1062,7 @@ invalid row
             tasks.dirty = True
         def hc(*args):
             if args[0] == "ls":
-                return [{"address": "t1", "agent": "codex"}, {"address": "t2", "agent": "claude-code"}]
+                return {"terminals": [{"address": "t1", "agent": "codex"}, {"address": "t2", "agent": "claude-code"}]}
             return self.screen_hc(*args)
         with mock.patch.object(base, "hc_json", side_effect=hc), \
              mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
@@ -1084,6 +1084,27 @@ invalid row
              self.assertRaisesRegex(base.Fail, "t7"):
             restart.start(1000, only=["t7"])
         self.assertIsNone(restart.active_run())
+
+    def test_failed_start_leaves_no_run_to_reboot_on(self):
+        for number, listing in enumerate((None, [{"address": "t1", "agent": "codex"}])):
+            with self.subTest(listing=listing), \
+                 mock.patch.object(restart.time, "strftime", return_value=f"run-{number}"), \
+                 mock.patch.object(base, "hc_json", return_value=listing), \
+                 self.assertRaisesRegex(base.Fail, "Could not read the agents"):
+                restart.start(1000)
+            self.assertIsNone(restart.active_run())
+        phases = [json.loads(path.read_text())["phase"] for path in restart.RESTART_DIR.glob("*/run.json")]
+        self.assertTrue(phases)
+        self.assertEqual(set(phases), {"cancelled"})
+
+    def test_only_is_saved_with_the_first_write(self):
+        saved = []
+        real = restart.save_run
+        with mock.patch.object(restart, "save_run", side_effect=lambda run: (saved.append(dict(run)), real(run))), \
+             mock.patch.object(base, "hc_json", side_effect=lambda *a: {"terminals": []} if a[0] == "ls" else None), \
+             self.assertRaises(base.Fail):
+            restart.start(1000, only=["t1"], dry_reboot=True)
+        self.assertEqual((saved[0]["only"], saved[0]["dry_reboot"]), (["t1"], True))
 
     def test_dry_reboot_needs_only(self):
         with self.assertRaisesRegex(base.Fail, "--only"):

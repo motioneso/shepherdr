@@ -87,7 +87,7 @@ class RestartCommands(unittest.TestCase):
 
     def test_start_stopped_and_cancel(self):
         from herdr_task import base
-        with mock.patch.object(base, "hc_json", return_value=[]):
+        with mock.patch.object(base, "hc_json", return_value={"terminals": []}):
             run = self.command("start", "--json")
         self.assertEqual(run["phase"], "winding-down")
         run["agents"] = {"t1": {"status": "asked", "blocked": True}}
