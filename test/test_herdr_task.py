@@ -843,6 +843,23 @@ class BackgroundRuns(unittest.TestCase):
         self.assertTrue(self.busy({101: (100, "bash", "/x")}, root=None))
         self.assertFalse(self.busy({104: (1, "pytest", "/w/task")}, root=None))
 
+    def test_systemd_utility_is_not_a_manager(self):
+        table = {200: (50, "bash", "/w/task"), 201: (200, "systemd-inhibit", "/w/task"), 202: (201, "node", "/w/task")}
+        self.assertFalse(self.busy(table))
+
+    def test_bg_pass_ignores_leftover_shell_terminal(self):
+        from unittest import mock
+        s = mock.Mock(dirty=False)
+        s.key.return_value = "k"
+        t = {"id": 1, "worktree": "/w/task"}
+        table = {100: (50, "claude", "/w/task"), 200: (50, "bash", "/w/task"), 201: (200, "bash", "/w/task"),
+                 202: (201, "vite", "/w/task")}
+        fg = {"w": {"pid": 100, "name": "claude"}, "r": {"pid": 200, "name": "bash"}}
+        with mock.patch.object(self.tick, "live_agents", lambda key: [{"address": "w"}, {"address": "r"}]), \
+             mock.patch.object(self.tick, "detail", lambda k: {"address": k["address"], "foreground": fg[k["address"]]}):
+            self.tick.bg_pass(s, t, table)
+        self.assertNotIn("bg_busy", t)
+
     def test_bg_pass_stamps(self):
         from unittest import mock
         s = mock.Mock(dirty=False)
@@ -850,7 +867,7 @@ class BackgroundRuns(unittest.TestCase):
         t = {"id": 1, "worktree": "/w/task"}
         table = {100: (50, "claude", "/w/task"), 101: (100, "bash", "/w/task")}
         with mock.patch.object(self.tick, "live_agents", lambda key: [{"address": "t1"}]), \
-             mock.patch.object(self.tick, "detail", lambda k: {"foreground": {"pid": 100}}), \
+             mock.patch.object(self.tick, "detail", lambda k: {"foreground": {"pid": 100, "name": "claude"}}), \
              mock.patch.object(self.tick, "now", lambda: 5000):
             self.tick.bg_pass(s, t, table)
         self.assertEqual(t["bg_busy"], 5000)

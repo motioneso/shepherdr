@@ -120,7 +120,7 @@ def run_busy(agent_pids, root, table):
         if pid in agent_pids:
             continue
         chain, p, seen = [], ppid, {pid}
-        while p in table and p not in agent_pids and p not in seen and not table[p][1].startswith("systemd"):
+        while p in table and p not in agent_pids and p not in seen and not table[p][1] == "systemd":
             chain.append(table[p][1])
             seen.add(p)
             p = table[p][0]
@@ -139,8 +139,9 @@ def bg_pass(s, t, table):
     live = live_agents(s.key(t))
     pids = set()
     for k in live:
-        pid = ((detail(k) or {}).get("foreground") or {}).get("pid")
-        if isinstance(pid, int):
+        d = detail(k) or {}
+        pid = (d.get("foreground") or {}).get("pid")
+        if isinstance(pid, int) and agent_running(d):
             pids.add(pid)
     root = os.path.realpath(t["worktree"]) if t.get("worktree") else None
     if pids and run_busy(pids, root, table):
