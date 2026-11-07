@@ -353,9 +353,11 @@ def events_in(s, seen):
         st_, needs, _, aside = status_aside(t, working_ones)
         # What Autopilot and saved automations hear: "needs-you" for what the person must do (and with no
         # Assistant, every stop), "failed" for a stopped agent or a provider that gave up.
-        needs_you = st_ == "needs" and needs != "provider"
-        failed = aside in ("stopped", "provider") or needs == "provider"
-        cur = {"state": t["state"], "status": status, "needs": needs, "aside": aside, "needs_you": needs_you, "failed": failed, "attention": t.get("attention"),
+        signed_out = needs == "provider" and not t.get("no_assistant")
+        needs_you = st_ == "needs" and not signed_out
+        failed = aside in ("stopped", "provider") or signed_out or (aside == "attention" and str(t.get("attention")).startswith("Couldn't start"))
+        look = aside == "attention" and not failed
+        cur = {"state": t["state"], "status": status, "needs": needs, "aside": aside, "needs_you": needs_you, "failed": failed, "look": look, "attention": t.get("attention"),
                "quiet": (prev or {}).get("quiet"), "stalled": (prev or {}).get("stalled")}
         # Quiet since: a running task whose agents aren't working.
         cur["quiet"] = None if status in ("working",) or t["state"] != "running" else (cur["quiet"] or now())
@@ -367,8 +369,6 @@ def events_in(s, seen):
                 out.append(("ready", t))
             if t["state"] == "done" and prev["state"] != "done" and t.get("merged"):
                 out.append(("merged", t))
-            if t.get("attention") and t.get("attention") != prev.get("attention"):
-                out.append(("failed", t))
             # Needs you: its agent asks something, or waits for a reply (the status people see).
             if needs_you and not prev.get("needs_you", bool(prev.get("needs"))):
                 out.append(("needs-you", t))
@@ -377,7 +377,7 @@ def events_in(s, seen):
             # The Assistant's stops: its agent went idle, or Herdr found something to look at.
             if aside == "idle" and prev.get("aside") != "idle":
                 out.append(("idle", t))
-            if aside == "attention" and prev.get("aside") != "attention":
+            if look and not prev.get("look"):
                 out.append(("attention", t))
             stalled = t["state"] == "running" and ((status == "stopped" and not starting(t)) or (cur["quiet"] and now() - cur["quiet"] >= STALL_MS))
             if stalled and not prev.get("stalled"):

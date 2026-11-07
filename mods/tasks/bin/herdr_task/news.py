@@ -136,8 +136,9 @@ def news_pass(report, folder=None):
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
             # The first look at a list only notes how its tasks are: old news isn't news.
-            first = "_init" not in mine or upgrade
+            first = "_init" not in mine or mine.get("_v") != NEWS_VERSION  # per folder: a pass on one never baselines another
             mine["_init"] = True
+            mine["_v"] = NEWS_VERSION
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
                 prev = mine.get(str(t["id"]))
@@ -210,7 +211,7 @@ def news_pass(report, folder=None):
                     outbox.append({"key": key, "space": bare(t["space"]), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "tell": tell if ev in TOLD_EVENTS else None, "text": text, "at": now()})
             ids = {str(t["id"]) for t in s.data["tasks"]}
-            for k in [k for k in mine if k not in ids and k != "_init"]:
+            for k in [k for k in mine if k not in ids and k not in ("_init", "_v")]:
                 mine.pop(k)
     report.setdefault("news", [])
     # Still true? A line whose task moved on since (or was removed) goes unsaid.
