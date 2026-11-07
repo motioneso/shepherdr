@@ -54,12 +54,32 @@ Date: 2026-11-06. Approved by: pending. Branch: board-accuracy (from main 1a13cb
 - Finished (said ready): Ready, as now. No alert.
 - Waiting on a background run: Working, "Waiting on a background run". No news line to anyone.
 
+### Coordinator's calls (Ben to check)
+
+- Every attention and provider reason moves, not only failing checks and conflicts. That includes "Couldn't start", a closed pull request, a failed merge and an exhausted account. The Assistant fixes what it can. What only Ben can fix (billing, sign-in, a decision) it flags with the ask command. templates/assistant.md says so for each news event, not only for "went idle".
+- No Assistant to tell: if a space has no live Assistant when an Assistant-only line would be sent, the task shows "Needs you" as today. The rule depends on someone catching these, so the board falls back when nobody is there.
+- An agent that stays idle while its Assistant is live shows Working until the stall-watch job lands. No timeout here.
+- Order: every Needs-you kind outranks every Assistant-only kind. A permission prompt shows Needs you even when attention is set.
+- The three "asks" rows stay one kind ("asks"), as today. Plan and question-box wording stay as they are. Tests check that each row lands in Needs you, not that the kinds differ.
+
+## Background-run test (coordinator's call)
+
+- A process counts when it descends from the agent's own process.
+- A detached process also counts (its parent is gone, or it was reparented to init or a user service manager), but only inside the task's own worktree.
+- A task with no worktree uses the descendant test only. The person's own shells and dev servers in a shared folder never count.
+- This rewrites the folder-only match in the xbmx-local patch where needed.
+
 ## Questions for Ben
 
 - New command, run from the agent's terminal: `herdr-task ask <task> "<question>"`. The exact name is the builder's call; it must sit beside `status` and `ready`.
 - It moves the task to "Needs you", with the question cut to fit as the reason (core/needs.js fit()).
 - The Assistant uses the same command for a task when an idle agent's last words hold a question only Ben can answer.
-- It clears once the agent works again after a reply (its next working turn), says ready, or the question is withdrawn. The builder picks the mechanism, following busyAgain()/ready_turns.
+- It works on a running or ready task. Run on a ready task, it moves the task to Needs you until cleared.
+- It clears when any of these happens (coordinator's call):
+  - the agent starts a turn after the one it asked in, which means someone replied (store the turn at ask time, as ready_turns does);
+  - it says ready;
+  - it runs the same command with a clear flag, for example `--clear`.
+- A blocked agent (prompt on screen) is Needs you either way. The flagged question's words win as the reason.
 - Role templates change:
   - templates/worker.md line 9: when the question is for the person, run the ask command as well as writing it in the chat. needs-ben is optional on top.
   - templates/assistant.md: on a "went idle" line, read the agent's last words. Answer or nudge it yourself when you can. If only Ben can answer, flag it with the ask command. Then the needs-ben rule from Ben's CLAUDE.md applies as usual.
@@ -79,12 +99,14 @@ Date: 2026-11-06. Approved by: pending. Branch: board-accuracy (from main 1a13cb
   - a reason already told is not told again until the task reaches ready, merging or done.
 - New event names for the Assistant-only cases (for example "idle", "stopped", "attention") replace "needs-you" and "failed" for them. "needs-you" is kept for the real kinds above.
 - A flickering status still tells nothing (existing holds() check).
+- Upgrade: the first pass on the new code notes each task's status without telling, as a first look does today. Old "told" state in ~/.herdr/tasks/.news.json must neither re-fire nor silence a real Needs you. Builder checks every reader of the old event names: templates, activity feed, web/shared/activity.ts.
 
 ## Constraints
 
 - The rule lives in two places that must agree: core/tasks.js place() and herdr_task/agents.py task_status(). Change both in the same commit.
 - core/needs.js is shared. Edit the source, then run bin/sync-shared.
-- The window mods, the service and the web app all read these rules. Every screen that shows "Needs you" or counts it (inbox, sidebar counts, phone) must agree.
+- The window mods, the service and the web app all read these rules. Every screen that shows "Needs you" or counts it must agree, none left out on purpose. That covers the inbox mods, chat, jump, coordinator, voice, lib/inbox.js, web/shared/activity.ts and the phone.
+- The live check and the Mac copy are the coordinator's job after merge, not the builder's.
 - The installed copy on xbmx has local patches (xbmx-local). After this merges, xbmx-local is rebased and the two patches it replaces are dropped from it.
 - Ben's Herdr window runs on the Mac. Window-side files that change get copied there (ssh benlove@100.88.50.103), as with the restart button.
 - The repo's only remote is read-only for Ben. Merges are local.
