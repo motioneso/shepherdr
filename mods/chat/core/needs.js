@@ -40,7 +40,8 @@ export function reportReason(msg) {
 // old kind counts again.
 export function needKind(x) {
   if (x.aside) return null;
+  if (x.needs === "question") return "waiting";
   return x.attention ? "check" : x.state === "ready" ? (x.status === "ready" ? "merge" : null)
     : x.needs === "stopped" || x.status === "stopped" ? "stopped" : x.needs === "reply" || x.needs === "provider" ? "waiting"
-    : x.needs === "asks" ? "asks" : x.needs === "question" ? "waiting" : null;
+    : x.needs === "asks" ? "asks" : null;
 }

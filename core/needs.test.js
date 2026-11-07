@@ -25,6 +25,9 @@ describe("which tasks count as Needs you in the inbox", () => {
     expect(needKind(task({ status: "needs", needs: "asks" }))).toBe("asks");
     expect(needKind(task({ status: "needs", needs: "question" }))).toBe("waiting");
   });
+  test("a question flagged on a Ready task still counts", () => {
+    expect(needKind(task({ state: "ready", status: "needs", needs: "question" }))).toBe("waiting");
+  });
   test("a ready task is a merge, never a need", () => {
     expect(needKind(task({ state: "ready", status: "ready" }))).toBe("merge");
   });
