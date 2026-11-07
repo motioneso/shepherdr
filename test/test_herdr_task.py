@@ -267,6 +267,41 @@ class Autopilot(unittest.TestCase):
         self.assertTrue(lines[1].startswith("tt-repo: Autopilot on"), lines)
 
 
+class TaskStatusCases(unittest.TestCase):
+    """status_aside() passes the cases core/tasks.test.js checks place() on."""
+
+    def test_cases(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        with open(os.path.join(ROOT, "core", "task-status.cases.json")) as f:
+            data = json.load(f)
+        for c in data["cases"]:
+            live = [{"address": a["address"], "status": {"state": a["status"]}, "turn": a.get("turn", 0),
+                     "labels": {"herdr.role": a["role"]}} for a in c["live"]]
+            with mock.patch.object(agents, "now", lambda: data["now"]):
+                status, needs, why, aside = agents.status_aside(c["task"], live)
+            self.assertEqual({"section": status, "needs": needs, "aside": aside}, c["expect"], c["name"])
+
+    def test_task_status_keeps_its_three_part_shape(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        t = {"id": 1, "state": "running", "started": 0}
+        self.assertEqual(agents.task_status(t, [])[0], "working")
+        self.assertEqual(len(agents.task_status(t, [])), 3)
+        self.assertEqual(agents.BG_BUSY_MS, 150_000)
+
+    def test_flagged_question_words(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.agents as agents
+        live = [{"address": "t1", "status": {"state": "idle"}, "turn": 3}]
+        t = {"id": 1, "state": "running", "started": 0, "question": {"text": "Ship to prod?", "at": 1, "turns": {"t1": 3}}}
+        self.assertEqual(agents.task_status(t, live)[1:], ("question", "Ship to prod?"))
+        t["question"]["text"] = ""
+        self.assertEqual(agents.task_status(t, live)[2], "Question for you")
+        self.assertTrue(agents.question_answered(t, [{"address": "t1", "status": {"state": "working"}, "turn": 3}]))
+        self.assertFalse(agents.question_answered(t, live))
+
+
 class BackToWork(unittest.TestCase):
     """A Ready task that goes back to work is Working again (busy_again(), back_to_work()), and
     Accept retries a merge that failed once. In memory: hc, git and gh are never run."""

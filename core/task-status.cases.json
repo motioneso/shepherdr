@@ -1,0 +1,417 @@
+{
+ "about": "A running task's section, Needs-you kind and Assistant-only aside: core/tasks.js place() and herdr-task's status_aside() both pass these (core/tasks.test.js, test/test_herdr_task.py). now is fixed; each agent is { address, status, turn, role }.",
+ "now": 1800000000000,
+ "cases": [
+  {
+   "name": "blocked_needs_you",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "blocked",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "asks",
+    "aside": null
+   }
+  },
+  {
+   "name": "blocked_outranks_attention",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "attention": "Checks failing"
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "blocked",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "asks",
+    "aside": null
+   }
+  },
+  {
+   "name": "flagged_question",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "question": {
+     "text": "Ship to prod?",
+     "at": 1799999999000,
+     "turns": {
+      "t1": 3
+     }
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker",
+     "turn": 3
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "question",
+    "aside": null
+   }
+  },
+  {
+   "name": "question_survives_its_own_turn_end",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "question": {
+     "text": "Ship to prod?",
+     "at": 1799999999000,
+     "turns": {
+      "t1": 3
+     }
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker",
+     "turn": 3
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "question",
+    "aside": null
+   }
+  },
+  {
+   "name": "question_answered",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "question": {
+     "text": "Ship to prod?",
+     "at": 1799999999000,
+     "turns": {
+      "t1": 3
+     }
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "working",
+     "role": "worker",
+     "turn": 3
+    }
+   ],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": null
+   }
+  },
+  {
+   "name": "idle_goes_aside",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": "idle"
+   }
+  },
+  {
+   "name": "stopped_goes_aside",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000
+   },
+   "live": [],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": "stopped"
+   }
+  },
+  {
+   "name": "attention_goes_aside",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "attention": "It conflicts with the base branch."
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": "attention"
+   }
+  },
+  {
+   "name": "provider_over_goes_aside",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "retry": {
+     "address": "t1",
+     "over": true,
+     "reason": "Out of allowance"
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": "provider"
+   }
+  },
+  {
+   "name": "signed_out_needs_you",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "retry": {
+     "address": "t1",
+     "over": true,
+     "reason": "Signed out"
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "provider",
+    "aside": null
+   }
+  },
+  {
+   "name": "bg_busy_working",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "bg_busy": 1799999940000
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": null
+   }
+  },
+  {
+   "name": "bg_busy_stale",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "bg_busy": 1799999800000
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "working",
+    "needs": null,
+    "aside": "idle"
+   }
+  },
+  {
+   "name": "no_assistant_idle",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "no_assistant": true
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "reply",
+    "aside": null
+   }
+  },
+  {
+   "name": "no_assistant_stopped",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "no_assistant": true
+   },
+   "live": [],
+   "expect": {
+    "section": "needs",
+    "needs": "stopped",
+    "aside": null
+   }
+  },
+  {
+   "name": "no_assistant_attention",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "no_assistant": true,
+    "attention": "Checks failing"
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "attention",
+    "aside": null
+   }
+  },
+  {
+   "name": "no_assistant_provider",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "no_assistant": true,
+    "retry": {
+     "address": "t1",
+     "over": true,
+     "reason": "Out of allowance"
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "provider",
+    "aside": null
+   }
+  },
+  {
+   "name": "ready_stays_ready",
+   "task": {
+    "id": 1,
+    "state": "ready",
+    "ready_at": 1799999400000,
+    "ready_turns": {
+     "t1": 5
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker",
+     "turn": 5
+    }
+   ],
+   "expect": {
+    "section": "ready",
+    "needs": null,
+    "aside": null
+   }
+  },
+  {
+   "name": "flagged_on_ready",
+   "task": {
+    "id": 1,
+    "state": "ready",
+    "ready_at": 1799999400000,
+    "ready_turns": {
+     "t1": 5
+    },
+    "question": {
+     "text": "Ship to prod?",
+     "at": 1799999999000,
+     "turns": {
+      "t1": 5
+     }
+    }
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker",
+     "turn": 5
+    }
+   ],
+   "expect": {
+    "section": "needs",
+    "needs": "question",
+    "aside": null
+   }
+  }
+ ]
+}
