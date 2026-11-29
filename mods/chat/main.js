@@ -2672,7 +2672,12 @@ export default class Chat extends View {
       case "day": return 18;
       case "user": case "pending": return 30 + lines(x.text, w * 0.8 - 24) * 20 + (x.from ? 17 : 0) + ((x.images || x.files?.length) ? 20 : 0);
       // Paragraph gaps, list indents and code chips add height the line count misses: guess a little tall.
-      case "agent": return 30 + (x.clip ?? Math.round(lines(x.text, w * 0.8 - 24) * 21 * 1.12) + 6);
+      case "agent": {
+        if (x.clip) return 30 + x.clip;
+        const t = String(x.text ?? "");
+        const gaps = (t.match(/\n\n/g) ?? []).length, bullets = (t.match(/^\s*(?:[-*]|\d+\.)\s/gm) ?? []).length;
+        return 30 + Math.round(lines(t, w * 0.8 - 24) * 21 * 1.06) + gaps * 14 + bullets * 8 + 6;
+      }
       case "tools": return this.opened.has(x.id)
         ? 26 + x.steps.reduce((n, s) => n + s.line.split("\n").length * 19 + (this.results.get(s.id) ? this.results.get(s.id).split("\n").length * 15 + 3 : 0), 0)
         : 20;
