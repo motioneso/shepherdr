@@ -7,6 +7,7 @@
 // Edit lib/bridge.js, never a mod's copy, then run bin/sync-shared.
 
 import { shared, setShared, home, readTextFile } from "herdr";
+import { withOwnIcons } from "./bridge-merge.js";
 
 // the person's pins, sidebar and Notify; the Window page's switches and the add-ons switched off (Settings › Window)
 export const KEYS = ["tasks.pinned", "spaces-chat", "notify", "addons.off", "tabbar.tabs", "sidebar.worktrees", "sidebar.unread", "counts.red",
@@ -20,6 +21,8 @@ const same = (a, b) => JSON.stringify(canon(a ?? null)) === JSON.stringify(canon
 let started = false, token = null;
 // What each key last was on both sides (in step), so a change knows where it came from.
 const last = new Map();
+// What the document last held for a key when it matched the window (the web's deletions show against it).
+const seen = new Map();
 
 async function sync(cx) {
   token ??= (await readTextFile(`${home()}/.herdr/shepherdr/token`).catch(() => null))?.trim() || null;
@@ -30,15 +33,18 @@ async function sync(cx) {
   const doc = got.value ?? {};
   for (const k of KEYS) {
     const here = shared(k), there = doc[k], was = last.get(k);
-    if (same(here, there)) { last.set(k, here); continue; }
+    if (same(here, there)) { last.set(k, here); seen.set(k, there); continue; }
     // changed here (or the document doesn't have it yet): the document takes it; else it came from the web
     if (!last.has(k) ? there === undefined : !same(here, was)) {
       if (here === undefined) continue;
       const r = await fetch(STATE, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ key: k, value: here }) }).catch(() => null);
       if (r?.ok) last.set(k, here);
     } else {
-      setShared(k, there);
-      last.set(k, there);
+      // the host may not link this machine, so its own space icons can be missing from the document: keep them
+      const next = k === "spaces-chat" ? withOwnIcons(here, there, seen.get(k)) : there;
+      if (!same(here, next)) setShared(k, next);
+      last.set(k, next);
+      seen.set(k, there);
     }
   }
 }
