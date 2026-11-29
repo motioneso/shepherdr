@@ -112,6 +112,8 @@ export default class Artifacts extends View {
     }
     if (s !== this.store) return;
     const key = JSON.stringify(items);
+    // A load that worked clears an earlier failure, even when the list is unchanged.
+    if (this.error) { this.error = null; cx.notify(); }
     if (key === this.loaded) return;
     this.loaded = key;
     this.items = items.filter((a) => a?.id);
@@ -161,6 +163,10 @@ export default class Artifacts extends View {
     const key = JSON.stringify(w);
     if (w && key !== this.whereKey) { this.whereKey = key; this.locate(w, cx); }
     const t = theme();
+    // Host lists are read once per draw; each row reuses them.
+    const here = spaces().find((x) => x.active);
+    const tabIds = new Set(here?.tabs.map((x) => x.id) ?? []);
+    this.frame = { agents: agents(), openMods: new Set(panes().filter((p) => tabIds.has(p.tab)).map((p) => p.mod)) };
     const empty = !this.error && this.store && !this.items.length;
     const q = this.query.value().trim();
     const shown = q ? this.items.filter((a) => this.found(a, q)) : this.items;
@@ -189,7 +195,7 @@ export default class Artifacts extends View {
   // All) its folder.
   found(a, q) {
     const m = this.store?.machine;
-    const who = a.publisher && agents().find((x) => x.address === (m ? `${m}/${a.publisher}` : a.publisher));
+    const who = a.publisher && (this.frame?.agents ?? agents()).find((x) => x.address === (m ? `${m}/${a.publisher}` : a.publisher));
     return matches(q, a.title, a.task, who?.program?.name, this.all ? folderName(a.folder) : null, this.all ? a.folder : null);
   }
 
@@ -237,15 +243,13 @@ export default class Artifacts extends View {
   // Which version, who made it and when: "v3 · Claude Code · 2h ago".
   detail(a) {
     const m = this.store?.machine;
-    const who = a.publisher && agents().find((x) => x.address === (m ? `${m}/${a.publisher}` : a.publisher));
+    const who = a.publisher && (this.frame?.agents ?? agents()).find((x) => x.address === (m ? `${m}/${a.publisher}` : a.publisher));
     return [`v${a.version}`, who?.program?.name, a.at ? ago(a.at) : null].filter(Boolean).join(" · ");
   }
 
   row(a, t) {
     const mod = modOf(this.store?.machine ?? null, a.id);
-    const space = spaces().find((s) => s.active);
-    const tabs = new Set(space?.tabs.map((x) => x.id) ?? []);
-    const open = panes().find((p) => p.mod === mod && tabs.has(p.tab));
+    const open = this.frame?.openMods.has(mod);
     const shown = shared("artifacts.view")?.mod === mod;
     const busy = this.opening === a.id;
     return h_flex().id(`art-${a.id}`).flex_none().px(8).py(7).gap(10).items_start().rounded(RADIUS.card).cursor_pointer()
