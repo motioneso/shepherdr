@@ -90,7 +90,7 @@ else
   # handoff goes in a one-off template, removed once it has started.
   one=herdr-handoff-$$
   file=$HOME/.config/herdr-core/templates/$one.md
-  { printf -- '---\nname: %s\ndescription: A one-off Herdr handoff, removed after use.\ncommand: %s\n---\n' "$one" "$(printf '%q ' "${cmd[@]}")"
+  { printf -- '---\nname: %s\ndescription: A one-off Herdr handoff, removed after use.\ncommand: exec %s\n---\n' "$one" "$(printf '%q ' "${cmd[@]}")"
     printf '%s\n' "$msg"; } >"$file"
   out=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" --label "herdr.agent=$key" "$one")
   rm -f "$file"

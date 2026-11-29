@@ -22,6 +22,11 @@ const BEAT_MS = 2000;
 
 const nameOf = (key) => key.replace(/[^A-Za-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-/, "").replace(/-$/, "");
 const root = () => `${home()}/.herdr/browser`;
+function touchView(key, machine) {
+  const name = nameOf(key);
+  if (machine) return exec("sh", ["-c", 'mkdir -p "$HOME/.herdr/browser" && touch "$HOME/.herdr/browser/$1.view"', "x", name], { on: machine });
+  return exec("sh", ["-c", 'mkdir -p "$1" && touch "$1/$2.view"', "x", root(), name]);
+}
 
 function find(node, id) {
   if (!node || typeof node !== "object") return null;
@@ -59,6 +64,7 @@ async function pointView(addr, cx) {
 export default class TaskBrowser extends View {
   init(_props, cx) {
     this.key = null;        // the task whose viewer runs (or is starting)
+    this.machine = null;    // remote machine name, or null for this computer
     this.addr = null;       // the viewer's terminal
     this.state = "idle";    // idle | starting | live | error
     this.why = "";
@@ -76,9 +82,10 @@ export default class TaskBrowser extends View {
   target() {
     const addr = shared("tasks.thread")?.terminal;
     if (!addr) return { why: null };
-    if (addr.includes("/")) return { why: `This task runs on ${addr.split("/")[0]}. Its browser can be watched only from that machine's Herdr for now.` };
+    const machine = addr.includes("/") ? addr.split("/")[0] : null;
+    const worker = machine ? addr.slice(machine.length + 1) : addr;
     const key = terminals().find((k) => k.address === addr)?.labels?.["herdr.task"];
-    return key ? { key, worker: addr } : { why: null };
+    return key ? { key, worker, machine } : { why: null };
   }
 
   // Every 2 s, and at once when it shows: the viewer for the shown task, or none.
@@ -86,9 +93,9 @@ export default class TaskBrowser extends View {
     const tg = shown(BROWSER) ? this.target() : { why: null };
     if (!tg.key && this.state === "idle" && (tg.why ?? "") !== this.why) { this.why = tg.why ?? ""; cx.notify(); }
     if (this.busy) return;
-    if (this.addr && this.key === tg.key) {
+    if (this.addr && this.key === tg.key && this.machine === (tg.machine ?? null)) {
       const k = terminals().find((x) => x.address === this.addr);
-      if (k && k.state === "live") return void exec("touch", [`${root()}/${nameOf(this.key)}.view`]).catch(() => {});
+      if (k && k.state === "live") return void touchView(this.key, this.machine).catch(() => {});
       // It ended by itself (or failed): started again, not more than every 10 s.
       this.addr = null;
       this.state = "error";
@@ -103,14 +110,19 @@ export default class TaskBrowser extends View {
   start(tg, cx) {
     this.busy = true;
     this.key = tg.key;
+    this.machine = tg.machine ?? null;
     this.state = "starting";
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        await exec("mkdir", ["-p", root()]);
-        await exec("touch", [`${root()}/${nameOf(tg.key)}.view`]);
-        const r = await hc(["run", "--bg", "--json", "--cwd", home(), "--label", `herdr.browser-view=${nameOf(tg.key)}`,
-          "--", `${appHome()}/bin/herdr-browser-view`, "--task", tg.key, "--worker", tg.worker]);
+        await touchView(tg.key, tg.machine);
+        const hcArgs = tg.machine
+          ? ["run", "--bg", "--json", "--on", tg.machine, "--label", `herdr.browser-view=${nameOf(tg.key)}`,
+             "--", "sh", "-c", 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "$HOME/.config/herdr-app/bin/herdr-browser-view" "$@"',
+             "x", "--task", tg.key, "--worker", tg.worker]
+          : ["run", "--bg", "--json", "--cwd", home(), "--label", `herdr.browser-view=${nameOf(tg.key)}`,
+             "--", `${appHome()}/bin/herdr-browser-view`, "--task", tg.key, "--worker", tg.worker];
+        const r = await hc(hcArgs);
         const addr = JSON.parse(r.stdout || "{}")?.address;
         if (r.code !== 0 || !addr) throw new Error((r.stderr || r.stdout).trim().split("\n")[0] || "The live view didn't start.");
         this.addr = addr;
@@ -135,6 +147,7 @@ export default class TaskBrowser extends View {
     this.busy = true;
     this.addr = null;
     this.key = null;
+    this.machine = null;
     this.state = "idle";
     cx.spawn(async (cx) => {
       try {
