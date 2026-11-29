@@ -2676,7 +2676,7 @@ export default class Chat extends View {
         if (x.clip) return 30 + x.clip;
         const t = String(x.text ?? "");
         const gaps = (t.match(/\n\n/g) ?? []).length, bullets = (t.match(/^\s*(?:[-*]|\d+\.)\s/gm) ?? []).length;
-        return 30 + Math.round(lines(t, w * 0.8 - 24) * 21 * 1.06) + gaps * 14 + bullets * 8 + 6;
+        return 30 + Math.round(lines(t, w * 0.8 - 24) * 21 * 1.10) + gaps * 18 + bullets * 10 + 6;
       }
       case "tools": return this.opened.has(x.id)
         ? 26 + x.steps.reduce((n, s) => n + s.line.split("\n").length * 19 + (this.results.get(s.id) ? this.results.get(s.id).split("\n").length * 15 + 3 : 0), 0)
