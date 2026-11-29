@@ -252,10 +252,16 @@ function cleanWords(t) {
   const hc = /^<hc\b([^>]*)>([\s\S]*?)<\/hc>$/.exec(t);
   if (hc) {
     const from = /\bfrom="([^"]*)"/.exec(hc[1])?.[1];
+    const inner = hc[2].trim();
+    // Messages sent by the person from Herdr's chat UI arrive via `hc send` wrapped in
+    // <hc from="<machine>/ppid:<pid>">...</hc>. Unwrap unsigned ones as normal user messages.
+    if (from && /(^|\/)ppid:\d+$/.test(from) && !/^From\s+[^:\n]{1,40}:\s*/.test(inner)) {
+      return inner ? cleanWords(inner) : null;
+    }
     // An artifact's form (mods/artifacts) says which one: "Message from Coverage". Else the
     // whole from= ("t7 herd-12-fix"): the chat names the sender from it (main.js sender()).
     const title = from === "artifact" ? /\btitle="([^"]*)"/.exec(hc[1])?.[1] : null;
-    return from ? { text: hc[2].trim(), from: title || from } : null;
+    return from ? { text: inner, from: title || from } : null;
   }
   // A message that is one tag from end to end was written by a program, not typed.
   if (/^<([a-z][\w-]*)\b[^>]*>[\s\S]*<\/\1>$/.test(t)) return null;
@@ -403,6 +409,33 @@ function codexStep(name, args) {
 // `meta` is what the agent runs on, from its newest lines: { model, effort, speed, used, window }
 // (used: tokens in its context window now; window: that window's size when the log says it;
 // at: when the model was last named).
+// The chat's markdown view draws a pipe table as a blank gap (the row below it never paints), so a table
+// becomes one bullet per row: "- **first cell**: Header: cell; Header: cell". Fenced code is left alone.
+function tablesToLists(text) {
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const isRule = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l) && l.includes("-");
+  const lines = String(text).split("\n"), out = [];
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) fence = !fence;
+    if (!fence && l.includes("|") && i + 1 < lines.length && isRule(lines[i + 1]) && !isRule(l)) {
+      const head = cells(l);
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const row = cells(lines[i]);
+        const rest = row.slice(1).map((c, k) => (c ? `${head[k + 1] ?? ""}${head[k + 1] ? ": " : ""}${c}` : "")).filter(Boolean);
+        out.push(`- **${row[0]}**${rest.length ? ": " + rest.join("; ") : ""}`);
+        i++;
+      }
+      i--;
+      continue;
+    }
+    out.push(l);
+  }
+  return out.join("\n");
+}
+
 export class Conversation {
   constructor(kind) {
     this.kind = kind;
@@ -595,7 +628,7 @@ export class Conversation {
       // <no-reply> too (an Assistant's answer to task news it has nothing to add to).
       else if (!(a && "no-reply" in a) && !/^<hc\s+no-reply\s*\/>/.test(line.trim()) && !/^<\/?no-reply\b/.test(line.trim())) out.push(line);
     }
-    return out.join("\n").trim();
+    return tablesToLists(out.join("\n")).trim();
   }
 
   feed(records) {

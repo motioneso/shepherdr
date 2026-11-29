@@ -164,6 +164,22 @@ function runningAssistant(space, ps = panes()) {
     && [k.labels?.["herdr.coordinator.space"], k.labels?.["herdr.space"]].includes(id)) ?? null;
 }
 
+async function pickCoordinator(space, effort = null) {
+  try {
+    const args = ["coordinate", "--json", ...(effort ? ["--effort", effort] : [])];
+    const r = await exec("/home/ben/llm-usage-panel/bin/llm-pick", args, space?.machine ? { on: space.machine } : {});
+    if (r.code !== 0 || !r.stdout) return null;
+    const entries = JSON.parse(r.stdout)?.entries ?? [];
+    for (const e of entries) {
+      const hint = String(e.hint ?? "").trim();
+      const exe = hint.split(/\s+/)[0];
+      if (!["claude", "agy", "codex", "opencode", "muse"].includes(exe)) continue;
+      return { agent: exe, model: e.cli_model || e.model, effort: e.effort || effort || null, fast: false, perm: null };
+    }
+  } catch {}
+  return null;
+}
+
 // Opens a space's coordinator tab, first in the space: a chat with no agent yet, which starts
 // the coordinator on the person's first message (mods/chat), on the space's machine. show: go to
 // it; else the view stays. settings ({ agent, model, effort, fast, perm }, from the New space
@@ -171,17 +187,21 @@ function runningAssistant(space, ps = panes()) {
 export async function openCoordinator(space, show = true, settings = null) {
   if (space.machine && !machineReady(space.machine)) {
     setShared("coordinator.pending", { ...(shared("coordinator.pending") ?? {}), [space.id]: { settings, at: Date.now() } });
-    toast({ title: `${space.machine} is offline`, body: "Its Assistant starts when it's back." });
+    toast({ title: `${space.machine} is offline`, body: "Its Coordinator starts when it's back." });
     return;
   }
   const folder = folderOf(space);
   // Unless the New space dialog chose, the coordinator runs what Shepherdr settings say for the space.
   if (!settings) settings = shepherdrFor(await readShepherdr(), space.id).coordinator;
+  if (!settings || settings.agent === "auto") {
+    const picked = await pickCoordinator(space, settings?.effort ?? null);
+    if (picked) settings = picked;
+  }
   const slot = `coord-${space.id}-${Math.random().toString(36).slice(2, 10)}`;
   const was = focused();
   const running = runningAssistant(space);
   try {
-    const out = await app("tab.new", { space: space.id, name: "Assistant", mod: "chat",
+    const out = await app("tab.new", { space: space.id, name: "Coordinator", mod: "chat",
       props: { role: "coordinator", template: "assistant", space: space.id, folder, slot, ...(settings ? { settings } : {}) } });
     const pane = out.pane ?? panes().find((p) => p.tab === out.tab && p.mod === "chat")?.pane ?? null;
     setShared("coordinator.slots", { ...liveSlots(), [slot]: { space: space.id, tab: out.tab, pane, folder } });

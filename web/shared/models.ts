@@ -46,14 +46,47 @@ const codex = (id: string, label: string, effort: string, ultra = true): Model =
 
 /** what each CLI takes when it can't be asked (kept up to date by hand; the CLI's own answer wins) */
 export const TABLE: Record<string, CliModels> = {
+  auto: {
+    models: [{ id: 'llm-pick', label: 'Auto (llm-pick)', efforts: CLAUDE_LEVELS }],
+    efforts: CLAUDE_LEVELS,
+    default: 'llm-pick',
+  },
   claude: {
-    models: [claude('claude-fable-5-1', 'Fable 5.1', 'high'), claude('claude-opus-5-5', 'Opus 5.5', 'medium'), claude('claude-sonnet-5-5', 'Sonnet 5.5', 'medium'), claude('claude-haiku-5-5', 'Haiku 5.5', 'medium')],
+    models: [claude('claude-fable-5-2', 'Fable 5.2', 'high'), claude('claude-fable-5-1', 'Fable 5.1', 'high'), claude('claude-opus-5-5', 'Opus 5.5', 'medium'), claude('claude-sonnet-5-5', 'Sonnet 5.5', 'medium'), claude('claude-haiku-5-5', 'Haiku 5.5', 'medium')],
     efforts: CLAUDE_LEVELS,
     default: 'claude-opus-5-5',
+  },
+  agy: {
+    models: [
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'], effort: 'medium' },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'], effort: 'medium' },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'], effort: 'medium' },
+      { id: 'gemini-4-argon', label: 'Gemini 4 Argon', efforts: ['low', 'medium', 'high'], effort: 'medium' },
+    ],
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    default: 'gemini-4-neon',
   },
   codex: {
     models: [codex('gpt-6.1-sol', 'GPT-6.1-Sol', 'low'), codex('gpt-6-astra', 'GPT-6-Astra', 'medium'), codex('gpt-6-sol', 'GPT-6-Sol', 'medium'), codex('gpt-6-luna', 'GPT-6-Luna', 'medium', false), codex('gpt-5.6-sol', 'GPT-5.6-Sol', 'low'), codex('gpt-5.6-terra', 'GPT-5.6-Terra', 'medium'), codex('gpt-5.6-luna', 'GPT-5.6-Luna', 'medium', false)],
     efforts: [...CLAUDE_LEVELS, 'ultra'],
+  },
+  opencode: {
+    models: [
+      { id: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro (Go)', efforts: [] },
+      { id: 'kimi-k3', label: 'Kimi K3 (Go)', efforts: [] },
+      { id: 'glm-5.3', label: 'GLM-5.3 (Go)', efforts: [] },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro (Go)', efforts: [] },
+      { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash (Go)', efforts: [] },
+      { id: 'qwen4-max', label: 'Qwen4 Max (Go)', efforts: [] },
+    ],
+    efforts: [],
+  },
+  muse: {
+    models: [
+      { id: 'muse-wonder-1.0', label: 'Muse Wonder', efforts: [] },
+      { id: 'muse-wonder-full-1.0', label: 'Muse Wonder Full', efforts: [] },
+    ],
+    efforts: [],
   },
   // pi reaches many providers' models: only pi itself can list them
   pi: { models: [], efforts: PI_LEVELS },

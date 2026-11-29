@@ -31,8 +31,9 @@ export async function loadChoices(machine = null) {
   const [claude, codex, known] = await Promise.all([agent.defaults("claude", machine), agent.defaults("codex", machine),
     knownAgents({ on: machine }).catch(() => [])]);
   const prog = (k) => known.find((a) => a.key === k || (a.run ?? [])[0] === k);
-  const installed = Object.fromEntries(["claude", "codex"].map((k) => [k, prog(k) ? prog(k).installed !== false : k === "claude"]));
-  const icons = Object.fromEntries(["claude", "codex"].map((k) => [k, { icon: prog(k)?.icon ?? null, tint: Boolean(prog(k)?.tint) }]));
+  const keys = ["claude", "agy", "codex", "opencode", "muse"];
+  const installed = Object.fromEntries(keys.map((k) => [k, prog(k) ? prog(k).installed !== false : (k === "claude" || k === "agy" || k === "opencode")]));
+  const icons = Object.fromEntries(keys.map((k) => [k, { icon: prog(k)?.icon ?? null, tint: Boolean(prog(k)?.tint) }]));
   const { menus, permDefault, defaults } = choicesFrom({ claude, codex }, installed);
   return { menus, icons, installed, permDefault, defaults };
 }

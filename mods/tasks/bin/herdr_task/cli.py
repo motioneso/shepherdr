@@ -135,7 +135,8 @@ def main():
         c.add_argument("--finish-notes", help="this task's own \"When a task finishes\" notes, replacing the folder's (\"\": the folder's)")
 
     def task_opts(c):
-        c.add_argument("--agent", help="the CLI its agent runs (claude, codex, ...; default: Settings' Workers)")
+        c.add_argument("--type", dest="task_type", help="llm-pick task type (build, build-quick, build-hard, debug, plan, review, review-final, cad, 3d, research, image, ui, long-run, bulk)")
+        c.add_argument("--agent", help="the CLI its agent runs (claude, agy, codex, opencode, muse, auto; default: Settings' Workers)")
         c.add_argument("--model", help="its agent's model, an id or alias (default: Settings'; \"default\": the CLI's own)")
         c.add_argument("--effort", help="its agent's effort: low, medium, high, xhigh, max... (default: Settings')")
         c.add_argument("--reviewer", help="the CLI its agent's review uses (default: Settings' Reviewer, else the other CLI)")

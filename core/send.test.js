@@ -78,3 +78,23 @@ test("words typed while Claude Code works show queued until it takes them", asyn
   const c = await conv([q("enqueue", note), typed, q("dequeue")]);
   expect(c.queued().map((x) => x.text)).toEqual(["what is this"]);
 });
+
+import { mentionedIn } from "./send.js";
+
+test("mentionedIn finds refs and #ids the way the old matcher did", () => {
+  const tasks = [{ ref: "HAT-1", id: 1 }, { ref: "HAT-12", id: 12 }, { id: 4 }, { id: 44 }];
+  const ids = (t) => mentionedIn(t, tasks).map((x) => x.ref ?? `#${x.id}`);
+  expect(ids("see HAT-1 now")).toEqual(["HAT-1"]);
+  expect(ids("see hat-12, and (#hat-1).")).toEqual(["HAT-1", "HAT-12"]);
+  expect(ids("task #4 and 44")).toEqual(["#4"]);
+  expect(ids("xHAT-1 and HAT-123")).toEqual([]);
+  expect(ids("")).toEqual([]);
+});
+
+test("mentionedIn stays fast on a long chat", () => {
+  const tasks = Array.from({ length: 300 }, (_, i) => ({ ref: `T-${i}`, id: i }));
+  const text = Array.from({ length: 300 }, (_, i) => `look at T-${i} please`).join(" ");
+  const t0 = performance.now();
+  for (let n = 0; n < 200; n++) mentionedIn(text + n, tasks);
+  expect(performance.now() - t0).toBeLessThan(2000);
+});

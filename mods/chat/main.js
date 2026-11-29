@@ -3609,13 +3609,9 @@ export default class Chat extends View {
     const showsBox = Boolean(this.addr) && this.phase === "ready";
     // Focus moves only outside render: from a timer callback right after it.
     if (paneFocused && showsBox && (!this.wasFocused || !this.hadBox)) { cx.timer.after(0, () => this.box.focus()); cx.timer.after(600, () => this.box.focus()); }
-    // The pane focused again (a command, a click on its header) can leave the box without the
-    // keyboard: give it back, unless the person just pressed something inside the chat.
-    else if (paneFocused && showsBox && !this.call && this.focused === false && Date.now() - (this.press?.at ?? 0) > 1500
-      && Date.now() - (this.refocusAt ?? 0) > 1000) {
-      this.refocusAt = Date.now();
-      cx.timer.after(0, () => this.box.focus());
-    }
+    // Do not steal keyboard focus back while the pane stays focused: side panels (Inbox, Tasks,
+    // Files), overlays, and in-chat inputs (Find, secret/question cards) blur this.box without
+    // changing focused()?.pane.
     this.wasFocused = paneFocused;
     this.hadBox = showsBox;
     this.paneFocused = paneFocused;

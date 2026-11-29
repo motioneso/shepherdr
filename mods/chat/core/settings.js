@@ -40,8 +40,8 @@ export const SAME_AS_ALL_MACHINES = "Same as all machines";
 
 // ---- Agents ----------------------------------------------------------------------------------------------------
 export const ROLES = [
-  { id: "coordinator", title: "Assistant", about: "Plans the work and starts a task for each part.", file: "assistant.md",
-    told: "What every Assistant is told first" },
+  { id: "coordinator", title: "Coordinator", about: "Plans the work and starts a task for each part.", file: "assistant.md",
+    told: "What every Coordinator is told first" },
   { id: "worker", title: "Workers", about: "Do one task each.", file: "worker.md", told: "What every worker is told first" },
   { id: "reviewer", title: "Reviewer", about: "Checks each task's work before it's ready.", file: "reviewer.md",
     told: "What every reviewer is told first" },
@@ -52,10 +52,10 @@ export const EDIT_INSTRUCTIONS = "Edit instructions";
 export const INSTRUCTIONS = {
   title: "Instructions", done: "Done", saved: "Saved.", notSaved: (why) => `Not saved: ${why}`,
   notes: {
-    coordinator: "Every Assistant uses this. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply when an Assistant restarts.",
+    coordinator: "Every Coordinator uses this. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply when a Coordinator restarts.",
     worker: "Every worker gets this first. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply to the next task that starts.",
     reviewer: "Every reviewer gets this first. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply to the next review.",
-    heartbeat: "Autopilot's heartbeat, plain text, the same in every space: an Assistant on Autopilot gets it on every wake. Changes apply from the next wake.",
+    heartbeat: "Autopilot's heartbeat, plain text, the same in every space: a Coordinator on Autopilot gets it on every wake. Changes apply from the next wake.",
   },
 };
 export const USE_OTHER_CLI = "Use other CLI";
@@ -83,10 +83,13 @@ export function modelLabel(menus, sel) {
 // What the agents offer, from each CLI's own settings (agents.js parseDefaults) and which are installed:
 // { menus, permDefault, defaults } (defaults: the first installed CLI's own, what an unset role runs).
 export function choicesFrom(dflts, installed = { claude: true, codex: true }) {
-  const menus = Object.fromEntries(["claude", "codex"].filter((k) => installed[k]).map((k) => [k, menuFor(k, dflts[k])]));
-  const permDefault = { claude: dflts.claude?.mode ?? "manual", codex: "auto" };
-  const first = menus.claude ? "claude" : Object.keys(menus)[0] ?? "claude";
-  const c = current(first, [], {}, dflts[first]);
+  const order = ["auto", "claude", "agy", "codex", "opencode", "muse"];
+  const menus = Object.fromEntries(
+    order.filter((k) => k === "auto" || installed[k]).map((k) => [k, menuFor(k, dflts?.[k])])
+  );
+  const permDefault = { auto: null, claude: dflts?.claude?.mode ?? "manual", agy: null, codex: "auto", opencode: null, muse: null };
+  const first = menus.claude ? "claude" : Object.keys(menus).find((k) => k !== "auto") ?? "claude";
+  const c = current(first, [], {}, dflts?.[first]);
   const model = rowFor(first, c) ?? menus[first]?.models?.[0]?.id ?? null;
   return { menus, permDefault, defaults: { agent: first, model, effort: c.effort ?? null, fast: false, perm: permDefault[first] } };
 }

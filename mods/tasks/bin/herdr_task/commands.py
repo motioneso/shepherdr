@@ -333,6 +333,11 @@ def cmd_ready(args):
             say(args, v, f"{s.ref(t)}: nothing to merge (no commits beyond its base); done.")
             return
         msg = finalize(s, t)
+        pk = t.get("picker") or {}
+        if pk.get("model"):
+            from . import picker
+            picker.report_outcome(t.get("task_type") or "build", pk["model"], result="ok",
+                                  attempts=max(1, len(t.get("agents") or [])))
         if proof:
             msg += f" Proof: {proof['title']}."
         elif asked:

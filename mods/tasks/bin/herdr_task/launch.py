@@ -418,6 +418,51 @@ def folder_for(s, task):
     return path
 
 
+def trust_agy_workspace(cwd):
+    """Pre-add os.path.realpath(cwd) to ~/.gemini/antigravity-cli/settings.json trustedWorkspaces
+    before spawning agy, and prune deleted ~/.herdr/worktrees/ entries, so the trust screen never
+    appears on newly created task worktrees."""
+    try:
+        real = os.path.realpath(cwd)
+        cfg_dir = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
+        cfg_path = os.path.join(cfg_dir, "settings.json")
+        os.makedirs(cfg_dir, exist_ok=True)
+        lock_path = os.path.join(cfg_dir, ".settings.lock")
+        wt_prefix = os.path.realpath(WORKTREES) + os.sep
+        with open(lock_path, "a+") as lf:
+            try:
+                import fcntl
+                fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            except (ImportError, OSError):
+                pass
+            if os.path.exists(cfg_path):
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    return
+            else:
+                data = {}
+            trusted = data.get("trustedWorkspaces")
+            if not isinstance(trusted, list):
+                trusted = []
+            new_trusted = [
+                p for p in trusted
+                if not (isinstance(p, str) and p.startswith(wt_prefix) and not os.path.isdir(p))
+            ]
+            if real not in new_trusted:
+                new_trusted.append(real)
+            if new_trusted == trusted and os.path.exists(cfg_path):
+                return
+            data["trustedWorkspaces"] = new_trusted
+            tmp = f"{cfg_path}.tmp.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+                f.write("\n")
+            os.replace(tmp, cfg_path)
+    except (OSError, ValueError):
+        pass
+
+
 def launch(s, task, argv, space, message=None, parent=None, resume=None, role=None):
     """Starts one agent for the task with no tab or pane of its own (a space can hold thousands
     of tasks): an hc child of `parent`, which parent_for() makes the space's coordinator, reached
@@ -440,8 +485,11 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
         labels += ["--label", f"herdr.role={role}"]
     rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]
     name = agent_name(s, task, "review" if role else None)
+    cwd = folder_for(s, task)
+    if agent_key(argv) in ("agy", "antigravity"):
+        trust_agy_workspace(cwd)
     # HERDR_BROWSER_TASK: which task's browser herdr-browser drives (HERD-57), for it and its children.
-    r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name,
+    r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", cwd, "--name", name,
              *labels, *rel, "--", *low_priority(["env", f"HERDR_BROWSER_TASK={key}", *in_shell(cmd)], name)])
     try:
         out = json.loads(r.stdout)

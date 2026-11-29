@@ -10,8 +10,57 @@ const IMAGE = /\.(png|jpe?g|gif|webp|bmp|tiff?)$/i;
 const base = (p) => String(p).split("/").filter(Boolean).pop() ?? p;
 export const isImage = (p) => IMAGE.test(p);
 
-// The clipboard's files or image, here (Wayland). [{ path, name, image, temp }] or [].
+// The clipboard's files or image (macOS via AppKit JXA, Linux via Wayland wl-paste).
+// Returns [{ path, name, image, temp }] or [].
+const MAC_PASTE = `
+ObjC.import("AppKit");
+ObjC.import("Foundation");
+const dir = $.NSProcessInfo.processInfo.environment.objectForKey("HERDR_PASTE_DIR").js;
+const name = $.NSProcessInfo.processInfo.environment.objectForKey("HERDR_PASTE_NAME").js;
+const pb = $.NSPasteboard.generalPasteboard;
+const urls = pb.readObjectsForClassesOptions($([$.NSURL]), $({ NSPasteboardURLReadingFileURLsOnlyKey: true }));
+if (urls && urls.count > 0) {
+  const out = [];
+  for (let i = 0; i < urls.count; i++) {
+    const u = urls.objectAtIndex(i);
+    if (u && u.isFileURL) out.push("FILE\\t" + u.path.js);
+  }
+  out.join("\\n");
+} else {
+  let data = pb.dataForType($.NSPasteboardTypePNG);
+  if (!data || data.isNil()) {
+    const tiff = pb.dataForType($.NSPasteboardTypeTIFF);
+    if (tiff && !tiff.isNil()) {
+      const rep = $.NSBitmapImageRep.imageRepWithData(tiff);
+      if (rep && !rep.isNil()) data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+    }
+  }
+  if (data && !data.isNil() && data.length > 0) {
+    const dest = dir + "/" + name;
+    $.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), $());
+    if (data.writeToFileAtomically(dest, true)) "IMG\\t" + dest;
+    else "";
+  } else {
+    "";
+  }
+}
+`;
+
 export async function fromClipboard() {
+  const dir = `${appHome()}/data/chat-attach`;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
+  // macOS: built-in osascript (AppKit NSPasteboard) handles screenshots, copied images, and Finder files.
+  const isMac = (await exec("uname", ["-s"]).catch(() => null))?.stdout?.trim() === "Darwin";
+  if (isMac) {
+    const name = `pasted-${stamp}.png`;
+    const r = await exec("sh", ["-c", 'HERDR_PASTE_DIR="$1" HERDR_PASTE_NAME="$2" osascript -l JavaScript -e "$3" 2>/dev/null', "x", dir, name, MAC_PASTE]).catch(() => null);
+    const lines = (r?.stdout ?? "").split(/\r?\n/).filter(Boolean);
+    const filePaths = lines.filter((l) => l.startsWith("FILE\t")).map((l) => l.slice(5));
+    if (filePaths.length) return paths(filePaths);
+    const img = lines.find((l) => l.startsWith("IMG\t"))?.slice(4);
+    if (img) return [{ path: img, name, image: true, temp: true }];
+    return [];
+  }
   const types = (await exec("sh", ["-c", "wl-paste --list-types 2>/dev/null"]).catch(() => null))?.stdout?.split("\n") ?? [];
   if (types.includes("text/uri-list")) {
     const r = await exec("sh", ["-c", "wl-paste -n -t text/uri-list 2>/dev/null"]);
@@ -19,8 +68,7 @@ export async function fromClipboard() {
   }
   const type = types.find((t) => /^image\/(png|jpeg|gif|webp|bmp)$/.test(t));
   if (!type) return [];
-  const dir = `${appHome()}/data/chat-attach`;
-  const name = `pasted-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}.${type.split("/")[1].replace("jpeg", "jpg")}`;
+  const name = `pasted-${stamp}.${type.split("/")[1].replace("jpeg", "jpg")}`;
   const r = await exec("sh", ["-c", 'mkdir -p "$1" && wl-paste -n -t "$2" > "$1/$3" && [ -s "$1/$3" ] && echo ok', "x", dir, type, name]);
   return r.stdout.trim() === "ok" ? [{ path: `${dir}/${name}`, name, image: true, temp: true }] : [];
 }
@@ -53,22 +101,35 @@ export function prune() {
 }
 
 // Images shown in the chat (thumbnails, the viewer): `image()` loads from the app's folder, so
-// each one is linked (or copied) into data/chat-attach/view, with its pixel size for fitting.
-// Resolves { <path>: { rel, w, h } } for the ones that exist here and are images.
+// each one is linked (or copied, or fetched from `machine` via `hc exec`) into data/chat-attach/view,
+// with its pixel size for fitting. Resolves { <path>: { rel, w, h } } for the ones that exist.
 const VIEW = `
-d="$1"; shift; mkdir -p "$d"
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+d="$1"; m="$2"; shift 2; mkdir -p "$d"
 for p in "$@"; do
-  [ -f "$p" ] || continue
-  s=$(magick identify -format '%w %h' "$p[0]" 2>/dev/null) || s=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=' ' "$p" 2>/dev/null)
+  case "$p" in "~/"*) lp="$HOME/\${p#~/}" ;; *) lp="$p" ;; esac
+  n=$(printf '%s' "$m:$p" | cksum | cut -d' ' -f1)-$(printf '%s' "\${p##*/}" | tr -c 'A-Za-z0-9._-' '_')
+  if [ -f "$lp" ]; then
+    [ -f "$d/$n" ] || ln -f "$lp" "$d/$n" 2>/dev/null || cp "$lp" "$d/$n" 2>/dev/null || continue
+  elif [ -n "$m" ]; then
+    if [ ! -s "$d/$n" ]; then
+      if hc exec --on "$m" -- sh -c 'case "$1" in "~/"*) f="$HOME/\${1#~/}" ;; *) f="$1" ;; esac; [ -f "$f" ] && base64 "$f"' x "$p" > "$d/$n.b64" 2>/dev/null && [ -s "$d/$n.b64" ]; then
+        (base64 -D < "$d/$n.b64" 2>/dev/null || base64 -d < "$d/$n.b64" 2>/dev/null) > "$d/$n.tmp" && [ -s "$d/$n.tmp" ] && mv "$d/$n.tmp" "$d/$n" || rm -f "$d/$n.tmp"
+      fi
+      rm -f "$d/$n.b64"
+      [ -s "$d/$n" ] || continue
+    fi
+  else
+    continue
+  fi
+  s=$(magick identify -format '%w %h' "$d/$n[0]" 2>/dev/null) || s=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=' ' "$d/$n" 2>/dev/null) || s=$(sips -g pixelWidth -g pixelHeight "$d/$n" 2>/dev/null | awk '/pixelWidth/{w=$2}/pixelHeight/{h=$2}END{if(w&&h)print w,h}')
   [ -n "$s" ] || continue
-  n=$(printf '%s' "$p" | cksum | cut -d' ' -f1)-$(printf '%s' "\${p##*/}" | tr -c 'A-Za-z0-9._-' '_')
-  [ -f "$d/$n" ] || ln -f "$p" "$d/$n" 2>/dev/null || cp "$p" "$d/$n" 2>/dev/null || continue
   printf '%s\\t%s\\t%s\\n' "$p" "$n" "$s"
 done
 true`;
-export async function viewable(list) {
+export async function viewable(list, machine = null) {
   const dir = `${appHome()}/data/chat-attach/view`;
-  const r = await exec("sh", ["-c", VIEW, "view", dir, ...list]).catch(() => null);
+  const r = await exec("sh", ["-c", VIEW, "view", dir, machine ?? "", ...list]).catch(() => null);
   const out = {};
   for (const line of (r?.stdout ?? "").split("\n")) {
     const [p, n, size] = line.split("\t");
