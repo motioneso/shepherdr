@@ -1461,8 +1461,15 @@ def sync_held():
         return None
 
 
+# Run on the other machine: prints "own" (else "plain") when its herdr-artifact is a link or it holds a
+# Shepherdr install, so a copy never replaces that.
+OWN_INSTALL = ('if [ -L "$HOME/.local/bin/herdr-artifact" ] || '
+               '[ -e "$HOME/.config/herdr-app/mods/artifacts/bin/herdr-artifact" ]; then echo own; else echo plain; fi')
+
+
 def remote(machine, argv):
-    """Runs herdr-artifact on the machine that holds the folder, installing it there first."""
+    """Runs herdr-artifact on the machine that holds the folder, installing it there first
+    unless it has its own install."""
     me_ = os.path.realpath(__file__)
     with open(me_, "rb") as f:
         body = f.read()
@@ -1480,6 +1487,15 @@ def remote(machine, argv):
         if held:
             raise Fail(f"herdr-artifact isn't current on {machine}, and copies to other machines wait: {held}. "
                        "Run `shepherdr doctor` once the install is whole.")
+        probe = run(["hc", "exec", "--on", machine, "--", "sh", "-c", OWN_INSTALL])
+        answer = probe.stdout.strip() if probe.returncode == 0 else ""
+        if answer != "plain":
+            # Its own install, or no clear answer: nothing is written, the copy there runs.
+            if answer == "own":
+                os.makedirs(os.path.dirname(mark), exist_ok=True)
+                with open(mark, "w") as f:
+                    f.write(digest)
+            return
         r = subprocess.run(["hc", "file", "write", "--on", machine, target], input=body, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if r.returncode != 0:
             raise Fail(f"Couldn't install herdr-artifact on {machine}: {r.stderr.decode().strip()}")

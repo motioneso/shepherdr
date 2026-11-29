@@ -185,7 +185,7 @@ for l in x["links"]:
         st = "source here"
     elif st == "behind" and os.path.islink(p) and not os.readlink(p).startswith(P(".local/share/herdr")):
         st = "own copy"
-    if x["op"] == "install" and st != "current" and os.path.isfile(t):
+    if x["op"] == "install" and st in ("missing", "behind") and os.path.isfile(t):
         try:
             if os.path.lexists(p) and not os.path.islink(p):
                 os.replace(p, p + ".bak")
