@@ -18,6 +18,45 @@ for p in "$pid" $(kids "$pid"); do
     [ -n "$id" ] || continue
     for f in "$HOME"/.claude/projects/*/"$id".jsonl; do [ -f "$f" ] && { echo "$f"; exit 0; }; done
     echo "pending"; exit 0
+  elif [ "$kind" = agy ]; then
+    if [ -d "/proc/$p/fd" ]; then
+      id=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | sed -n -e 's|.*/\\.gemini/antigravity-cli/conversations/\\([0-9a-fA-F-]*\\)\\.db.*|\\1|p' -e 's|.*/\\.gemini/antigravity-cli/presence/\\([0-9a-fA-F-]*\\)\\.lock$|\\1|p' | head -1)
+    else
+      id=$(lsof -p "$p" -Fn 2>/dev/null | sed -n -e 's|^n.*/\\.gemini/antigravity-cli/conversations/\\([0-9a-fA-F-]*\\)\\.db.*|\\1|p' -e 's|^n.*/\\.gemini/antigravity-cli/presence/\\([0-9a-fA-F-]*\\)\\.lock$|\\1|p' | head -1)
+    fi
+    [ -n "$id" ] || continue
+    for name in transcript_full.jsonl transcript.jsonl; do
+      f="$HOME/.gemini/antigravity-cli/brain/$id/.system_generated/logs/$name"
+      [ -f "$f" ] && { echo "$f"; exit 0; }
+    done
+    echo "pending"; exit 0
+  elif [ "$kind" = opencode ]; then
+    db="$HOME/.local/share/opencode/opencode.db"
+    [ -f "$db" ] || continue
+    j="$HOME/.local/share/opencode/herdr-sessions/$p.json"
+    if [ -f "$j" ]; then
+      id=$(sed -n 's/.*"sessionId":"\\([^"]*\\)".*/\\1/p' "$j")
+      [ -n "$id" ] && { echo "$db#$id"; exit 0; }
+    fi
+    cwd=""
+    if [ -L "/proc/$p/cwd" ]; then
+      cwd=$(readlink "/proc/$p/cwd" 2>/dev/null)
+    else
+      cwd=$(lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+    fi
+    id=$(python3 -c '
+import os, re, sqlite3, subprocess, sys
+db, pid, cwd = sys.argv[1], sys.argv[2], sys.argv[3]
+args = subprocess.run(["ps", "-o", "args=", "-p", pid], capture_output=True, text=True).stdout
+m = re.search(r"(?:--session|-s)(?:=|\\s+)(ses_[A-Za-z0-9_-]+)", args)
+if m:
+    print(m.group(1)); raise SystemExit
+con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+row = con.execute("SELECT id FROM session WHERE directory = ? ORDER BY time_updated DESC LIMIT 1", (cwd,)).fetchone() if cwd else None
+if row: print(row[0])
+' "$db" "$p" "$cwd" 2>/dev/null)
+    [ -n "$id" ] && { echo "$db#$id"; exit 0; }
+    echo "pending"; exit 0
   else
     if [ -d "/proc/$p/fd" ]; then
       f=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | grep '/rollout-.*\\.jsonl$' | head -1)
@@ -42,6 +81,79 @@ true`;
 //   log results <file> <offset>...    the first 64 KB of the lines at those offsets
 export const LOG = String.raw`
 mode="$1"; f="$2"
+case "$f" in
+  *.db#ses_*)
+    shift 2
+    python3 - "$mode" "$f" "$@" <<'PY'
+import json, os, sqlite3, sys
+mode = sys.argv[1]
+db, sid = sys.argv[2].split("#", 1)
+if not os.path.isfile(db):
+    print("missing"); raise SystemExit
+con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+con.execute("PRAGMA busy_timeout=1000")
+if mode == "results":
+    for raw_off in sys.argv[3:]:
+        print("\x1e" + raw_off)
+        row = con.execute("SELECT data FROM part WHERE rowid = ?", (int(raw_off),)).fetchone()
+        if row:
+            d = json.loads(row[0])
+            st = d.get("state") or {}
+            out = st.get("output") or (st.get("metadata") or {}).get("output") or ""
+            print(json.dumps({"content": str(out)[:65000]}))
+    raise SystemExit
+def emit(rows):
+    for rowid, mid, ptc, ptu, pdata, mdata in rows:
+        try:
+            p = json.loads(pdata); m = json.loads(mdata)
+        except Exception:
+            continue
+        if p.get("type") not in ("text", "tool", "reasoning", "step-finish"):
+            continue
+        if p.get("type") == "tool" and isinstance(p.get("state"), dict):
+            st = dict(p["state"])
+            st.pop("output", None)
+            if isinstance(st.get("metadata"), dict):
+                st["metadata"] = {k: v for k, v in st["metadata"].items() if k != "output"}
+            p = dict(p, state=st)
+        rec = {"_opencode": True, "pid": p.get("id") or str(rowid), "mid": mid, "role": m.get("role"),
+               "at": ptc or m.get("time", {}).get("created") or 0,
+               "model": (m.get("model") or {}).get("modelID") or m.get("modelID"),
+               "part": p}
+        print(f"{rowid}\tJ\t{json.dumps(rec, separators=(',', ':'))}")
+if mode == "tail":
+    since = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+    top = con.execute("SELECT COALESCE(MAX(time_updated), 0) FROM part WHERE session_id = ?", (sid,)).fetchone()[0]
+    if top < since:
+        since = 0
+    print(f"T {top} {since} {top}")
+    if top > since:
+        rows = con.execute(
+            "SELECT p.rowid, p.message_id, p.time_created, p.time_updated, p.data, m.data "
+            "FROM part p JOIN message m ON m.id = p.message_id "
+            "WHERE p.session_id = ? AND p.time_updated > ? ORDER BY p.time_created ASC, p.rowid ASC",
+            (sid, since),
+        ).fetchall()
+        emit(rows)
+elif mode == "page":
+    before = int(sys.argv[3]) if len(sys.argv) > 3 else 9999999999999
+    want = int(sys.argv[4]) if len(sys.argv) > 4 else 200
+    rows = con.execute(
+        "SELECT p.rowid, p.message_id, p.time_created, p.time_updated, p.data, m.data "
+        "FROM part p JOIN message m ON m.id = p.message_id "
+        "WHERE p.session_id = ? AND p.time_updated <= ? ORDER BY p.time_created DESC, p.rowid DESC LIMIT ?",
+        (sid, before, want * 4),
+    ).fetchall()
+    rows.reverse()
+    top = rows[-1][3] if rows else 0
+    first = rows[0][3] if rows else 0
+    earlier = con.execute("SELECT 1 FROM part WHERE session_id = ? AND time_updated < ? LIMIT 1", (sid, first)).fetchone() if rows else None
+    print(f"P {first if earlier else 0} {top}")
+    emit(rows)
+PY
+    exit 0
+    ;;
+esac
 [ -f "$f" ] || { echo "missing"; exit 0; }
 s=$(wc -c < "$f" | tr -d ' ')
 X='
@@ -87,6 +199,10 @@ BEGIN { pos = base; first = base; msgs = 0 }
     print off "\tJ\t" line
     next
   }
+  if (index(head, "\"type\":\"GENERIC\"")) {
+    if (!count) print off "\tR\tAGY_DONE"
+    next
+  }
   keep = 0
   if (index(head, "\"isSidechain\":false")) {
     if (index(line, "\"type\":\"user\",\"message\"") || index(line, "\"type\":\"assistant\",\"uuid\"") || (index(line, "\"type\":\"attachment\",\"uuid\"") && index(line, "\"queued_command\""))) keep = 1
@@ -96,9 +212,11 @@ BEGIN { pos = base; first = base; msgs = 0 }
     if (index(head, "\"task_complete\"") || index(head, "\"turn_aborted\"") || index(head, "\"token_count\"")) keep = 1
   } else if (index(head, "\"type\":\"turn_context\"")) {
     keep = 1
+  } else if (index(head, "\"type\":\"USER_INPUT\"") || index(head, "\"type\":\"PLANNER_RESPONSE\"")) {
+    keep = 1
   }
   if (!keep) next
-  if (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\"")) msgs++
+  if (index(line, "\"type\":\"text\"") || index(line, "\"role\":\"user\",\"content\":\"") || index(head, "\"type\":\"message\"") || index(head, "\"type\":\"USER_INPUT\"") || (index(head, "\"type\":\"PLANNER_RESPONSE\"") && index(line, "\"content\":\""))) msgs++
   if (count) next
   gsub(/"data":"[^"]*"/, "\"data\":\"\"", line)
   gsub(/"image_url":"data:[^"]*"/, "\"image_url\":\"\"", line)
@@ -252,10 +370,16 @@ function cleanWords(t) {
   const hc = /^<hc\b([^>]*)>([\s\S]*?)<\/hc>$/.exec(t);
   if (hc) {
     const from = /\bfrom="([^"]*)"/.exec(hc[1])?.[1];
+    const inner = hc[2].trim();
+    // Messages sent by the person from Herdr's chat UI arrive via `hc send` wrapped in
+    // <hc from="<machine>/ppid:<pid>">...</hc>. Unwrap unsigned ones as normal user messages.
+    if (from && /(^|\/)ppid:\d+$/.test(from) && !/^From\s+[^:\n]{1,40}:\s*/.test(inner)) {
+      return inner ? cleanWords(inner) : null;
+    }
     // An artifact's form (mods/artifacts) says which one: "Message from Coverage". Else the
     // whole from= ("t7 herd-12-fix"): the chat names the sender from it (main.js sender()).
     const title = from === "artifact" ? /\btitle="([^"]*)"/.exec(hc[1])?.[1] : null;
-    return from ? { text: hc[2].trim(), from: title || from } : null;
+    return from ? { text: inner, from: title || from } : null;
   }
   // A message that is one tag from end to end was written by a program, not typed.
   if (/^<([a-z][\w-]*)\b[^>]*>[\s\S]*<\/\1>$/.test(t)) return null;
@@ -386,6 +510,66 @@ function codexStep(name, args) {
   if (name === "spawn_agent") return { kind: "agent", line: `Asked a helper: ${clip(a.task ?? a.message ?? a.prompt ?? "", 70)}`, doing: "Starting a helper", spawn: clip(a.task ?? a.message ?? a.prompt ?? "a helper", 60) };
   if (name === "wait_agent") return { kind: "agent", line: "Waited for helpers", doing: "Waiting for helpers", waiting: true };
   return { kind: "tool", line: `Used ${name}`, doing: `Using ${name}` };
+}
+
+function agyArg(v) {
+  if (typeof v !== "string") return v;
+  const s = v.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("{") && s.endsWith("}")) || (s.startsWith("[") && s.endsWith("]"))) {
+    const parsed = parse(s);
+    if (parsed !== null) return parsed;
+  }
+  return v;
+}
+
+function agyStep(name, rawArgs = {}) {
+  const a = {};
+  if (rawArgs && typeof rawArgs === "object") {
+    for (const [k, v] of Object.entries(rawArgs)) a[k] = agyArg(v);
+  }
+  switch (name) {
+    case "read_file": return { kind: "read", line: `Read ${short(a.Path)}`, doing: `Reading ${base(a.Path)}` };
+    case "edit_file": return { kind: "edit", line: `Edited ${short(a.Path)}`, doing: `Editing ${base(a.Path)}` };
+    case "write_file": return { kind: "edit", line: `Wrote ${short(a.Path)}`, doing: `Writing ${base(a.Path)}` };
+    case "run_command": {
+      const cmd = String(a.CommandLine ?? "");
+      const summary = a.toolSummary ? String(a.toolSummary) : "";
+      const line = summary ? `${summary}: ${clip(cmd, 80)}` : `Ran ${clip(cmd, 80)}`;
+      const wait = waitWords(cmd, summary);
+      return { kind: "run", line, doing: wait ?? (summary || `Running ${cmdWords(cmd)}`), waiting: Boolean(wait) };
+    }
+    case "grep_search": return { kind: "search", line: `Searched for “${clip(a.Query, 50)}”`, doing: `Searching for “${clip(a.Query, 40)}”` };
+    case "find_by_name": return { kind: "search", line: `Looked for ${clip(a.Pattern, 60)}`, doing: `Looking for ${clip(a.Pattern, 40)}` };
+    case "search_web": return { kind: "web", line: `Searched the web for “${clip(a.query, 60)}”`, doing: `Searching the web for “${clip(a.query, 40)}”` };
+    case "update_steps": return { kind: "plan", line: "Updated its plan", doing: "Planning" };
+    case "invoke_subagent": return { kind: "agent", line: `Asked a helper: ${clip(a.Role || a.Prompt || "", 70)}`, doing: a.Role ? `Waiting for ${clip(a.Role, 40)}` : "Waiting for a helper", waiting: true };
+    case "call_mcp_tool": return { kind: "tool", line: `Used ${a.ServerName || "mcp"}: ${a.ToolName || "tool"}`, doing: `${String(a.ToolName || "tool").replace(/[_-]+/g, " ")} (${a.ServerName || "mcp"})` };
+    case "ask_question": return null;
+  }
+  return { kind: "tool", line: `Used ${name}`, doing: `Using ${name}` };
+}
+
+function opencodeStep(name, input = {}) {
+  const a = input && typeof input === "object" ? input : {};
+  switch (String(name || "").toLowerCase()) {
+    case "read": return { kind: "read", line: `Read ${short(a.filePath ?? a.file_path ?? a.path)}`, doing: `Reading ${base(a.filePath ?? a.file_path ?? a.path)}` };
+    case "edit": return { kind: "edit", line: `Edited ${short(a.filePath ?? a.file_path ?? a.path)}`, doing: `Editing ${base(a.filePath ?? a.file_path ?? a.path)}` };
+    case "write": return { kind: "edit", line: `Wrote ${short(a.filePath ?? a.file_path ?? a.path)}`, doing: `Writing ${base(a.filePath ?? a.file_path ?? a.path)}` };
+    case "bash": {
+      const cmd = String(a.command ?? "");
+      const desc = a.description ? String(a.description) : "";
+      const line = desc ? `${desc}: ${clip(cmd, 80)}` : `Ran ${clip(cmd, 80)}`;
+      const wait = waitWords(cmd, desc);
+      return { kind: "run", line, doing: wait ?? (desc || `Running ${cmdWords(cmd)}`), waiting: Boolean(wait) };
+    }
+    case "grep": return { kind: "search", line: `Searched for “${clip(a.pattern, 50)}”`, doing: `Searching for “${clip(a.pattern, 40)}”` };
+    case "glob": return { kind: "search", line: `Looked for ${clip(a.pattern, 60)}`, doing: `Looking for ${clip(a.pattern, 40)}` };
+    case "webfetch": return { kind: "web", line: `Opened ${clip(a.url, 80)}`, doing: `Reading ${host(a.url)}` };
+    case "websearch": return { kind: "web", line: `Searched the web for “${clip(a.query, 60)}”`, doing: `Searching the web for “${clip(a.query, 40)}”` };
+    case "task": return { kind: "agent", line: `Asked a helper: ${clip(a.description ?? a.prompt ?? "", 70)}`, doing: a.description ? `Waiting for helper: ${clip(a.description, 50)}` : "Waiting for a helper", waiting: true };
+    case "todowrite": return { kind: "plan", line: "Updated its plan", doing: "Planning" };
+  }
+  return { kind: "tool", line: `Used ${name}`, doing: a.description ? clip(a.description, 60) : `Using ${name}` };
 }
 
 // The conversation in one log, built from LOG's records ({ off, kind, data }) in file order.
@@ -601,6 +785,11 @@ export class Conversation {
   feed(records) {
     for (const r of records) {
       if (r.kind === "R") {
+        if (r.data === "AGY_DONE") {
+          const first = this.open.keys().next().value;
+          if (first) this.done(first, r.off);
+          continue;
+        }
         const ids = r.data.split(" ").filter(Boolean);
         const async = ids.includes("ASYNC");
         const task = ids.find((x) => x.startsWith("TASK="))?.slice(5);
@@ -632,7 +821,7 @@ export class Conversation {
       }
       const l = parse(r.data);
       if (!l || typeof l !== "object") continue;
-      if (this.kind === "codex") this.codex(l, r.off); else this.claude(l, r.off);
+      if (this.kind === "codex") this.codex(l, r.off); else if (this.kind === "agy") this.agy(l, r.off); else if (this.kind === "opencode") this.opencode(l, r.off); else this.claude(l, r.off);
     }
   }
 
@@ -767,6 +956,111 @@ export class Conversation {
       this.waits.clear();
       this.waiting = false;
       this.doing = null;
+    }
+  }
+
+  agy(l, off) {
+    const at = time(l.created_at);
+    if (l.type === "USER_INPUT" && l.source === "USER_EXPLICIT") {
+      let raw = String(l.content ?? "");
+      const req = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(raw);
+      if (req) raw = req[1];
+      else raw = raw.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "").trim();
+      const u = cleanUser(raw);
+      if (u) this.user(`u${off}`, { ...u, at });
+      return;
+    }
+    if (l.type === "PLANNER_RESPONSE") {
+      if (l.model) {
+        const used = (l.input_tokens ?? 0) + (l.cache_read_tokens ?? 0) + (l.output_tokens ?? 0);
+        this.meta = { ...this.meta, model: l.model, used: used || this.meta.used, at };
+      }
+      const calls = Array.isArray(l.tool_calls) ? l.tool_calls : [];
+      if (l.thinking && !calls.length && !l.content && !this.open.size) this.doing = "Thinking";
+      if (l.content) {
+        const words = this.agentText(l.content);
+        if (words) this.push({ kind: "agent", id: `a${off}`, text: words, at });
+      }
+      for (let i = 0; i < calls.length; i++) {
+        const c = calls[i];
+        if (!c || typeof c !== "object") continue;
+        const cid = `agy-${l.step_index ?? off}-${i}`;
+        if (c.name === "ask_question") {
+          const qs = agyArg(c.args?.questions);
+          const text = (Array.isArray(qs) ? qs : []).map((q) => q?.question).filter(Boolean).join("\n\n");
+          if (text) this.asked(cid, { kind: "ask", id: `q${off}-${i}`, text });
+          this.open.set(cid, "Asking you something");
+          this.doing = "Asking you something";
+          continue;
+        }
+        const st = agyStep(String(c.name ?? "tool"), c.args ?? {});
+        if (st) st.at = at || Date.now();
+        this.step(cid, off, st);
+        if (c.name === "run_command" && ARTIFACT.test(String(agyArg(c.args?.CommandLine) ?? ""))) {
+          this.push({ kind: "artifact", id: `art${off}-${i}`, at });
+        }
+      }
+      if (!calls.length && l.content) {
+        this.open.clear();
+        this.waits.clear();
+        this.waiting = false;
+        this.doing = null;
+      }
+    }
+  }
+
+  opencode(l, off) {
+    const p = l.part;
+    if (!p || typeof p !== "object") return;
+    const at = Number(l.at) || 0;
+    const pid = String(l.pid ?? off);
+    if (l.role === "user") {
+      if (p.type !== "text" || typeof p.text !== "string") return;
+      if (this.replies.has(`u:${pid}`)) return;
+      const u = cleanUser(p.text);
+      if (u) {
+        this.replies.set(`u:${pid}`, true);
+        this.user(`u${off}`, { ...u, at });
+      }
+      return;
+    }
+    if (l.model) this.meta = { ...this.meta, model: l.model, at };
+    if (p.type === "reasoning") {
+      if (!this.open.size) this.doing = "Thinking";
+    } else if (p.type === "text" && typeof p.text === "string") {
+      const words = this.agentText(p.text);
+      if (!words) return;
+      const prev = this.replies.get(`a:${pid}`);
+      if (prev) {
+        prev.text = words;
+      } else {
+        const item = { kind: "agent", id: `a${off}`, text: words, at };
+        this.replies.set(`a:${pid}`, item);
+        if (this.replies.size > 60) this.replies.delete(this.replies.keys().next().value);
+        this.push(item);
+      }
+    } else if (p.type === "tool") {
+      const cid = String(p.callID ?? pid);
+      const st = p.state ?? {};
+      if (!this.calls.has(cid)) {
+        const step = opencodeStep(p.tool, st.input);
+        if (step) step.at = at || Date.now();
+        this.step(cid, off, step);
+        if (String(p.tool).toLowerCase() === "bash" && ARTIFACT.test(String(st.input?.command ?? ""))) {
+          this.push({ kind: "artifact", id: `art${off}`, at });
+        }
+      }
+      if (st.status === "completed" || st.status === "error") this.done(cid, off);
+    } else if (p.type === "step-finish") {
+      const tok = p.tokens ?? {};
+      const used = tok.total ?? ((tok.input ?? 0) + (tok.output ?? 0) + (tok.cache?.read ?? 0));
+      if (used) this.meta = { ...this.meta, used, at };
+      if (p.reason === "stop") {
+        this.open.clear();
+        this.waits.clear();
+        this.waiting = false;
+        this.doing = null;
+      }
     }
   }
 }
