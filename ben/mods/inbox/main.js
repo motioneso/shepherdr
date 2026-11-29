@@ -1,0 +1,189 @@
+// Inbox: cards agents post for the person (a question that blocks work, or an answer to something
+// asked for). Cards live on the machine the agent runs on (herdr-inbox). This panel lists them,
+// shows one in full, and sends the reply into the posting agent's chat as "Re: <task or title> - <reply>".
+// All host calls run in timers or click handlers. A draw only reads fields and spaces() once.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
+import { spaces, agents, exec, hc, theme, shared, setShared } from "herdr";
+import { button, plainError, TEXT, RADIUS } from "./ui.js";
+import { openCards, doneCards, badgeCount, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify } from "./cards.js";
+
+const ICON = "mods/inbox/inbox.svg";
+const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
+const CLI = ["-c", 'exec "$HOME/.local/bin/herdr-inbox" "$@"', "x"];
+const KEY = (m) => m ?? "";
+
+const ago = (ms) => {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return "just now";
+  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
+};
+
+const KIND = { question: "Question", answer: "Answer" };
+
+export default class Inbox extends View {
+  init(_props, cx) {
+    this.lists = new Map();     // machine key -> last good cards
+    this.down = new Set();      // machine keys that failed their last load
+    this.machines = [];         // distinct remote machines of the open spaces
+    this.openId = null;         // card shown in full
+    this.showDone = false;
+    this.note = null;           // message under the reply box
+    this.sending = false;
+    this.gen = 0;               // bumps when a card is closed here, to drop older in-flight loads
+    this.box = InputState.new({ placeholder: "Your reply" });
+    this.box.on("change", (_e, cx) => cx.notify());
+    // One load at a time, so a slow machine cannot stack calls or return an old list over a new one.
+    this.load = skipWhileRunning(this.load.bind(this));
+    cx.timer.every(4000, (cx) => cx.spawn(async (cx) => this.load(cx)));
+    cx.timer.every(60000, (cx) => cx.notify());
+    cx.spawn(async (cx) => this.load(cx));
+  }
+
+  async run(machine, args) {
+    const r = await exec("sh", [...CLI, ...args], { on: machine ?? undefined });
+    if (r.code !== 0) throw new Error(r.stderr?.trim() || `exit ${r.code}`);
+    return r.stdout;
+  }
+
+  // The list of machines to read, from spaces(). The Mac itself (no machine) is skipped for now.
+  async load(cx) {
+    const gen = this.gen;
+    const seen = new Set(spaces().map((s) => s.machine).filter(Boolean));
+    this.machines = [...seen];
+    await Promise.all(this.machines.map(async (m) => {
+      try {
+        const out = JSON.parse(await this.run(m, ["list", "--state", "all", "--json"]));
+        // A list read before a card was closed here is older than what is on screen.
+        if (gen === this.gen) this.lists.set(KEY(m), out.cards ?? []);
+        this.down.delete(KEY(m));
+      } catch {
+        this.down.add(KEY(m));
+      }
+    }));
+    cx.notify();
+  }
+
+  close(card, reply) {
+    this.gen++;
+    const list = this.lists.get(KEY(card.machine)) ?? [];
+    this.lists.set(KEY(card.machine), list.map((c) => (c.id === card.id ? { ...c, state: "done", reply, answered_at: Date.now() } : c)));
+    this.publish();
+  }
+
+  all() {
+    const out = [];
+    for (const m of this.machines) for (const c of this.lists.get(KEY(m)) ?? []) out.push({ ...c, machine: m });
+    return out;
+  }
+
+  publish() {
+    const n = badgeCount(this.all());
+    if (shared("inbox.open") !== n) setShared("inbox.open", n);
+  }
+
+  send(card, text, cx) {
+    text = String(text).trim();
+    if (!text || this.sending) return;
+    const addr = addressOf(card.machine, card);
+    this.sending = true;
+    this.note = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      // The posting agent first; if it has ended, the space's Assistant, else the first agent in that tab.
+      const line = replyLine(card, text);
+      let sentTo = null;
+      try {
+        if (addr && (await hc(["send", addr, line])).code === 0) sentTo = addr;
+      } catch {}
+      if (!sentTo) {
+        const alt = fallbackTarget(agents(), card.machine, card);
+        try {
+          if (alt && (await hc(["send", alt, line])).code === 0) sentTo = alt;
+        } catch {}
+      }
+      if (!sentTo) {
+        this.note = GONE;
+        this.sending = false;
+        cx.notify();
+        return;
+      }
+      try {
+        await this.run(card.machine, doneArgs(card, text));
+        this.close(card, text);
+        this.box.set_value("");
+        this.openId = null;
+        await this.load(cx);
+      } catch (e) {
+        this.note = `Sent, but the card did not close. ${plainError(e)}`.trim();
+      }
+      this.sending = false;
+      cx.notify();
+    });
+  }
+
+  dismiss(card, cx) {
+    cx.spawn(async (cx) => {
+      try { await this.run(card.machine, doneArgs(card, "")); this.close(card, ""); this.openId = null; cx.notify(); }
+      catch (e) { this.note = `Couldn't dismiss it. ${plainError(e)}`.trim(); cx.notify(); }
+    });
+  }
+
+  render(cx) {
+    const t = theme();
+    const cards = this.all();
+    const card = this.openId && cards.find((c) => c.id === this.openId);
+    const body = card ? this.detail(card, t) : this.list(cards, t);
+    return v_flex().id("inbox").size_full().min_h(0).rounded(RADIUS.card).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(TEXT.body)
+      .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
+        .when(Boolean(card), (el) => el.child(button("inbox-back", "‹ Inbox", { kind: "plain", onClick: () => { this.openId = null; this.note = null; } })))
+        .child(div().font_semibold().child(card ? card.title : "Inbox")))
+      .child(body);
+  }
+
+  list(cards, t) {
+    const open = openCards(cards);
+    const done = doneCards(cards);
+    const down = this.machines.filter((m) => this.down.has(KEY(m)));
+    return v_flex().id("inbox-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
+      .children(down.map((m) => div().m(6).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted)
+        .child(`Can't reach ${m}. Showing what it last sent.`)))
+      .when(!open.length, (el) => el.child(v_flex().px(18).py(28).gap(6).items_center()
+        .child(svg(ICON).size(16).flex_none().text_color(t.dim))
+        .child(div().pt(4).font_medium().child("Nothing waiting on you."))
+        .child(div().max_w(250).text_center().text_size(TEXT.label).text_color(t.muted).child("Questions and answers from agents show here."))))
+      .children(open.map((c) => this.row(c, t)))
+      .when(done.length > 0, (el) => el.child(button("inbox-done-toggle", `${this.showDone ? "▾" : "▸"} Done (${done.length})`, { kind: "plain", onClick: () => { this.showDone = !this.showDone; } })))
+      .when(this.showDone, (el) => el.children(done.map((c) => this.row(c, t, true))));
+  }
+
+  row(c, t, isDone = false) {
+    return v_flex().id(`inbox-${c.id}`).px(10).py(8).gap(2).rounded(RADIUS.card).cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.openId = c.id; this.note = null; this.box.set_value(""); cx.notify(); })
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_none().text_size(TEXT.id).text_color(isDone ? t.dim : t.accent).font_medium().child(KIND[c.kind] ?? c.kind))
+        .child(div().flex_1().min_w(0).truncate().font_medium().text_color(isDone ? t.muted : t.foreground).child(c.title))
+        .child(div().flex_none().text_size(TEXT.id).text_color(t.dim).child(ago(isDone ? c.answered_at : c.created))))
+      .when(Boolean(c.task), (el) => el.child(div().text_size(TEXT.label).text_color(t.dim).child(c.task)));
+  }
+
+  detail(c, t) {
+    const isOpen = c.state === "open";
+    return v_flex().id("inbox-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
+      .child(div().text_size(TEXT.label).text_color(t.dim).child(`${KIND[c.kind] ?? c.kind}${c.task ? ` · ${c.task}` : ""} · ${ago(c.created)}`))
+      // The card's own full text, never a summary: markdown with clickable links and selectable text.
+      .child(div().text_size(TEXT.body).text_color(t.foreground)
+        .child(TextView.markdown(`inbox-body-${c.id}`, linkify(c.body) || " ").selectable(true)))
+      .when(isOpen && c.options?.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap()
+        .children(c.options.map((o, i) => button(`inbox-opt-${i}`, o, { kind: "secondary", disabled: this.sending, onClick: (_e, cx) => this.send(c, o, cx) })))))
+      .when(isOpen, (el) => el.child(v_flex().gap(8)
+        .child(div().p(8).rounded(8).border_1().border_color(t.input).child(Input.new(this.box).w_full().text_size(13).text_color(t.foreground)))
+        .child(h_flex().gap(8)
+          .child(button("inbox-send", this.sending ? "Sending…" : "Send", { kind: "primary", disabled: this.sending, onClick: (_e, cx) => this.send(c, this.box.value(), cx) }))
+          .child(button("inbox-dismiss", "Dismiss", { kind: "plain", onClick: (_e, cx) => this.dismiss(c, cx) })))))
+      .when(Boolean(this.note), (el) => el.child(div().p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(this.note)))
+      .when(!isOpen, (el) => el.child(div().text_size(TEXT.label).text_color(t.muted)
+        .child(TextView.markdown(`inbox-reply-${c.id}`, c.reply ? `You answered: ${linkify(c.reply)}` : "Dismissed.").selectable(true))));
+  }
+}

@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""herdr-inbox: cards that agents post for the person to answer or read.
+
+One JSON file per card in $HERDR_INBOX_DIR (default ~/.herdr/inbox/cards).
+"""
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+
+
+def store():
+    d = os.environ.get("HERDR_INBOX_DIR") or os.path.expanduser("~/.herdr/inbox/cards")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def path_of(card_id):
+    return os.path.join(store(), f"{card_id}.json")
+
+
+def write(card):
+    final = path_of(card["id"])
+    tmp = f"{final}.tmp.{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(card, f)
+    os.replace(tmp, final)
+
+
+def read_all():
+    cards = []
+    for name in os.listdir(store()):
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(store(), name)) as f:
+                cards.append(json.load(f))
+        except (OSError, ValueError):
+            continue
+    return cards
+
+
+def place():
+    """The space and tab of the posting terminal, so a reply can find a home if the agent ends."""
+    term = os.environ.get("HC_TERMINAL_ID", "")
+    if not term:
+        return "", ""
+    try:
+        out = subprocess.run(["hc", "get", term, "--json"], capture_output=True, text=True, timeout=5)
+        labels = json.loads(out.stdout).get("labels", {})
+        return labels.get("herdr.space", ""), labels.get("herdr.tab", "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "", ""
+
+
+def cmd_post(a):
+    body = a.body
+    if a.body_file is not None:
+        body = sys.stdin.read() if a.body_file == "-" else open(a.body_file).read()
+    if not (a.title or "").strip():
+        print("herdr-inbox: the title is empty", file=sys.stderr)
+        return 2
+    if not (body or "").strip():
+        print("herdr-inbox: the body is empty", file=sys.stderr)
+        return 2
+    space, tab = place()
+    now = time.time()
+    while True:
+        card_id = time.strftime("c-%Y%m%d-%H%M%S-", time.localtime(now)) + secrets.token_hex(2)
+        if not os.path.exists(path_of(card_id)):
+            break
+    write({
+        "id": card_id, "kind": a.kind, "title": a.title.strip(), "body": body,
+        "terminal": os.environ.get("HC_TERMINAL_ID", ""), "task": a.task or "",
+        "options": a.option or [], "created": int(now * 1000), "state": "open",
+        "reply": "", "answered_at": 0, "space": space, "tab": tab,
+    })
+    print(card_id)
+    return 0
+
+
+def cmd_list(a):
+    cards = [c for c in read_all() if a.state == "all" or c.get("state") == a.state]
+    cards.sort(key=lambda c: c.get("created", 0), reverse=True)
+    print(json.dumps({"cards": cards}))
+    return 0
+
+
+def cmd_done(a):
+    try:
+        with open(path_of(a.id)) as f:
+            card = json.load(f)
+    except (OSError, ValueError):
+        print(f"herdr-inbox: no card {a.id}", file=sys.stderr)
+        return 1
+    card.update(state="done", reply=a.reply or "", answered_at=int(time.time() * 1000))
+    write(card)
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="herdr-inbox")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    post = sub.add_parser("post")
+    post.add_argument("--kind", choices=["question", "answer"], required=True)
+    post.add_argument("--title", required=True)
+    post.add_argument("--body")
+    post.add_argument("--body-file")
+    post.add_argument("--task")
+    post.add_argument("--option", action="append")
+    post.set_defaults(fn=cmd_post)
+    ls = sub.add_parser("list")
+    ls.add_argument("--state", choices=["open", "done", "all"], default="open")
+    ls.add_argument("--json", action="store_true")
+    ls.set_defaults(fn=cmd_list)
+    done = sub.add_parser("done")
+    done.add_argument("id")
+    done.add_argument("--reply")
+    done.set_defaults(fn=cmd_done)
+    a = p.parse_args()
+    sys.exit(a.fn(a))
+
+
+if __name__ == "__main__":
+    main()

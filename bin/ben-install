@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""ben-install: puts this fork on a machine, so nobody hand-copies files.
+
+Runs the repo's own installer (mods, core, lib, helpers, backups, recorded hashes), then adds
+what that installer does not know about.
+
+  - mods/tasks is also installed as mods/tasks-here (the layout uses both names)
+  - ben/mods/*      extra mods (inbox)
+  - ben/layouts/*   layouts, written only when absent, or with --layouts
+  - ben/bin/*       helper commands for ~/.local/bin, only with --helpers
+  - --task-zip      mods/tasks/bin/herdr-task becomes one zipapp (#!/usr/bin/env python3 first line)
+
+  bin/ben-install --dry-run              show the plan, change nothing
+  bin/ben-install --root DIR --dry-run   the same against a scratch folder
+  bin/ben-install                        install under $HOME
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+APP = ".config/herdr-app"
+SKIP = {"__pycache__", ".DS_Store"}
+
+
+def files(top):
+    for d, dirs, names in os.walk(top):
+        dirs[:] = sorted(x for x in dirs if x not in SKIP)
+        for n in sorted(names):
+            if n not in SKIP and not n.endswith((".pyc", ".bak", ".orig")):
+                yield os.path.join(d, n)
+
+
+def same(a, b):
+    try:
+        with open(a, "rb") as x, open(b, "rb") as y:
+            return x.read() == y.read()
+    except OSError:
+        return False
+
+
+def put(src, dest, dry, log):
+    if same(src, dest):
+        return
+    log.append(("update" if os.path.exists(dest) else "new", dest))
+    if dry:
+        return
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.copy2(src, dest)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", help="install under this folder instead of $HOME")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--layouts", action="store_true", help="overwrite layouts that already exist")
+    ap.add_argument("--helpers", action="store_true", help="install ben/bin/* into .local/bin")
+    ap.add_argument("--task-zip", action="store_true", help="make herdr-task one zipapp file")
+    ap.add_argument("--no-repo-install", action="store_true", help="skip the repo's own installer (extras only)")
+    a = ap.parse_args()
+    root = os.path.abspath(a.root) if a.root else os.path.expanduser("~")
+    app = os.path.join(root, APP)
+
+    if not a.no_repo_install:
+        cmd = [sys.executable, os.path.join(HERE, "bin", "shepherdr"), "install", "--yes", "--adopt", "--no-hooks", "--root", root]
+        if a.dry_run:
+            cmd.append("--dry-run")
+        if subprocess.run(cmd).returncode:
+            sys.exit("the repo installer failed; nothing else was done")
+
+    log = []
+    # tasks-here: a second copy of the tasks mod, with its own mod.json (no panel of its own).
+    src = os.path.join(HERE, "mods", "tasks")
+    for f in files(src):
+        rel = os.path.relpath(f, src)
+        if rel != "mod.json":
+            put(f, os.path.join(app, "mods", "tasks-here", rel), a.dry_run, log)
+    mj = os.path.join(app, "mods", "tasks-here", "mod.json")
+    want = b'{ "place": "none" }\n'
+    if not os.path.exists(mj) or open(mj, "rb").read() != want:
+        log.append(("update" if os.path.exists(mj) else "new", mj))
+        if not a.dry_run:
+            os.makedirs(os.path.dirname(mj), exist_ok=True)
+            open(mj, "wb").write(want)
+
+    extra = os.path.join(HERE, "ben", "mods")
+    for m in sorted(os.listdir(extra)) if os.path.isdir(extra) else []:
+        for f in files(os.path.join(extra, m)):
+            put(f, os.path.join(app, "mods", m, os.path.relpath(f, os.path.join(extra, m))), a.dry_run, log)
+
+    lay = os.path.join(HERE, "ben", "layouts")
+    for n in sorted(os.listdir(lay)) if os.path.isdir(lay) else []:
+        dest = os.path.join(app, "layouts", n)
+        if os.path.exists(dest) and not a.layouts:
+            if not same(os.path.join(lay, n), dest):
+                log.append(("kept", dest + "  (differs; --layouts replaces it)"))
+            continue
+        put(os.path.join(lay, n), dest, a.dry_run, log)
+
+    if a.helpers:
+        hb = os.path.join(HERE, "ben", "bin")
+        for n in sorted(os.listdir(hb)) if os.path.isdir(hb) else []:
+            dest = os.path.join(root, ".local", "bin", n)
+            put(os.path.join(hb, n), dest, a.dry_run, log)
+            if not a.dry_run:
+                os.chmod(dest, 0o755)
+
+    if a.task_zip:
+        sys.path.insert(0, os.path.join(HERE, "mods", "tasks", "bin"))
+        from herdr_task.base import bundle
+        data = bundle()
+        for m in ("tasks", "tasks-here"):
+            dest = os.path.join(app, "mods", m, "bin", "herdr-task")
+            try:
+                cur = open(dest, "rb").read()
+            except OSError:
+                cur = None
+            if cur != data:
+                log.append(("update" if cur is not None else "new", dest + "  (zipapp)"))
+                if not a.dry_run:
+                    pkg = os.path.join(os.path.dirname(dest), "herdr_task")
+                    shutil.rmtree(pkg, ignore_errors=True)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    tmp = dest + ".tmp"
+                    with open(tmp, "wb") as f:
+                        f.write(data)
+                    os.chmod(tmp, 0o755)
+                    os.replace(tmp, dest)
+
+    for how, path in log:
+        print(f"{'would ' if a.dry_run else ''}{how}: {path}")
+    print(f"{len(log)} extra change(s) {'planned' if a.dry_run else 'made'} under {root}")
+
+
+main()
