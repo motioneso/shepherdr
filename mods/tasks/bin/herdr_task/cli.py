@@ -12,7 +12,7 @@ from .base import bundle, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
 from .commands import (
-    cmd_accept, cmd_add, cmd_alert, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_ready,
+    cmd_accept, cmd_add, cmd_alert, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_order, cmd_ready,
     cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state, cmd_status,
     cmd_switch, cmd_unarchive, cmd_where,
 )
@@ -167,6 +167,7 @@ def main():
     c.add_argument("--after", help="start only once these tasks are done: 3,5; another folder's by its id (WEB-2), another "
                                    "machine's with the machine first (vm-b:HAT-12)")
     c.add_argument("--space", help="the space it's for, whose settings it takes (default: yours)")
+    c.add_argument("--order", type=int, metavar="N", help="its place in To do: 1 is the top (default: after the ordered tasks)")
     c = cmd("show", cmd_show, "one task")
     c.add_argument("--evidence", action="store_true", help="with what its Accept card shows: commits, changed files, checks and its proof")
     c = cmd("start", cmd_start, "start a task's agent (no tab: an hc child of the space's coordinator)")
@@ -214,6 +215,15 @@ def main():
     g = c.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true")
     g.add_argument("--worktree", action="store_true")
+    c.add_argument("--order", type=int, metavar="N", help="move it to place N in To do (1 is the top)")
+    c = cmd("order", cmd_order, "set a To do task's place in the To do list: order HAT-4 2, or --first, --last, --before HAT-3, --after HAT-3, --clear")
+    c.add_argument("position", nargs="?", type=int, help="its place, 1 is the top (past the end: last)")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--first", action="store_true", help="the top of To do")
+    g.add_argument("--last", action="store_true", help="the bottom of To do")
+    g.add_argument("--before", metavar="ID", help="just above this To do task")
+    g.add_argument("--after", metavar="ID", help="just below this To do task")
+    g.add_argument("--clear", action="store_true", help="no place of its own: after the ordered tasks")
     cmd("rm", cmd_rm, "remove a task")
     c = cmd("config", cmd_config, "this folder's settings", id=False)
     c.add_argument("--prefix", help="task ids' prefix, 2 to 5 letters (HAT -> HAT-4); unique on this machine")
