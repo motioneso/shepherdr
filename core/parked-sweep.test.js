@@ -8,7 +8,7 @@ const source = readFileSync(new URL("../lib/parked.js", import.meta.url), "utf8"
   .replace(/^import[\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 
 function sweeper({ panes = [], terminals = [], machines = [{ name: null, layout: "ready" }] } = {}) {
-  const w = { panes, terminals, machines, kills: [], windowKills: [], toasts: [], logged: [], keeps: [] };
+  const w = { panes, terminals, machines, kills: [], windowKills: [], toasts: [], logged: [], keeps: [], killFails: 0 };
   const deps = {
     focused: () => null, shared: () => ({}), machines: () => w.machines, spaces: () => [],
     panes: () => w.panes, terminals: () => w.terminals, appHome: () => "/nonexistent",
@@ -18,6 +18,7 @@ function sweeper({ panes = [], terminals = [], machines = [{ name: null, layout:
     hc: async (args) => {
       if (args[0] === "kill") {
         w.kills.push(args[1]);
+        if (w.killFails > 0) { w.killFails--; return { code: 1, stdout: "" }; }
         const k = w.terminals.find((t) => t.address === args[1]);
         if (k) k.state = "finished";
       }
@@ -35,6 +36,7 @@ const coord = (address, chat) => agent(address, chat, { labels: { "herdr.role": 
 const chatPane = (pane, tab = "tb1") => ({ pane, terminal: null, mod: "chat", tab });
 const rawPane = (pane, terminal, tab = "tb1") => ({ pane, terminal, tab });
 const ticks = (s, n, at = 0) => { for (let i = 0; i < n; i++) s.sweep(at + i * 5000); };
+const flush = () => new Promise((r) => setImmediate(r));
 
 test("stop 1: a window switching to this layout ends nobody whose chat it never saw", () => {
   // 09:51: Ranger's Coordinator showed in chat pane p85f9bd, but its label named an older pane;
@@ -68,7 +70,7 @@ test("a label in the Mac's naming finds its chat pane in the server's own window
   assert.deepEqual(s.w.kills, ["t300"], "seen through the stripped form, then closed: it ends");
 });
 
-test("an agent whose chat tab the person closes still ends, through the core's kill", () => {
+test("an agent whose chat tab the person closes still ends, through the core's kill", async () => {
   const s = sweeper({ panes: [chatPane("p1")], terminals: [agent("t301", "p1")] });
   ticks(s, 2);
   assert.deepEqual(s.w.kills, []);
@@ -78,23 +80,34 @@ test("an agent whose chat tab the person closes still ends, through the core's k
   s.sweep(15000);
   assert.deepEqual(s.w.kills, ["t301"]);
   assert.deepEqual(s.w.windowKills, [], "never the window's terminal.kill, which ends every sub-agent too");
+  await flush();
   assert.equal(s.w.logged.length, 1);
 });
 
-test("a Coordinator or an agent with live sub-agents never ends here, and says so", () => {
-  const s = sweeper({
-    panes: [chatPane("p1"), chatPane("p2")],
-    terminals: [coord("t310", "p1"), agent("t311", "p2"), { address: "t312", state: "live", labels: {}, parent: "t311" }],
-  });
+test("a Coordinator never ends here, and says so once", () => {
+  const s = sweeper({ panes: [chatPane("p1")], terminals: [coord("t310", "p1")] });
   ticks(s, 2);
   s.w.panes = [];
-  ticks(s, 4, 10000);
+  ticks(s, 8, 10000);
   assert.deepEqual(s.w.kills, []);
-  assert.equal(s.w.toasts.length, 2);
-  assert.equal(s.w.logged.length, 2);
+  assert.deepEqual(s.w.toasts, ["Kept an agent whose chat closed"]);
+  assert.equal(s.w.logged.length, 1);
 });
 
-test("past the limit in a minute it stops ending agents, toasts once, then ends again later", () => {
+test("an agent with live sub-agents is kept until they finish, then ends", () => {
+  const child = { address: "t312", state: "live", labels: {}, parent: "t311" };
+  const s = sweeper({ panes: [chatPane("p2")], terminals: [agent("t311", "p2"), child] });
+  ticks(s, 2);
+  s.w.panes = [];
+  ticks(s, 6, 10000);
+  assert.deepEqual(s.w.kills, []);
+  assert.deepEqual(s.w.toasts, ["Kept an agent whose chat closed"], "one toast, not one per sweep");
+  child.state = "finished";
+  ticks(s, 1, 40000);
+  assert.deepEqual(s.w.kills, ["t311"]);
+});
+
+test("past the limit in a minute the rest are left running, with one toast", async () => {
   const n = 5;
   const s = sweeper({
     panes: Array.from({ length: n }, (_, i) => chatPane(`p${i}`)),
@@ -103,12 +116,33 @@ test("past the limit in a minute it stops ending agents, toasts once, then ends 
   ticks(s, 2);
   s.w.panes = [];
   ticks(s, 2, 10000);
+  await flush();
   assert.equal(s.w.kills.length, s.KILL_LIMIT);
   assert.deepEqual(s.w.toasts, ["Stopped ending agents"]);
   assert.equal(s.w.logged.length, n, "every end and every refusal is logged");
-  // The refused ones were seen go: they are not ended later by surprise.
+
+  // A burst is treated as a fault: the refused are not ended later, one at a time.
   ticks(s, 4, 10000 + s.KILL_WINDOW);
   assert.equal(s.w.kills.length, s.KILL_LIMIT);
+
+  // A chat closed after the minute ends as usual.
+  s.w.terminals.push(agent("t329", "p9"));
+  s.w.panes = [chatPane("p9")];
+  s.sweep(100000);
+  s.w.panes = [];
+  ticks(s, 2, 105000);
+  assert.equal(s.w.kills.at(-1), "t329");
+});
+
+test("a kill that fails is reported once and tried again", async () => {
+  const s = sweeper({ panes: [chatPane("p1")], terminals: [agent("t350", "p1")] });
+  s.w.killFails = 2;
+  ticks(s, 2);
+  s.w.panes = [];
+  for (let i = 0; i < 8; i++) { s.sweep(10000 + i * 5000); await flush(); }
+  assert.deepEqual(s.w.kills, ["t350", "t350", "t350"]);
+  assert.deepEqual(s.w.toasts, ["Could not end an agent whose chat closed"]);
+  assert.equal(s.w.terminals[0].state, "finished");
 });
 
 test("Coordinators with no chat link (restarted by hand) are left alone", () => {
@@ -137,4 +171,12 @@ test("a machine whose layout has not loaded is never judged", () => {
 test("pane-chat's End agent uses the core's kill, never the window's", () => {
   const src = readFileSync(new URL("../mods/pane-chat/main.js", import.meta.url), "utf8");
   assert.doesNotMatch(src, /run\("terminal\.kill"/);
+});
+
+test("an agent on another machine ends through the core's kill with its machine address", () => {
+  const s = sweeper({ machines: [{ name: null, layout: "ready" }, { name: "vm", layout: "ready" }], panes: [chatPane("vm/p3")], terminals: [agent("vm/t360", "p3")] });
+  ticks(s, 2);
+  s.w.panes = [];
+  ticks(s, 2, 10000);
+  assert.deepEqual(s.w.kills, ["vm/t360"]);
 });
