@@ -107,20 +107,20 @@ function note(title, body, loud) {
 
 // The core's kill, never the window's terminal.kill: that one also ends every sub-agent
 // without a pane, even those started with --outlive-parent. A failed kill is retried.
-async function end(address, machine, at) {
+async function end(address, machine) {
   let code;
   try { code = (await hc(["kill", address])).code; } catch { code = -1; }
+
+  // A failed kill keeps its slot under KILL_LIMIT: a timeout may still have ended the agent.
   if (code !== 0) {
-    note("Could not end an agent whose chat closed", `${address}: hc kill exited ${code}. It will be tried again.`, !failed.has(address));
+    if (!failed.has(address)) note("Could not end an agent whose chat closed", `${address}: hc kill exited ${code}. It will be tried again.`, true);
     failed.add(address);
     seen.add(address);
-    const i = ends.indexOf(at);
-    if (i >= 0) ends.splice(i, 1);
     return;
   }
   failed.delete(address);
   note("Ended an agent whose chat closed", address, false);
-  if (!machine) exec("sh", ["-c", 'rm -f "$1/open/$2" "$1/req/$2".*.json "$1/ans/$2".*.json', "x", `${appHome()}/data/chat-asks`, address]);
+  if (!machine) exec("sh", ["-c", 'rm -f "$1/open/$2" "$1/req/$2".*.json "$1/ans/$2".*.json', "x", `${appHome()}/data/chat-asks`, address]).catch(() => {});
 }
 
 export function sweep(now = Date.now()) {
@@ -166,10 +166,13 @@ export function sweep(now = Date.now()) {
     if (ends.length >= KILL_LIMIT) {
       note("Stopped ending agents", `More than ${KILL_LIMIT} chats closed within a minute, so ${k.address} was left running. End it by hand if it should stop. See ${LOG}.`, now - refusedAt > KILL_WINDOW);
       refusedAt = now;
+
+      // One that failed before is a retry, not part of a burst: tried again after the window.
+      if (failed.has(k.address)) seen.add(k.address);
       continue;
     }
     ends.push(now);
-    end(k.address, machine, now);
+    end(k.address, machine).catch(() => {});
   }
   for (const a of [...held]) if (!live.has(a)) held.delete(a);
   for (const a of [...failed]) if (!live.has(a)) failed.delete(a);

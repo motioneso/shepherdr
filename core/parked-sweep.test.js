@@ -134,14 +134,16 @@ test("past the limit in a minute the rest are left running, with one toast", asy
   assert.equal(s.w.kills.at(-1), "t329");
 });
 
-test("a kill that fails is reported once and tried again", async () => {
+test("a kill that fails is reported once, keeps its slot, and is tried again", async () => {
   const s = sweeper({ panes: [chatPane("p1")], terminals: [agent("t350", "p1")] });
   s.w.killFails = 2;
   ticks(s, 2);
   s.w.panes = [];
-  for (let i = 0; i < 8; i++) { s.sweep(10000 + i * 5000); await flush(); }
-  assert.deepEqual(s.w.kills, ["t350", "t350", "t350"]);
-  assert.deepEqual(s.w.toasts, ["Could not end an agent whose chat closed"]);
+  for (let i = 0; i < 6; i++) { s.sweep(10000 + i * 5000); await flush(); }
+  assert.deepEqual(s.w.kills, ["t350", "t350"], "two failed tries fill the cap for the minute");
+  for (let i = 0; i < 14; i++) { s.sweep(40000 + i * 5000); await flush(); }
+  assert.deepEqual(s.w.kills, ["t350", "t350", "t350"], "tried again once the minute has passed");
+  assert.equal(s.w.toasts.filter((t) => t === "Could not end an agent whose chat closed").length, 1);
   assert.equal(s.w.terminals[0].state, "finished");
 });
 
