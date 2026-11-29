@@ -86,7 +86,7 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
-// A space's name (or its number on the rail): bold and bright while its Assistant has something
+// A space's name (or its number on the rail): bold and bright while its Coordinator has something
 // new (unread.js), as Slack's unread channels. A hidden bold copy holds the width either way, so
 // nothing beside it moves when it turns bold.
 function nameText(text, fresh, color, t) {
@@ -119,7 +119,7 @@ export default class Spaces extends View {
     this.pressed = null; // the space being dragged (its id)
     this.over = null; // where it would land: "space:<id>", "section:<id>" (its end) or "top:<machine>"
     this.peek = null; // a folded section opened while a space is dragged over it
-    this.unread = new Set(); // spaces whose Assistant has something new (unread.js)
+    this.unread = new Set(); // spaces whose Coordinator has something new (unread.js)
     this.machines = [];
     this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
     this.openOffline = new Set(); // offline machines opened anyway (they start folded)
@@ -287,7 +287,7 @@ export default class Spaces extends View {
 
   // What a space is called: the name the person gave it, else after where it is now (`at`), as
   // Herdr names it but never "~": a home folder reads "Home", a repo its name, any other folder its
-  // own (a space in /tmp/488b3d00 is "488b3d00", not its Assistant's "~"). A space named "~" (as
+  // own (a space in /tmp/488b3d00 is "488b3d00", not its Coordinator's "~"). A space named "~" (as
   // our New space and the tab bar once named home ones) counts as unnamed.
   nameOf(w, g, at) {
     if (!at) return w.name;
@@ -697,7 +697,7 @@ export default class Spaces extends View {
     prune();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
-    // Assistants with something new; any on screen is read now.
+    // Coordinators with something new; any on screen is read now.
     readShown();
     // Shepherdr settings' "Bold unread spaces" off (shared "sidebar.unread" false): none.
     this.unread = shared("sidebar.unread") === false ? new Set() : unreadSpaces(sp);

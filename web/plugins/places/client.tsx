@@ -2,7 +2,7 @@
 // heading with its + (New space or section on the shown space's machine), Pinned (while it holds any), then each
 // machine: its header (its emoji, a monitor for this computer or a server; its name; connected: its +, its meter and a
 // red dot when its health couldn't be read; not: "Offline" or "Connecting…", dimmed and folded until tapped open), its
-// spaces in no section, then its sections. A space's row: its # (or emoji), its name (bold while its Assistant has
+// spaces in no section, then its sections. A space's row: its # (or emoji), its name (bold while its Coordinator has
 // something new, dimmed with a crossed-out bell when muted), after it only what's unusual (its machine in Pinned, its
 // folder where another space there has its name, its repo and branch, ↑ahead ↓behind), and its red and green counts.
 // Worktree spaces nest under their repo's own. A folded section (Pinned too) still shows the space you're in and its
@@ -304,7 +304,7 @@ function sharedNames(snap: Snapshot) {
 }
 
 /** what every space's row shows, as the window's (mods/spaces-chat main.js row): its name, bold and bright while its
- *  Assistant has something new (unread), bright where it is open; dimmed when muted (Notify: Off), a crossed-out bell
+ *  Coordinator has something new (unread), bright where it is open; dimmed when muted (Notify: Off), a crossed-out bell
  *  after it, its counts still showing; then what needs you there (red) and its tasks in Ready (green) */
 function usePlaceRow({ p, snap, where }: { p: Place; snap: Snapshot; where?: string }) {
   const sel = useUI((u) => u.place === p.id)
@@ -411,7 +411,7 @@ function CoreMenuItems({ items, acts, setting }: { items: CoreItem[]; acts: Reco
   )
 }
 
-/** A space's menu, as the window's (core/menus.js spaceMenu): Notify, Start Assistant while it has none (on any
+/** A space's menu, as the window's (core/menus.js spaceMenu): Notify, Start Coordinator while it has none (on any
  *  machine: its chat, whose first message starts it there), Mark as read while it has something new, Pin or Unpin,
  *  Rename…, Space settings…, its worktrees where it is a repo, and Close… */
 function PlaceMenu({ p, snap, menu, unread, onClose }: { p: Place; snap: Snapshot; menu: ReturnType<typeof useRowMenu>; unread: boolean; onClose: () => void }) {

@@ -85,16 +85,16 @@ def question_answered(task, live):
 
 def task_status(task, live):
     """(status, needs, why): a STATUSES key; for Needs you what kind ("asks", "question", "provider",
-    and with no Assistant "attention", "reply", "stopped") and a one-line reason. live = its running
-    agents (hc records). status_aside() also says when a stop goes to the Assistant instead."""
+    and with no Coordinator "attention", "reply", "stopped") and a one-line reason. live = its running
+    agents (hc records). status_aside() also says when a stop goes to the Coordinator instead."""
     return status_aside(task, live)[:3]
 
 
 def status_aside(task, live):
-    """(status, needs, why, aside): as task_status(), plus aside, the Assistant-only stop that shows as
+    """(status, needs, why, aside): as task_status(), plus aside, the Coordinator-only stop that shows as
     Working: "idle", "stopped", "attention", "provider" or None. Needs you holds only what the person
     must do (an agent asking, a flagged question, signed out); with no running
-    Assistant (the news pass stamps task["assistant"]; a task never stamped counts as having none,
+    Coordinator (the news pass stamps task["assistant"]; a task never stamped counts as having none,
     the safe side) an aside is Needs you again, with the kind it had before asides. Same rules as core/tasks.js place()."""
     if task.get("restart_paused"):
         return "queued", None, PAUSED, None
@@ -141,7 +141,7 @@ def status_aside(task, live):
     if starting(task):
         return "working", None, None, None
     # Idle, but a background run of its own was seen lately and its last turn ended less than
-    # BG_HIDE_MS ago: still at work. Never with no Assistant: then the person gets Needs you.
+    # BG_HIDE_MS ago: still at work. Never with no Coordinator: then the person gets Needs you.
     if not no_assistant and bg_hides(task, live):
         return "working", None, "Waiting on a background run", None
     # Quiet without saying ready: alive, it ended its turn (view() says on what: its question or

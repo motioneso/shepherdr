@@ -73,7 +73,7 @@ def facts(s, t, report):
 
 def back_pass(s, t, report):
     """A Ready task whose agent took up work again (a message from anyone in its chat) is Working
-    again until its next ready (busy_again()); its Assistant hears it (news: working-again)."""
+    again until its next ready (busy_again()); its Coordinator hears it (news: working-again)."""
     live = live_agents(s.key(t))
     # Cheap while nothing works: hc ls alone; its records in full (roles) only then.
     if any(status_word(k) == "working" for k in live) and busy_again(t, [detail(k) for k in live]):
@@ -317,7 +317,7 @@ def end_done_pass(report, folder=None, pressed=False):
 
 def quiet_hc(verb, k):
     """hc kill / rm of a Done task's terminal, asked as its parent: a parent that ends its own
-    child has seen the news, so no "exited" note is typed into the Assistant (hc's caller)."""
+    child has seen the news, so no "exited" note is typed into the Coordinator (hc's caller)."""
     guard(["hc"])
     env = dict(os.environ)
     env.pop("HC_TERMINAL_ID", None)

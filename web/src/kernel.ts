@@ -1168,10 +1168,10 @@ export function orderedTasks(snap: Snapshot, list: ListView) {
 
 /** what a space is, under its name in its header: a home space keeps its machine (the main machine's every machine) */
 export function placeKind(snap: Snapshot, p: Place) {
-  // 3.0's pane header: "Assistant · Claude Code" and the folder it works in (its machine too, where there are more)
+  // 3.0's pane header: "Coordinator · Claude Code" and the folder it works in (its machine too, where there are more)
   const on = manyMachines(snap) && p.machine !== snap.host ? ` · ${machineName(snap.machines, p.machine)}` : ''
   const where = p.cwd ?? p.where
-  return `${p.header ?? 'Assistant'}${where ? ` · ${where}` : ''}${on}`
+  return `${p.header ?? 'Coordinator'}${where ? ` · ${where}` : ''}${on}`
 }
 
 /** the open task's agent, whose chat is on screen */
@@ -1196,7 +1196,7 @@ export function chatName(snap: Snapshot, key: string) {
 }
 
 export function visibleChats(ui: UI, snap: Snapshot): string[] {
-  // a space's other agent tab shown as its chat (3.0's Chat | Terminal) takes the place of its Assistant's chat
+  // a space's other agent tab shown as its chat (3.0's Chat | Terminal) takes the place of its Coordinator's chat
   const tabChat = ui.term?.startsWith('t:') && ui.tabView?.[ui.term] === 'chat' ? ui.term : null
   const place = tabChat ?? placeOf(snap, ui.place).chat
   const ag = agentChat(ui, snap)?.chat

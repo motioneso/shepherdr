@@ -35,8 +35,8 @@ export function reportReason(msg) {
 }
 
 // The inbox's kind for a task from `herdr-task list --json`, or null when it needs nothing from the person.
-// An aside (idle, stopped, provider, attention: the Assistant is told, the board says Working) is never one,
-// even with its attention line still on the record. With no Assistant the task has no aside and its
+// An aside (idle, stopped, provider, attention: the Coordinator is told, the board says Working) is never one,
+// even with its attention line still on the record. With no Coordinator the task has no aside and its
 // old kind counts again.
 export function needKind(x) {
   if (x.aside) return null;

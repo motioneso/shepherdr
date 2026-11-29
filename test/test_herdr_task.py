@@ -408,7 +408,7 @@ class TaskStatusCases(unittest.TestCase):
         sys.path.insert(0, BIN)
         import herdr_task.agents as agents
         t = {"id": 1, "state": "running", "started": 0}
-        self.assertEqual(agents.task_status(t, [])[0], "needs")  # never stamped: no Assistant, the safe side
+        self.assertEqual(agents.task_status(t, [])[0], "needs")  # never stamped: no Coordinator, the safe side
         self.assertEqual(agents.task_status({**t, "assistant": True}, [])[0], "working")
         self.assertEqual(len(agents.task_status(t, [])), 3)
         self.assertEqual(agents.BG_HIDE_MS, 20 * 60_000)
@@ -785,7 +785,7 @@ class RestartPause(unittest.TestCase):
     """Restart guards in a throwaway run/news store; external programs can never run."""
 
     def setUp(self):
-        # The Assistant's hc record: live, an agent running in it (not a bare shell).
+        # The Coordinator's hc record: live, an agent running in it (not a bare shell).
         self.assistant_k = {"address": "assistant", "state": "live", "foreground": {"name": "claude"}}
         from pathlib import Path
         from unittest import mock
@@ -934,7 +934,7 @@ class RestartPause(unittest.TestCase):
 
 
 class BoardNews(unittest.TestCase):
-    """News for the Assistant: asides are told to it, never shown as Needs you, each reason once."""
+    """News for the Coordinator: asides are told to it, never shown as Needs you, each reason once."""
 
     setUp0 = RestartPause.setUp
     task = RestartPause.task
@@ -1524,7 +1524,7 @@ class OldRecords(unittest.TestCase):
 
 
 class AssistantPane(unittest.TestCase):
-    """coordinator_in() counts an Assistant only while its agent runs in the pane."""
+    """coordinator_in() counts a Coordinator only while its agent runs in the pane."""
 
     def test_a_bare_shell_is_not_an_assistant(self):
         sys.path.insert(0, BIN)

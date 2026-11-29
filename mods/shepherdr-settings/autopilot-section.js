@@ -1,14 +1,14 @@
 // The Autopilot section (DECISIONS.md, "Shepherdr gaps being closed": Autopilot, no sandbox): a
-// space's Assistant wakes on a schedule or on task events, and each wake brings it the heartbeat
-// (plain text) and its saved progress. Otherwise it's the same regular Assistant.
+// space's Coordinator wakes on a schedule or on task events, and each wake brings it the heartbeat
+// (plain text) and its saved progress. Otherwise it's the same regular Coordinator.
 // One setting for every space, as Tasks is (the person's decision): the heartbeat, the schedule and
 // the events, laid out as the Tasks page's rows. A space only switches it on or off, with the switch
-// in its Assistant's header (mods/pane-chat/autopilot.js); this page has no switch, no Run now and no
+// in its Coordinator's header (mods/pane-chat/autopilot.js); this page has no switch, no Run now and no
 // space's own. herdr-task keeps it (`herdr-task autopilot ... --everywhere`, its scheduler wakes the
 // spaces that are on); this shows it and asks herdr-task to change it. The heartbeat is one plain
 // text file, edited here in a small box, saved a moment after typing stops and on leaving it.
-// Every space's scheduler runs on its Assistant's machine, so this page shows the settings of the machine whose
-// Assistants it serves (this computer if it has one, else the first connected machine that does) and saves to this
+// Every space's scheduler runs on its Coordinator's machine, so this page shows the settings of the machine whose
+// Coordinators it serves (this computer if it has one, else the first connected machine that does) and saves to this
 // computer and to every machine (`herdr-task --on <machine> ...`); a machine it can't reach is skipped, with a note.
 // Words and picks: core/autopilot.js (the web's too).
 
@@ -85,7 +85,7 @@ export function autopilotInit(view, cx) {
     cx.notify();
   });
   ap.reload(cx);
-  // The shown machine follows where Assistants are (they can start after the window opens).
+  // The shown machine follows where Coordinators are (they can start after the window opens).
   cx.timer.every(5000, (cx) => {
     const now = sourceNow();
     if (now === ap.source) return;
@@ -147,7 +147,7 @@ export function autopilotSection(view, t, cx) {
   const ap = view.ap, a = ap.e;
   if (!a) return v_flex().child(view.title(t, AP.TITLE)).child(div().text_size(TEXT.label).text_color(t.dim).child("Loading…"));
 
-  // The Custom box shows the saved rule: when it changes (a save here, or an Assistant's); never
+  // The Custom box shows the saved rule: when it changes (a save here, or a Coordinator's); never
   // while it's only being typed in.
   const key = a.every ?? "";
   if (ap.everyKey !== key) {
@@ -194,7 +194,7 @@ export function autopilotSection(view, t, cx) {
     .child(view.title(t, AP.TITLE))
     .child(div().pb(8).text_size(TEXT.label).line_height("17px").text_color(t.dim).child(AP.ABOUT))
     .when(Boolean(ap.source), (el) => el.child(div().pb(8).text_size(TEXT.label).line_height("17px").text_color(t.dim)
-      .child(`Showing ${ap.source}'s settings, where the Assistants run. Changes are saved on this computer and on every machine.`)))
+      .child(`Showing ${ap.source}'s settings, where the Coordinators run. Changes are saved on this computer and on every machine.`)))
     .when(Boolean(ap.note), (el) => el.child(div().pb(8).text_size(TEXT.label).line_height("17px").text_color(t.blocked).child(ap.note)))
     .child(view.row(t, AP.ROWS.heartbeat.label, AP.ROWS.heartbeat.about, null, null, beatBox))
     .child(view.row(t, AP.ROWS.every.label, AP.ROWS.every.about,

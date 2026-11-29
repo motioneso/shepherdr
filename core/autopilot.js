@@ -1,7 +1,7 @@
 // Autopilot's words and picks, the same in the window (Settings › Autopilot: mods/shepherdr-settings/autopilot-section.js;
 // the header's switch: mods/pane-chat/autopilot.js) and on the web (service/compat.ts, web/plugins/coordinators).
 // One setting for every space, as Tasks is: Everywhere's heartbeat, schedule and events. A space has only its own on or
-// off, from the switch in its Assistant's header. herdr-task keeps the data (mods/tasks/bin/herdr_task/autopilot.py,
+// off, from the switch in its Coordinator's header. herdr-task keeps the data (mods/tasks/bin/herdr_task/autopilot.py,
 // ~/.herdr/tasks/.autopilot.json: "everywhere" {every, events}, and per space its on/off and how its wakes go; the
 // heartbeat is one file, everywhere.md). pilotFor() is herdr-task's resolve(), for the header, which reads the file
 // itself, and for a space herdr-task has no record of yet; core/autopilot.cases.json holds the cases both sides are
@@ -9,14 +9,14 @@
 // Shared core: the source is core/autopilot.js; bin/sync-shared copies it into the mods in lib/COPIES.
 
 export const TITLE = "Autopilot";
-export const ABOUT = "How Autopilot works in every space. Turn it on in a space with the switch in its Assistant's header: "
-  + "its Assistant then wakes on a schedule or when something happens to its tasks, and works from the heartbeat.";
+export const ABOUT = "How Autopilot works in every space. Turn it on in a space with the switch in its Coordinator's header: "
+  + "its Coordinator then wakes on a schedule or when something happens to its tasks, and works from the heartbeat.";
 
 // Each row's label and its line under it.
 export const ROWS = {
   heartbeat: { label: "Heartbeat", about: "What it works from: direction, priorities, limits and when to stop." },
   every: { label: "Schedule", about: "When it wakes by itself." },
-  events: { label: "Events", about: "These wake a space's Assistant at once when they happen to its tasks." },
+  events: { label: "Events", about: "These wake a space's Coordinator at once when they happen to its tasks." },
 };
 
 // The schedule's picks (herdr-task's --every words); anything else is Custom.
@@ -84,8 +84,8 @@ export function when(ms, today = new Date()) {
   return `${d.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric" })} ${hm}`;
 }
 
-// What follows "Autopilot" in an Assistant's header while on: waking (a wake's turn runs), queued (waits for an idle
-// Assistant), the next scheduled wake, else what wakes it. Nothing while off.
+// What follows "Autopilot" in a Coordinator's header while on: waking (a wake's turn runs), queued (waits for an idle
+// Coordinator), the next scheduled wake, else what wakes it. Nothing while off.
 export function headerDetail(a, now = Date.now()) {
   if (!a?.on) return "";
   if (a.inflight) return "Waking";
@@ -97,13 +97,13 @@ export function headerDetail(a, now = Date.now()) {
   return a.events?.length ? "On events" : "Run now only";
 }
 
-// ---- Assistants on another machine -------------------------------------------------------------------------
-// herdr-task runs there (`herdr-task --on <machine> autopilot ...`): its scheduler and files live on the Assistant's
+// ---- Coordinators on another machine -------------------------------------------------------------------------
+// herdr-task runs there (`herdr-task --on <machine> autopilot ...`): its scheduler and files live on the Coordinator's
 // own machine, so the header's reads and flips and the settings page's writes go through --on.
 
-// An Assistant's machine (null: this computer) and its own id for the space there, else null. address is a terminal's
+// A Coordinator's machine (null: this computer) and its own id for the space there, else null. address is a terminal's
 // ("<machine>/<id>" on another machine) and labels its labels; lazy is a lazy slot's { space } (the app's space id,
-// "<machine>/<id>" on another machine). As herdr-task finds an Assistant's own space (my_space).
+// "<machine>/<id>" on another machine). As herdr-task finds a Coordinator's own space (my_space).
 export function apTarget(address, labels, lazy) {
   const split = (id) => {
     const s = String(id ?? "");
@@ -132,9 +132,9 @@ export const readDue = (last, now, force) => Boolean(force) || last == null || n
 export const isBlankBeat = (text) => text == null || text.trim() === "" || text.trim() === STARTER.trim();
 
 // The settings page: Autopilot is one setting, kept by herdr-task on this computer and on every machine.
-// The machine whose Assistants the page serves: null (this computer) if it has an Assistant, else the first of the
+// The machine whose Coordinators the page serves: null (this computer) if it has a Coordinator, else the first of the
 // connected machines (their names, in order) that has one, else null. ts: Herdr's terminals; slots: the lazy slots
-// (shared "coordinator.slots"), whose Assistant has not started yet.
+// (shared "coordinator.slots"), whose Coordinator has not started yet.
 export function sourceMachine(ts, machines, slots) {
   const live = (ts ?? []).filter((k) => k.state === "live" && k.labels?.["herdr.role"] === "coordinator").map((k) => String(k.address));
   const lazy = Object.values(slots ?? {}).map((r) => r?.space).filter(Boolean).map(String);

@@ -1,6 +1,6 @@
-// Coordinators: a space's Assistant and its tabs, as 3.0's tab bar (mods/tabs-tasks), + menu (mods/new-menu-tasks), tab
+// Coordinators: a space's Coordinator and its tabs, as 3.0's tab bar (mods/tabs-tasks), + menu (mods/new-menu-tasks), tab
 // menu (mods/menu-tasks) and pane header (mods/pane-chat). The tab bar, a desktop's and a tablet's, lists the space's
-// tabs, its Assistant's first: what runs in each, its status (a spinner while working, what needs you and what is Ready
+// tabs, its Coordinator's first: what runs in each, its status (a spinner while working, what needs you and what is Ready
 // as counts, else a dot), × on the shown one. A click shows a tab, a double-click renames it, a right-click (a touch
 // screen: the shown tab's ⋯) opens its menu, dropping one on another moves it, the wheel goes to the next. Then its +
 // and the side panels' buttons. The header's Autopilot switch says what it waits for (core/autopilot.js); "Write a
@@ -40,7 +40,7 @@ function openAutopilot(_place: Place) {
 /** The header's Autopilot switch (3.0's): flips at once, herdr-task's answer says the rest (a refusal goes back, with a
  *  toast). "Autopilot" and what it waits for beside it (core/autopilot.js headerDetail: "Next 10:00", "Queued",
  *  "Waking", "On events", "Run now only") where the header is 480px or wider, else the switch alone; "Write a
- *  heartbeat" after it while on with its heartbeat still empty. The Assistant's tab only, on this computer's spaces. */
+ *  heartbeat" after it while on with its heartbeat still empty. The Coordinator's tab only, on this computer's spaces. */
 function AutopilotHeader({ place }: { place: Place }) {
   const a = place.pilot
   const phone = useUI((u) => u.device === 'phone')
@@ -97,7 +97,7 @@ function Spin({ className }: { className?: string }) {
   )
 }
 
-/** what the shown tab of a space is: its Assistant's, or another (ui.term t:<address>) */
+/** what the shown tab of a space is: its Coordinator's, or another (ui.term t:<address>) */
 function shownTab(place: Place, term: string | null) {
   return term?.startsWith('t:') ? (place.tabs ?? []).find((t) => t.term === term) ?? null : null
 }
@@ -124,10 +124,10 @@ function PaneEnd({ place }: { place: Place }) {
   const [ending, setEnding] = useState(false)
   useEffect(() => setEnding(false), [term, place.id])
   const tab = shownTab(place, term)
-  // the window asks first on an agent's chat (an Assistant's, Claude Code's or Codex's in Chat); a terminal just closes
+  // the window asks first on an agent's chat (a Coordinator's, Claude Code's or Codex's in Chat); a terminal just closes
   const live = useUI((u) => (tab ? !!tab.cli && u.tabView?.[tab.term] === 'chat' : !!place.assistantTab?.live && u.term !== place.chat))
   if (phone) return null
-  const prog = tab ? tab.prog ?? 'Shell' : (place.header ?? 'Assistant').replace(/^Assistant · /, '')
+  const prog = tab ? tab.prog ?? 'Shell' : (place.header ?? 'Coordinator').replace(/^Coordinator · /, '')
   const words = MN.endAgent(prog)
   const end = () => {
     setEnding(false)
@@ -182,13 +182,13 @@ function useMenuKeys(on: (key: string) => boolean) {
   }, [])
 }
 
-/** whether the space has its Assistant's tab: the + menu's row goes to it */
+/** whether the space has its Coordinator's tab: the + menu's row goes to it */
 const assistantOpen = (p: Place) => !!(p.assistantTab?.id || p.assistantTab?.live)
 
 /** a menu's quiet line while it looks something up */
 const Quiet = ({ children }: { children: ReactNode }) => <div className="px-2 py-1.5 pl-8 text-fg3 phone:px-3 phone:pl-10">{children}</div>
 
-/** 3.0's + menu (core/menus.js NEW_MENU): Terminal; the Assistant (Show Assistant once the space has its tab; on another
+/** 3.0's + menu (core/menus.js NEW_MENU): Terminal; the Coordinator (Show Coordinator once the space has its tab; on another
  *  machine's space it runs there); Start an agent: the installed ones (1 to 9), then up to two that aren't ("Not
  *  installed"); then New space, New worktree…, Open worktree… */
 function PlusItems({ place, done }: { place: Place; done: () => void }) {
@@ -202,7 +202,7 @@ function PlusItems({ place, done }: { place: Place; done: () => void }) {
     done()
     void act({ type: 'tab-new', place: place.id, ...(kind ? { kind } : {}) } as never).catch(failed("The tab didn't open"))
   }
-  // the space's Assistant is its chat: shown here (the window's opens its tab; its chat starts it on the first message)
+  // the space's Coordinator is its chat: shown here (the window's opens its tab; its chat starts it on the first message)
   const assistant = () => {
     done()
     setUI({ term: null, arts: null })
@@ -253,7 +253,7 @@ function PlusButton({ place }: { place: Place }) {
 
 /* ---------- the tab bar's tabs (3.0's tabs-tasks) ---------- */
 
-/** a tab of the bar: the Assistant's (its chat; term null) or another (its terminal, t:<address>) */
+/** a tab of the bar: the Coordinator's (its chat; term null) or another (its terminal, t:<address>) */
 interface BarTab {
   key: string
   id?: string
@@ -271,18 +271,18 @@ interface BarTab {
 function barTabs(snap: Snapshot, place: Place): BarTab[] {
   const a = place.assistantTab
   return [
-    { key: place.chat, id: a?.id, name: a?.name ?? 'Assistant', named: !!a?.named, state: a?.state ?? 'idle', agent: a?.agent ?? a?.cli, assistant: true, term: null, remote: place.machine !== snap.host },
+    { key: place.chat, id: a?.id, name: a?.name ?? 'Coordinator', named: !!a?.named, state: a?.state ?? 'idle', agent: a?.agent ?? a?.cli, assistant: true, term: null, remote: place.machine !== snap.host },
     ...(place.tabs ?? []).map((t: PlaceTab) => ({ key: t.term, id: t.id, name: t.name, named: !!t.named, state: t.state ?? 'idle', agent: t.agent ?? t.cli, assistant: false, term: t.term, remote: t.term.slice(2).includes('/') })),
   ]
 }
 
-/** a tab's counts (3.0's): the Assistant's has what needs you in its space and its Ready tasks; another its own agent
+/** a tab's counts (3.0's): the Coordinator's has what needs you in its space and its Ready tasks; another its own agent
  *  waiting on you */
 function countsOf(snap: Snapshot, place: Place, t: BarTab) {
   return t.assistant ? attentionCounts(snap, [place.id]) : { need: t.state === 'blocked' ? 1 : 0, ready: 0 }
 }
 
-/** shows a tab: the Assistant's chat (as it was, chat or terminal), or another's terminal */
+/** shows a tab: the Coordinator's chat (as it was, chat or terminal), or another's terminal */
 function showTab(t: BarTab) {
   setUI((ui) => (t.term ? { term: t.term, arts: null, menu: false, plus: null, pick: null } : ui.term?.startsWith('t:') ? { term: null, arts: null, menu: false } : {}))
 }
@@ -452,7 +452,7 @@ function TabBar({ place }: { place: Place }) {
 
 const MENU_ICONS: Record<string, (p: { className?: string }) => ReactNode> = { 'square-pen': RenameIcon, 'file-text': PlanIcon, 'arrow-left-right': ModelIcon, 'rotate-ccw': RestartIcon, x: XIcon }
 
-/** Rename…, Edit instructions… (an Assistant's), Switch agent ›, Restart, Close tab; Switch agent opens its list in
+/** Rename…, Edit instructions… (a Coordinator's), Switch agent ›, Restart, Close tab; Switch agent opens its list in
  *  the menu's place */
 export function TabMenuItems({ place, tab, close }: { place: Place; tab: BarTab; close: () => void }) {
   const snap = useSnap()!
@@ -465,7 +465,7 @@ export function TabMenuItems({ place, tab, close }: { place: Place; tab: BarTab;
   // an agent runs in it, on this machine (the window restarts through this machine's core)
   const agent = !tab.remote && (tab.assistant ? !!place.assistantTab?.live : !!tab.agent)
   const items = MN.tabMenu({ assistant: tab.assistant, switchable: agent && installed.length > 0, restartable: agent })
-  // Restart, and Switch agent, as the window's (restart.sh): at once, in its tab; as it runs now (an Assistant from
+  // Restart, and Switch agent, as the window's (restart.sh): at once, in its tab; as it runs now (a Coordinator from
   // its template again, so edited instructions apply), or as the agent picked
   const restartAs = (kind?: string) => {
     close()
@@ -500,7 +500,7 @@ export function TabMenuItems({ place, tab, close }: { place: Place; tab: BarTab;
   }
   const acts: Record<string, () => void> = {
     rename: () => { close(); openTabRename({ place: place.id, key: tab.key }) },
-    instructions: () => { close(); openRole({ kind: 'file', role: 'coordinator', title: 'What every Assistant is told first', file: 'assistant.md' }) },
+    instructions: () => { close(); openRole({ kind: 'file', role: 'coordinator', title: 'What every Coordinator is told first', file: 'assistant.md' }) },
     switch: () => setSub(true),
     restart,
     close: () => { close(); void closeTab(snap, place, tab) },
@@ -625,7 +625,7 @@ function PhoneTabItems({ place }: { place: Place }) {
   )
 }
 
-/** Closes a tab, as the window's: an Assistant with workers running asks what becomes of them; a space's last tab
+/** Closes a tab, as the window's: a Coordinator with workers running asks what becomes of them; a space's last tab
  *  closes the space, so it asks as Close… does */
 async function closeTab(snap: Snapshot, place: Place, tab: BarTab) {
   const many = barTabs(snap, place).filter((t) => !t.assistant || assistantOpen(place)).length > 1
@@ -714,7 +714,7 @@ let closing: Place | null = null
 const closeListeners = new Set<() => void>()
 const openClose = (p: Place | null) => { closing = p; closeListeners.forEach((f) => f()) }
 
-/** Close the Assistant? With workers running: stop them, or let them finish on their own */
+/** Close the Coordinator? With workers running: stop them, or let them finish on their own */
 function CloseAssistant() {
   const place = useSyncExternalStore((f) => (closeListeners.add(f), () => void closeListeners.delete(f)), () => closing)
   const [workers, setWorkers] = useState<number | null>(null)
@@ -738,8 +738,8 @@ function CloseAssistant() {
     </button>
   )
   return (
-    <Dialog title="Close the Assistant?" onCancel={() => openClose(null)} safe
-      buttons={<Primary disabled={busy || workers === null} onClick={() => void go()}>{busy ? 'Closing…' : 'Close Assistant'}</Primary>}>
+    <Dialog title="Close the Coordinator?" onCancel={() => openClose(null)} safe
+      buttons={<Primary disabled={busy || workers === null} onClick={() => void go()}>{busy ? 'Closing…' : 'Close Coordinator'}</Primary>}>
       <div className="flex flex-col gap-2 text-pretty">
         <p className="text-fg2">{workers === null ? (error ? '' : 'Reading…') : workers ? `It has ${workers} worker${workers > 1 ? 's' : ''} running. Their branches and worktrees stay either way.` : 'It has no workers running.'}</p>
         {workers ? (

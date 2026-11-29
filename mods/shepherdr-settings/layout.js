@@ -8,7 +8,7 @@
 // - Bold unread spaces: shared "sidebar.unread" (mods/spaces-chat).
 // - Status filters, Show space on task rows: shared "tasks.filters", "tasks.place" (mods/tasks).
 // - Show subagents above the chat box: shared "chat.helpers" (mods/chat).
-// - Assistant: shared "coordinator.auto" (coordinator.js watchNewSpaces, mods/newspace).
+// - Coordinator: shared "coordinator.auto" (coordinator.js watchNewSpaces, mods/newspace).
 // Under them, Add-ons: a switch for each add-on lib/addons.json gives one (lib/addons.js). Off is
 // shared "addons.off" (the mods follow at once) and Everywhere's "off" in ~/.herdr/shepherdr.json
 // (herdr-task, here and on other machines). One that others need, or that needs one that's off,

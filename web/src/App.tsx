@@ -302,11 +302,11 @@ function PlaceColumn({ place, pane }: { place: Place; pane?: number }) {
   const snap = useSnap()!
   const Chat = registry.views.chat
   const term = useUI((u) => u.term)
-  // 3.0's pane header: what runs in the shown tab ("Assistant · Claude Code"; another tab's program) and its folder,
+  // 3.0's pane header: what runs in the shown tab ("Coordinator · Claude Code"; another tab's program) and its folder,
   // then the Autopilot switch; past the gap its status, × and Chat | Terminal (placeHeader, by order). The space is
   // named by the sidebar and the tab bar, as in the window.
   const tab = term?.startsWith('t:') ? place.tabs?.find((t) => t.term === term) : undefined
-  const name = tab ? (tab.prog ?? 'Shell') : (place.header ?? 'Assistant')
+  const name = tab ? (tab.prog ?? 'Shell') : (place.header ?? 'Coordinator')
   const where = tab ? tab.where : place.cwd ?? place.where
   // another agent tab switched to Chat shows its own chat (its terminal otherwise: the terminal plugin's chatBody)
   const tabChat = useUI((u) => (tab && u.tabView?.[tab.term] === 'chat' ? tab.term : null))
@@ -329,7 +329,7 @@ function PlaceColumn({ place, pane }: { place: Place; pane?: number }) {
         {pane === undefined ? null : <PaneButtons i={pane} />}
       </Head>
       {Chat ? (
-        tabChat ? <Chat key={tabChat} chatKey={tabChat} placeholder={`Message ${tab?.prog ?? 'the agent'}`} /> : <Chat chatKey={place.chat} placeholder="Message the Assistant" unreachable={unreachable(place, snap)} />
+        tabChat ? <Chat key={tabChat} chatKey={tabChat} placeholder={`Message ${tab?.prog ?? 'the agent'}`} /> : <Chat chatKey={place.chat} placeholder="Message the Coordinator" unreachable={unreachable(place, snap)} />
       ) : null}
     </section>
   )
@@ -835,7 +835,7 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
       {tab === 'chat' ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {Chat ? (
-            tabChat ? <Chat key={tabChat} chatKey={tabChat} placeholder={`Message ${place.tabs?.find((t) => t.term === tabChat)?.prog ?? 'the agent'}`} /> : <Chat chatKey={place.chat} placeholder="Message the Assistant" unreachable={unreachable(place, snap)} />
+            tabChat ? <Chat key={tabChat} chatKey={tabChat} placeholder={`Message ${place.tabs?.find((t) => t.term === tabChat)?.prog ?? 'the agent'}`} /> : <Chat chatKey={place.chat} placeholder="Message the Coordinator" unreachable={unreachable(place, snap)} />
           ) : null}
         </div>
       ) : (

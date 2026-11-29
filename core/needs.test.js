@@ -15,7 +15,7 @@ describe("which tasks count as Needs you in the inbox", () => {
     expect(needKind(task({ aside: "stopped" }))).toBeNull();
     expect(needKind(task({ aside: "provider" }))).toBeNull();
   });
-  test("with no Assistant the old kinds count again", () => {
+  test("with no Coordinator the old kinds count again", () => {
     expect(needKind(task({ status: "needs", needs: "attention", attention: "Looks stuck" }))).toBe("check");
     expect(needKind(task({ status: "needs", needs: "reply" }))).toBe("waiting");
     expect(needKind(task({ status: "needs", needs: "stopped" }))).toBe("stopped");

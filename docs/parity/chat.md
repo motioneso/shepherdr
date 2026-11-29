@@ -48,13 +48,13 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 | Closed ask line | W:2743 "✓ <title> · Allowed in the chat" (not a question's: its "Asked you" box says it) | R EndedRow (D `ended`; service/asks.ts keeps closed asks with how they went, from the hook's end/<id>) | ✓ |
 | CLI start-screen card | mods/chat/screens.js: "Claude asks", "Claude Code is waiting on its screen", its words, each choice a row that presses it, Answer in terminal | C OneQuestionCard with `press` (D `screenQuestion`); service/watch.ts watches with the same core/screens.js `ScreenWatch` (the window's now too); the window's own cards (shared "chat.screens") show too, a screen both saw once; a tap → action `answer` → press only on the same screen | ✓ |
 | Start screen closed | W "Claude Code's start screen · Answered: Yes" | R EndedRow (`SCREEN.ended`) | ✓ |
-| Workers' asks in the Assistant's chat | W:764 their cards headed "SHEP-7 asks", "Open chat", "Or write to it in its own chat.", their secrets and start screens, how each closed "SHEP-7 · … · …" | D for the space's workers (`by`): C askHead "SHEP-7 asks" + Open chat, ChatAbout hint, SecretCard with its task, EndedRow lines | ✓ |
+| Workers' asks in the Coordinator's chat | W:764 their cards headed "SHEP-7 asks", "Open chat", "Or write to it in its own chat.", their secrets and start screens, how each closed "SHEP-7 · … · …" | D for the space's workers (`by`): C askHead "SHEP-7 asks" + Open chat, ChatAbout hint, SecretCard with its task, EndedRow lines | ✓ |
 | Lost session | W:860 checkLost/lostSession: the screen says the session is gone → a new one with core `lostMessage` (typed into its shell, or restart.sh), note "Earlier session was gone, starting a new one…" then "… started a new one." for 8 s | service/watch.ts the same, once per agent; waits 20 s and acts only when the window hasn't (its shared "chat.lost", or a CLI runs there again); R NoteRow (D `note`) | ✓ |
-| Empty Assistant chat (no agent yet) | W:1511 "What should the Assistant do?" / "It plans the work, starts a task for each part and keeps you posted." | C:1135 WORDS.emptyTitle / emptyBody | ✓ |
+| Empty Coordinator chat (no agent yet) | W:1511 "What should the Coordinator do?" / "It plans the work, starts a task for each part and keeps you posted." | C:1135 WORDS.emptyTitle / emptyBody | ✓ |
 | Empty chat, other agent | W:3711 "No messages" / "Write to the agent below." | C:1145 | ✓ |
 | Notices | W:3569-3582 terminal icon, "Opening the conversation…", "No chat for this agent" + body + Open terminal, "Can't find this conversation" + body + Open terminal, "This agent has ended", "This task's agent has ended" + Resume | R Notice (D `notice`), the same words from WORDS; a task's: Resume | ✓ |
 | Notice buttons Close / Close chat / Back to tasks | W close the chat pane | none | ◇ the web has no chat pane to close: the sidebar or Back leaves it |
-| "No agent to show" | W a chat pane tied to no agent | none | ◇ every web chat is an agent's or a space's Assistant chat |
+| "No agent to show" | W a chat pane tied to no agent | none | ◇ every web chat is an agent's or a space's Coordinator chat |
 | Scrolled up | W:3688 pill "Latest", or "1 question below" with a red dot that goes to the card | C:2510 the same pill and words (`questionsBelow`), unread count kept | ✓ |
 | Find matches lit | W tinted rows | F CSS highlights on the words | ◇ the browser's text highlight |
 
@@ -88,7 +88,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Placeholder | W:2547 "Message the Assistant", "Message SHEP-7", "Message Claude Code"; "Reply instead…" while a card or the terminal asks | C:2528 placeholderOf (incl. `blocked`) | ✓ |
+| Placeholder | W:2547 "Message the Coordinator", "Message SHEP-7", "Message Claude Code"; "Reply instead…" while a card or the terminal asks | C:2528 placeholderOf (incl. `blocked`) | ✓ |
 | Attach | W:3286 paperclip "Attach files" → the file picker | C:1838 paperclip "Attach files" → the file picker; a phone gets a menu with its camera | ◇ phone camera |
 | Pasted / dropped files | W tiles over the box, × each | C:2024 Attachments | ✓ |
 | Model button | W:3199 "Opus 5.5 · High ⌄" in the box's bottom row, a narrow chat drops "· 1M" | S:384 AgentLine: the same words (D `agent.words`) with a chevron, under the box | ◇ 2.1's one-row box: the button sits under it |
@@ -108,13 +108,13 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Opens | W popover over the model button | S:254 ModelMenu over the button (action `model-menu` → service/agents.ts `menu()`, core/agents.js `menuFor`) | ✓ (was the 2.1 "Restart Assistant?" dialog) |
+| Opens | W popover over the model button | S:254 ModelMenu over the button (action `model-menu` → service/agents.ts `menu()`, core/agents.js `menuFor`) | ✓ (was the 2.1 "Restart Coordinator?" dialog) |
 | Model rows | M "Model" header, installed agents' models, check on the chosen, agent icon | S same rows and check, the window's own claude.svg / codex.svg (copied to web/public/agents with their MIT notice) | ✓ |
 | Reasoning | M segmented levels (Low … Extra high, Max) | S segmented, same names | ✓ |
 | Fast | M zap, "Fast", switch (where the model has it) | S same | ✓ |
 | Permissions | M shield, "Permissions", current mode, chevron → sub-menu with checks | S same (restart passes `perm`) | ✓ |
 | Restart | M "Restart with Opus · High" only when something differs | S same words | ✓ |
-| Another machine's Assistant | M row as here: it runs on that machine (SHEP-8) | S same | ✓ |
+| Another machine's Coordinator | M row as here: it runs on that machine (SHEP-8) | S same | ✓ |
 
 ## Over the box: working, needs you, helpers
 
@@ -123,7 +123,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 | Working line | W statusLine: spinner, what it does (its log's open call, else its CLI's live status report, as Claude Code says it: "Computing build times"; else "Working"), m:ss, [■ Stop Esc]; "Stopping…" | A WorkingLine (D `doing`, from the same core/chat-view.js `reportMsg` and `doingWords`: the service reads the report from herdr-core's `status`, where the window's terminals() has it as `report`, and tells the page each time it changes), `elapsed` from core, Stop · Esc | ✓ (was a line in the chat with dots; the web said only "Working" between calls until SHEP-25) |
 | Only waiting | W clock icon, no spinner | A:360 clock (D `waits`) | ✓ |
 | Needs you | W:2979 red dot, "Needs you", what it waits for or "The agent is asking something in the terminal.", Open terminal | A:389 NeedsYou (D `blocked`) | ✓ (was missing) |
-| Starting the Assistant | W:1419 startAgent: the first message in an empty Assistant chat starts it (assistant template, the message its task, the slot's labels), "Starting the Assistant…" | service/actions.ts `send` to a space with no Assistant: the same `hc run` and labels in the window's slot (shared "coordinator.slots"), else the service's own labels; writes data/chat-first; A WorkingLine "Starting the Assistant…" | ✓ |
+| Starting the Coordinator | W:1419 startAgent: the first message in an empty Coordinator chat starts it (assistant template, the message its task, the slot's labels), "Starting the Coordinator…" | service/actions.ts `send` to a space with no Coordinator: the same `hc run` and labels in the window's slot (shared "coordinator.slots"), else the service's own labels; writes data/chat-first; A WorkingLine "Starting the Coordinator…" | ✓ |
 | Helpers | W:2972 rows: spinner, name, age; past five, four and "+N more" | A JobsTag: the same rows over the box | ✓ |
 | Background shells and watchers | W background(): after the subagents, a row each for the shells and watchers the agent left running (terminal or eye icon, name, age, chevron), live from its log and its processes (core/bg-jobs.js), gone when they end; a tap opens its command, the last lines it printed (Claude Code's) and Stop; Codex's own long-running shells too. Settings' subagents switch leaves them shown. A background call answered without a task id (cancelled, denied, failed) is no row, and one with no task id stays a minute at most (SHEP-20, core/bg-jobs.js: a window still on an older install keeps such a row for hours, like "Keep watching SHEP-10 · 4h", until it updates) | A JobsTag JobLine: the same rows and the same open row (service compat `jobs`, api/activity `what=job`, action `stop-job`) | ✓ |
 

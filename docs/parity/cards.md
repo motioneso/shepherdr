@@ -14,7 +14,7 @@ checks the window's askers say the same).
 
 | Element | Window (file:line, exact words/control) | Web (file:line) | State |
 |---|---|---|---|
-| Opens from | Ready row's Accept, task header, Assistant's live row (`mods/tasks/main.js:805`, `mods/chat/panel.js:156`, `mods/chat/main.js:798`), a 640×640 modal | `openAccept` from the same rows and headers; a push alert's `#accept=<task>` (`web/src/screens/Accept.tsx` fromLink) | ✓ |
+| Opens from | Ready row's Accept, task header, Coordinator's live row (`mods/tasks/main.js:805`, `mods/chat/panel.js:156`, `mods/chat/main.js:798`), a 640×640 modal | `openAccept` from the same rows and headers; a push alert's `#accept=<task>` (`web/src/screens/Accept.tsx` fromLink) | ✓ |
 | Title | `Accept HERD-4?`, only `HERD-4` once settled (`mods/accept-card/main.js:305`, `ACCEPT.title`) | `Accept.tsx:132` `A.ACCEPT.title(ref)` / `ref` | ✓ |
 | Task name under it | muted, one line, `x.title ?? p.title` (`main.js:306`) | `Dialog sub` from the evidence, else the snapshot's task name (`Accept.tsx:132`, `rowmenu.tsx:173`) | ✓ |
 | × at top right | closes as Cancel (`main.js:270`) | `Dialog closer` (`rowmenu.tsx:175`, aria-label Close) | ✓ |
@@ -42,22 +42,22 @@ checks the window's askers say the same).
 |---|---|---|---|
 | Where | a float over the work area, bottom right, 360 wide (`mods/toasts/main.js`, `WIDTH`) | bottom right, `T.WIDTH` (`web/plugins/alerts/toasts.tsx:105`) | ✓ |
 | Where, phone | — | one compact toast across the top, under the notch: title on one line, at most one short line under it; a tap goes to it, a swipe up puts it away (`PhoneToast`) | ◇ phone: the bottom is the tab bar, and three cards would cover the screen |
-| Several at once, phone | — | one toast: `2 tasks need you` (`2 need you` with an Assistant, else `3 updates`), who under it; a tap opens Needs you (`T.together`) | ◇ phone: one toast at a time |
+| Several at once, phone | — | one toast: `2 tasks need you` (`2 need you` with a Coordinator, else `3 updates`), who under it; a tap opens Needs you (`T.together`) | ◇ phone: one toast at a time |
 | How many | the last 3 (`SHOWN`) | `useToasts().slice(-T.SHOWN)` (`toasts.tsx:73`) | ✓ |
 | Dot | red alert/error, amber warning, green success, accent otherwise (`tone`) | `DOT[T.tone(level)]` (`toasts.tsx:118`) | ✓ |
-| Title | bold, one line: `HERD-4 · Needs you`, `HERD-4 · Finished`, `tt-repo Assistant · …`; another machine's task `HERD-4 on vm · …` (`lib/ui.js` toastWho) | `T.toastTitle(who, …)`, `T.assistantWho`, `taskWho` (the machine's name, never `m3:HERD-4`; `web/shared/alerts.ts`) | ✓ |
+| Title | bold, one line: `HERD-4 · Needs you`, `HERD-4 · Finished`, `tt-repo Coordinator · …`; another machine's task `HERD-4 on vm · …` (`lib/ui.js` toastWho) | `T.toastTitle(who, …)`, `T.assistantWho`, `taskWho` (the machine's name, never `m3:HERD-4`; `web/shared/alerts.ts`) | ✓ |
 | One event, one toast | one toast per agent that turns blocked | the service gives an agent asking with a card one need, not a second for its waiting (`service/compat.ts`); a later need of the same chat changes its toast (`T.withToast` key); one answered elsewhere goes | ✓ fixed (a question showed twice: `Question for you` and its words) |
 | Body | muted, 3 lines at most, cut at 140 (`main.js` LINES, BODY_MAX) | `line-clamp-3`, `T.clip(body, T.BODY_MAX)` (`toasts.tsx:121`) | ✓ |
 | × | shows on hover, its place always kept (`main.js` item) | shows on hover, always to a finger (`toasts.tsx:126`, aria-label Dismiss) | ◇ touch has no hover |
 | Click | runs its action (goes to the agent) and closes it | goes to its chat (`goChat`/`openTask`) and closes it (`toasts.tsx:114`) | ✓ |
 | Goes after | alert 20 s, error 12 s, warning 10 s, else 6 s; never while the pointer is on them (`TIMEOUT`, `unexpired`) | `T.unexpired`, paused while the mouse is on them (`toasts.tsx:92`) | ✓ |
-| `<who> · Needs you` | an agent parked behind a chat turns blocked, its chat not looked at (`mods/chat/main.js:3465`); a hook's ask no chat shows (`lib/inbox.js:143`), body its reason; an Assistant only by its space's Notify | a new need whose chat isn't on screen, body `T.needReason` (question, `Plan to approve`, `Asks for X`, what it said), Notify as the window's (`toasts.tsx:36`) | ✓ |
+| `<who> · Needs you` | an agent parked behind a chat turns blocked, its chat not looked at (`mods/chat/main.js:3465`); a hook's ask no chat shows (`lib/inbox.js:143`), body its reason; a Coordinator only by its space's Notify | a new need whose chat isn't on screen, body `T.needReason` (question, `Plan to approve`, `Asks for X`, what it said), Notify as the window's (`toasts.tsx:36`) | ✓ |
 | Its click (an ask) | `tabs-tasks.inbox`: the Tasks panel's Needs you, whose row opens the chat | straight to the chat, where the card is answered | ◇ one step: the web's Needs you row would open the same chat |
-| `<who> · Finished` | the agent's turn ends while you weren't looking at its chat; an Assistant only on Notify All; body its terminal's title (`mods/chat/main.js:3465`) | a task leaving Working without needing you (body its name), an Assistant leaving Working (Notify All) (`toasts.tsx:50`) | ✓ |
-| An agent's own alert | `herdr-task alert`: `<who> · <title>` (60) over its body (300), alert level; a task's always, an Assistant's by Notify (`lib/inbox.js:171`) | the service reads the same label (`service/push.ts` agentAlerts → `Snapshot.alerts`), each new one a toast (`toasts.tsx:45`) | ✓ |
-| Provider cut-off | `<Assistant> · <why>`, `Write to it to carry on, or restart it.` (`lib/inbox.js:266`) | the service reads the same `.retries.json` (`service/push.ts` agentAlerts, once per cut), the same words, alert level | ✓ |
-| Error toasts | `Artifact didn't open`, `Assistant didn't open`, `Couldn't reach X`, `Space wasn't made`, `Home space wasn't made` (with `plainError`) | each web action says its failure where it was asked (the dialog or row); `toast()` is exported for the actions that have no place to say it (`toasts.tsx` toast) | ◇ the web's actions answer in place |
-| While the app is off screen | — (the window is the screen) | push alerts with the same words: `HERD-4 · Needs you`, `tt-repo Assistant · Needs you` (Notify Off: none), `HERD-4 · Finished` opening its Accept card, agents' own alerts (`service/push.ts` alertsOf) | ◇ a phone's lock screen |
+| `<who> · Finished` | the agent's turn ends while you weren't looking at its chat; a Coordinator only on Notify All; body its terminal's title (`mods/chat/main.js:3465`) | a task leaving Working without needing you (body its name), a Coordinator leaving Working (Notify All) (`toasts.tsx:50`) | ✓ |
+| An agent's own alert | `herdr-task alert`: `<who> · <title>` (60) over its body (300), alert level; a task's always, a Coordinator's by Notify (`lib/inbox.js:171`) | the service reads the same label (`service/push.ts` agentAlerts → `Snapshot.alerts`), each new one a toast (`toasts.tsx:45`) | ✓ |
+| Provider cut-off | `<Coordinator> · <why>`, `Write to it to carry on, or restart it.` (`lib/inbox.js:266`) | the service reads the same `.retries.json` (`service/push.ts` agentAlerts, once per cut), the same words, alert level | ✓ |
+| Error toasts | `Artifact didn't open`, `Coordinator didn't open`, `Couldn't reach X`, `Space wasn't made`, `Home space wasn't made` (with `plainError`) | each web action says its failure where it was asked (the dialog or row); `toast()` is exported for the actions that have no place to say it (`toasts.tsx` toast) | ◇ the web's actions answer in place |
+| While the app is off screen | — (the window is the screen) | push alerts with the same words: `HERD-4 · Needs you`, `tt-repo Coordinator · Needs you` (Notify Off: none), `HERD-4 · Finished` opening its Accept card, agents' own alerts (`service/push.ts` alertsOf) | ◇ a phone's lock screen |
 | No toasts float in the layout | Herdr's `notify()` instead | — | ◇ the web always has its toasts |
 
 ## Status bar
@@ -84,4 +84,4 @@ checks the window's askers say the same).
 | Close space: still working | none: it closes | (2.1's "can't be removed yet" question is gone) | ✓ |
 | Prompt: frame | title, `Name` over the field, the field, a hint line, the verb, Cancel (`mods/prompt-chat/main.js:91`) | `Dialog` + label + field | ✓ |
 | Rename tab | `Rename tab`, the field holding the name given (empty when unnamed, its name the placeholder), selected; `Save`; Enter saves, Esc cancels; empty unnames it (`lib/coordinator.js:393`) | `CF.RENAME_TAB` (`web/plugins/coordinators/client.tsx:306`), `assistantTab.named`, select on focus | ✓ |
-| Other dialogs | Close the Assistant (`mods/coordinator` view close), Rename space, worktrees, Add machine | see [header](header.md) and [dialogs](dialogs.md) | — |
+| Other dialogs | Close the Coordinator (`mods/coordinator` view close), Rename space, worktrees, Add machine | see [header](header.md) and [dialogs](dialogs.md) | — |

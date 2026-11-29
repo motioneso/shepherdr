@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { newsKey } from "./compat.ts";
 
-// An Assistant's chat is read again only when its conversation moves: the service tells open chats again when what
+// A Coordinator's chat is read again only when its conversation moves: the service tells open chats again when what
 // their news lines show changes (SHEP-29: "SHEP-28 ready" kept its Accept after the task was accepted and done).
 const row = (o: Record<string, unknown> = {}) => ({ space: "m3/sp1", ref: "SHEP-28", section: "ready", ready_at: 100, done_at: null, pct: 40, sub: "Ready", ...o }) as any;
 

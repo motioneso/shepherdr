@@ -26,17 +26,17 @@ export const tone = (level) => (level === "alert" || level === "error" ? "red" :
 
 export const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
-// One title format for what an agent says: "HERD-4 · Needs you", "~ Assistant · Finished".
+// One title format for what an agent says: "HERD-4 · Needs you", "~ Coordinator · Finished".
 export const NEEDS_YOU = "Needs you";
 export const FINISHED = "Finished";
 export const toastTitle = (who, what) => `${who} · ${what}`;
-// Who an Assistant is, by its space's name ("tt-repo Assistant"); a task's agent is its task's ref ("HERD-4"), on
+// Who a Coordinator is, by its space's name ("tt-repo Coordinator"); a task's agent is its task's ref ("HERD-4"), on
 // another machine with that machine's name, as the chat names an agent there (core/chat-view.js): "HERD-4 on vm".
-export const assistantWho = (spaceName) => (spaceName ? `${spaceName} Assistant` : "Assistant");
+export const assistantWho = (spaceName) => (spaceName ? `${spaceName} Coordinator` : "Coordinator");
 export const taskWho = (ref, machine) => (machine ? `${ref} on ${machine}` : ref);
 
 // Several toasts at once, in one line (a phone shows one toast): "2 tasks need you" when each is a task needing
-// you, "2 need you" when an Assistant is among them, else "3 updates".
+// you, "2 need you" when a Coordinator is among them, else "3 updates".
 export function together(list) {
   const n = list.length;
   if (list.every((x) => x.need)) return `${n} ${list.every((x) => x.task) ? "tasks " : ""}need you`;

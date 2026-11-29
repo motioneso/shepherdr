@@ -1,7 +1,7 @@
 # Tab bar, + menu, tab menu and pane header
 
 Window: `mods/tabs-tasks/main.js` (TB), `mods/new-menu-tasks/main.js` (NM), `mods/menu-tasks/main.js` (MT),
-`mods/coordinator/main.js` (CO: Switch agent, Close the Assistant), `mods/pane-chat/main.js` (PC) and
+`mods/coordinator/main.js` (CO: Switch agent, Close the Coordinator), `mods/pane-chat/main.js` (PC) and
 `mods/pane-chat/autopilot.js` (AP), `lib/coordinator.js` (LC: closeTab, renameTab, closeSpace). Web:
 `web/plugins/coordinators/client.tsx` (C), `web/plugins/terminal/client.tsx` (T), `web/src/App.tsx` (A),
 `service/compat.ts` (each space's `tabs`, `assistantTab`, `pilot`), `service/actions.ts` (`tab-rename`, `tab-close`,
@@ -26,18 +26,18 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 | Element | Window (file:line, exact words/control) | Web (file:line) | State |
 |---|---|---|---|
 | Where | TB:191 a bar over the panes, right of the sidebar | A:522 over the middle column; C:388 TabBar | ✓ |
-| Tabs, Assistant's first | TB:127 the coordinator tab pinned first | C:263 barTabs: `assistantTab` then `tabs` (service: the doc's tabs) | ✓ |
+| Tabs, Coordinator's first | TB:127 the coordinator tab pinned first | C:263 barTabs: `assistantTab` then `tabs` (service: the doc's tabs) | ✓ |
 | Tab name | TB:146 `tabName(name, program)`: given name, else (Herdr's "tb3") the program, else "Terminal" | service `tabName` (core) | ✓ |
-| Program icon | TB:157 the program table's icon | C:288 ModelIcon for an agent, TermIcon for a shell, none on an Assistant still waiting for its first message | ◇ the web's icon set (2.1's), no brand logos |
+| Program icon | TB:157 the program table's icon | C:288 ModelIcon for an agent, TermIcon for a shell, none on a Coordinator still waiting for its first message | ◇ the web's icon set (2.1's), no brand logos |
 | Name truncates at 170 px | TB:158 | C:288 `max-w-[170px] truncate` | ✓ |
 | " Z" on a zoomed tab | TB:158 | none | ◇ one pane per tab on the web: Herdr's own pane layout (splits, zoom) isn't drawn, so nothing zooms |
 | Spinner while working | TB:159 | C:89 Spin, C:288 | ✓ |
-| Red / green counts | TB:160 countBadge(need, ready): items in that tab, Tasks' Ready | C:273 countsOf: the Assistant's tab its space's needs and Ready tasks, another tab its own waiting agent; AttentionBadge | ✓ |
+| Red / green counts | TB:160 countBadge(need, ready): items in that tab, Tasks' Ready | C:273 countsOf: the Coordinator's tab its space's needs and Ready tasks, another tab its own waiting agent; AttentionBadge | ✓ |
 | Dot when no counts | TB:161 blocked / done | C:288 Dot need / done | ✓ |
 | Red / Green counts off | TB:137 shared counts.red / counts.green | C:288 `snap.look.red/green` | ✓ |
 | × on the shown tab | TB:162 closeTab | C:288 × "Close tab" → C:540 closeTab | ✓ |
 | Shown tab look | TB:146 raised, bordered | C:288 2.1's picked segment | ✓ |
-| Click shows it | TB:155 tab.select | C:278 showTab: the Assistant's chat (as it was, chat or terminal), another's terminal | ✓ |
+| Click shows it | TB:155 tab.select | C:278 showTab: the Coordinator's chat (as it was, chat or terminal), another's terminal | ✓ |
 | Double-click renames | TB:150 renameTab | C:288 onDoubleClick → TabRename | ✓ |
 | F2 renames | keys.json F2 → rename-tab (TB:58) | C:288 F2 on the focused tab | ✓ |
 | Right-click: tab menu | TB:156 menu-tasks popup | C:288 onContextMenu → C:505 TabMenu at the pointer | ✓ |
@@ -66,8 +66,8 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 |---|---|---|---|
 | Terminal | NM:66 `NEW_MENU.terminal`, key hint (tab.new) | C:188 `NEW_MENU.terminal` → `tab-new` | ✓ |
 | Terminal's key hint | NM:66 Ctrl+Shift+T | none | ◇ a key the browser keeps |
-| Assistant row | NM:67 `assistantRow`: "Show Assistant" with its tab, else "Assistant" hint C, on every machine's space (its Assistant runs there) | C:188 the same row (`assistantOpen`: its tab, or its agent running) | ✓ |
-| Assistant row does | NM:53 tab.select, or a new Assistant tab | C:188 shows the space's chat (its first message starts the Assistant, as the window's new tab does) | ✓ |
+| Coordinator row | NM:67 `assistantRow`: "Show Coordinator" with its tab, else "Coordinator" hint C, on every machine's space (its Coordinator runs there) | C:188 the same row (`assistantOpen`: its tab, or its agent running) | ✓ |
+| Coordinator row does | NM:53 tab.select, or a new Coordinator tab | C:188 shows the space's chat (its first message starts the Coordinator, as the window's new tab does) | ✓ |
 | C and 1–9 | NM:58 | C:164 useMenuKeys | ✓ |
 | "Start an agent" | NM:69 | C:188 MenuLabel | ✓ |
 | Agents offered | NM:50 `agentChoices`: installed first, then at most two that aren't; hint `agentHint` ("1".."9", "Not installed"), greyed | C:188 the same | ✓ |
@@ -81,14 +81,14 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Rows | MT:69 `tabMenu`: Rename…, Edit instructions… (Assistant's tab), Switch agent (an agent here, one installed), Restart, line, Close tab | C:437 TabMenuItems from `tabMenu`, for every tab | ✓ |
+| Rows | MT:69 `tabMenu`: Rename…, Edit instructions… (Coordinator's tab), Switch agent (an agent here, one installed), Restart, line, Close tab | C:437 TabMenuItems from `tabMenu`, for every tab | ✓ |
 | Switch agent's hint | MT `›` | C:437 `›` | ✓ |
 | Rename… | LC:393 prompt "Rename tab", label "Name", field the given name (empty if unnamed), placeholder its name, "Save" | C:570 TabRename (`RENAME_TAB`); `tab-rename` by tab id | ✓ |
-| Edit instructions… | MT:166 the assistant template beside the chat | C:437 openRole assistant.md | ✓ |
+| Edit instructions… | MT:166 the coordinator template beside the chat | C:437 openRole assistant.md | ✓ |
 | Switch agent submenu | CO:147 "Switch agent", "Checking installed agents…", installed agents, the running one greyed "Current", 1–9 | C:453 the same list in the menu's place (`SWITCH_AGENT`; the tab's agent from `machines.stats`) → `tab-switch`: restart.sh with that agent's `run`, as the window's | ✓ (◇ in place of the menu, not beside it: menus on the web don't open side submenus, a phone has no room) |
-| Restart | MT:183 at once, as it was (restart.sh; an Assistant from its template again) | C:453 `tab-switch` without an agent: restart.sh the same way | ✓ |
+| Restart | MT:183 at once, as it was (restart.sh; a Coordinator from its template again) | C:453 `tab-switch` without an agent: restart.sh the same way | ✓ |
 | Remote agents | MT:57 no Switch/Restart for another machine's agent | C:437 `remote` | ✓ |
-| Close tab | LC:380 an Assistant with workers asks (CO:182 "Close the Assistant?", Stop its workers / Let them finish, "Close Assistant"); the last tab asks "Close “name”?" | C:540 closeTab: the same order; C:628 CloseAssistant, C:604 CloseSpace (`CLOSE_SPACE`) | ✓ |
+| Close tab | LC:380 a Coordinator with workers asks (CO:182 "Close the Coordinator?", Stop its workers / Let them finish, "Close Coordinator"); the last tab asks "Close “name”?" | C:540 closeTab: the same order; C:628 CloseAssistant, C:604 CloseSpace (`CLOSE_SPACE`) | ✓ |
 | Keyboard ↑ ↓ Enter Esc | MT:192 | Menu (ui.tsx) | ✓ |
 | Space menu | MT:144 the sidebar's | [sidebar](sidebar.md) | ✓ |
 | Pane menu | MT:106 Split right/down, Zoom, right-clicks, Send back, Close pane | none | ◇ one pane per tab on the web: Herdr's own pane layout isn't drawn (the web's split view holds spaces and tasks, not terminals) |
@@ -97,7 +97,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Name | PC:215 "Assistant · Claude Code" (just "Assistant" before it starts); another tab its program | A:301 `place.header`; another tab `prog` | ✓ |
+| Name | PC:215 "Coordinator · Claude Code" (just "Coordinator" before it starts); another tab its program | A:301 `place.header`; another tab `prog` | ✓ |
 | Folder, ~ for home | PC:240 | A:301 `place.where` / the tab's `where` | ✓ |
 | The space's name | (not in the header: the sidebar and the tab) | desktop: same; phone: its top names the space | ◇ phone: no sidebar or tab bar |
 | Autopilot switch | AP:86 knob + "Autopilot" + `headerDetail` ("Next 09:30", "Queued", "Waking" pulsing, "On events", "Run now only") | C:42 Switch + word + `headerDetail` (`place.pilot`), "Waking" pulses | ✓ |
@@ -107,7 +107,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 | Status | PC:244-246 spinner; "Needs you" pill; done dot | C:103 StatusMark | ✓ |
 | × on hover: End agent | PC:249-258 "End Claude Code?" Cancel / End agent (`endAgent`), tooltip "End Claude Code" | C:116 PaneEnd, same words → `tab-end` | ✓ |
 | Split right, Split down, Zoom | PC:254-256 | none | ◇ one pane per tab on the web: Herdr's own pane layout isn't drawn |
-| Chat \| Terminal | PC:259 the Assistant's and every Claude Code / Codex pane's | T:337 the Assistant's, and another Claude Code / Codex tab's (`ui.tabView`); phone: ⋯ › Show | ✓ (◇ phone) |
+| Chat \| Terminal | PC:259 the Coordinator's and every Claude Code / Codex pane's | T:337 the Coordinator's, and another Claude Code / Codex tab's (`ui.tabView`); phone: ⋯ › Show | ✓ (◇ phone) |
 | Chat for another agent tab | PC:217 its chat: the agent's own session log, "Message Claude Code" | A:301 the chat view on the tab's key (t:<address>; the service follows any agent terminal), placeholder `Message <agent>`; its terminal while Terminal (the window's default for a tab from +) | ✓ (◇ which one shows is the web's own: switching here doesn't move the window's pane) |
 | Hover order (buttons before the switch) | PC:252 | A:301 placeHeader by order | ✓ |
 | Header ⋯ (2.1's) | (none) | phone only | ✓ (◇ phone) |

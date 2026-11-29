@@ -89,10 +89,10 @@ export function bgHides(task, live, now = Date.now()) {
 // ([{ address, status, ... }], only while it runs or is ready); loaded: false while its machine's agents
 // aren't known yet; each { address, status, turn, role }. The same rules as herdr-task's status_aside():
 // its record, then its agents' own status. Needs you holds only what the person must do (an agent asking,
-// a flagged question, signed out). Every other stop is an aside: Working on the board, the space's Assistant
-// told. aside: "idle" | "stopped" | "attention" | "provider" | null. Without a running Assistant an aside is Needs
+// a flagged question, signed out). Every other stop is an aside: Working on the board, the space's Coordinator
+// told. aside: "idle" | "stopped" | "attention" | "provider" | null. Without a running Coordinator an aside is Needs
 // you again, with the kind it had before asides. The news pass stamps task.assistant = true while the space's
-// Assistant runs; a task it never stamped counts as having none, the safe side.
+// Coordinator runs; a task it never stamped counts as having none, the safe side.
 export function place(list, task, { live = [], loaded = true, now = Date.now() } = {}) {
   const st = task.state;
   if (!(st === "running" || st === "ready")) live = [];
@@ -100,7 +100,7 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   const states = live.map((a) => a.status);
   let section = ["todo", "queued", "done"].includes(st) ? st : null, needs = null, why = null, aside = null;
   const need = (kind, text) => { section = "needs"; needs = kind; why = text; };
-  // Goes to the Assistant; with none, the person gets it as before.
+  // Goes to the Coordinator; with none, the person gets it as before.
   const toAssistant = (kind, text, needsKind, asideText = text) => {
     if (!task.assistant) need(needsKind, text);
     else { section = "working"; aside = kind; why = asideText; }
@@ -133,7 +133,7 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   // agent, or the agent is idle before its first message lands.
   else if (starting(task, now)) section = "working";
   // Idle but a background run of its own was seen lately, and its last turn ended less than BG_HIDE_MS ago: still
-  // at work. Never with no Assistant: then the person gets the idle agent as Needs you.
+  // at work. Never with no Coordinator: then the person gets the idle agent as Needs you.
   else if (task.assistant && bgHides(task, live, now)) { section = "working"; why = "Waiting on a background run"; }
   // Quiet without saying ready: alive, it ended its turn (on what: task.waits); its process
   // gone, the agent stopped.

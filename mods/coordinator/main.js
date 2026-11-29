@@ -18,7 +18,7 @@ import { SWITCH_AGENT } from "./core/menus.js";
 // The instructions view's words (its note per role, Saved., Done): core/settings.js (the web app's editor reads the same).
 import { INSTRUCTIONS } from "./core/settings.js";
 
-// The instructions view edits props.file (default: the assistant template); props.role picks its note.
+// The instructions view edits props.file (default: the coordinator template); props.role picks its note.
 // Panes saved before the roles became templates name the old files: they open the templates.
 const TEMPLATES = () => `${home()}/.config/herdr-core/templates`;
 const MOVED = () => ({ [`${TEMPLATES()}/coordinator.md`]: `${TEMPLATES()}/assistant.md`,
@@ -364,7 +364,7 @@ export default class Coordinator extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child("Close the Assistant?"))
+      .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child("Close the Coordinator?"))
       .child(div().text_size(TEXT.body).text_color(t.muted).child(n
         ? `It has ${n} worker${n > 1 ? "s" : ""} running. Their branches and worktrees stay either way.`
         : "It has no workers running."))
@@ -372,6 +372,6 @@ export default class Coordinator extends View {
         .child(choice("stop", true, "Stop its workers", "Ends the agents it started and closes their tabs."))
         .child(choice("keep", false, "Let them finish", "Workers keep running in their own tabs, on their own.")))
       .child(div().flex_1())
-      .child(dialogFooter({ onCancel: () => closeOverlay(p.overlay), primary: { id: "confirm", label: "Close Assistant", onClick: confirm } }));
+      .child(dialogFooter({ onCancel: () => closeOverlay(p.overlay), primary: { id: "confirm", label: "Close Coordinator", onClick: confirm } }));
   }
 }

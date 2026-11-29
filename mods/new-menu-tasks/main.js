@@ -4,7 +4,7 @@ import { theme, knownAgents, run, openOverlay, closeOverlay, props, window, keys
 import { spaces, panes, inRender } from "./live.js";
 import { coordinatorTab, requestCoordinator } from "./coordinator.js";
 import { H, TEXT, RADIUS } from "./ui.js";
-// The rows' words, the Assistant's row and the agents offered: core/menus.js (the web app's + menu reads the same).
+// The rows' words, the Coordinator's row and the agents offered: core/menus.js (the web app's + menu reads the same).
 import { NEW_MENU, assistantRow, agentChoices, agentHint } from "./core/menus.js";
 
 function shortcut(name) {

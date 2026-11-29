@@ -139,7 +139,7 @@ MAIN_WATCH_MS = 3 * 3600000  # how long main is watched after a task merges thro
 
 def watch_main(s, task, sha=None):
     """A task just merged through its pull request: its base branch on GitHub is watched for a few
-    hours (ghnews.main_pass), so the Assistant hears once if it goes red (as Shepherdr)."""
+    hours (ghnews.main_pass), so the Coordinator hears once if it goes red (as Shepherdr)."""
     if not task.get("pr"):
         return
     base = task.get("base") or "main"

@@ -7,7 +7,7 @@ Made from the window's mod (`mods/shepherdr-settings`, with `lib/settings.js`, `
 Shared, so the two can't drift: `core/settings.js` holds every page's title, every row's title and line, the button
 words, the scope lines ("Changed here · Reset", "Same as everywhere", "N spaces use their own", "Only for … on …"), the
 rows' choices, the model button's words (`modelLabel`, `choicesFrom`, `roleSel`, `chooseModel`), Backup's warning
-(`backupProblem`), Home Assistant's line (`homeAbout`), an add-on's line (`addonAbout`), Web's state (`webState`) and
+(`backupProblem`), Home Coordinator's line (`homeAbout`), an add-on's line (`addonAbout`), Web's state (`webState`) and
 the instructions editor's notes. The window's mod (`main.js`, `layout.js`, `machines-section.js`, `secrets-section.js`,
 `web-section.js`, `base-branch.js`, `lib/settings.js`, `mods/coordinator/main.js`; copies by `bin/sync-shared`), the
 service (`service/settings.ts`, `service/window.ts`, `service/compat.ts`) and the web (`web/src/Settings.tsx`,
@@ -43,7 +43,7 @@ an add-on's line and Web's state; `service/settings.test.ts` checks the rows the
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Rows | `main.js:467` Assistant, Workers, Reviewer (ROLES: titles and lines) | `service/settings.ts` agents() | ✓ |
+| Rows | `main.js:467` Coordinator, Workers, Reviewer (ROLES: titles and lines) | `service/settings.ts` agents() | ✓ |
 | Model button | `lib/settings.js:143` quiet button, "Opus 5.5 · 1M · High ⌄" (modelLabel) | `Role.tsx:38` ModelButton: the words and ⌄, no box (was a "Opus 1M" pill) | ✓ |
 | Unset role | the CLI's own defaults (choicesFrom defaults); unset Reviewer "Other CLI (Codex)" | `service/settings.ts` (roleSel, otherCliWords), choices read by `service/main.ts` readDefaults | ✓ |
 | "Loading agents…" | `main.js` roleRow | value until the CLIs are read | ✓ |
@@ -75,7 +75,7 @@ an add-on's line and Web's state; `service/settings.test.ts` checks the rows the
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Notify row | `main.js:436` segmented All / Needs me / Off, "What reaches you from a space's Assistant. Tasks always alert." | `service/compat.ts` (NOTIFY_ABOUT), Segments | ✓ (was a long 2.1 page line) |
+| Notify row | `main.js:436` segmented All / Needs me / Off, "What reaches you from a space's Coordinator. Tasks always alert." | `service/compat.ts` (NOTIFY_ABOUT), Segments | ✓ (was a long 2.1 page line) |
 | Machines that set their own before | rows "<machine>" "Its spaces use X." Reset | `service/compat.ts` rows `notify.machine@m` with Reset, `service/main.ts` clears it | ✓ (was missing) |
 | Alerts on this device | none (the window gets the system's notifications) | Turn on | ◇ a browser must ask the device before it can alert |
 
@@ -101,7 +101,7 @@ an add-on's line and Web's state; `service/settings.test.ts` checks the rows the
 | Under each: all machines | "1 machine uses its own" | ST.machinesOwn | ✓ |
 | Under each: a machine | "Same as all machines" / "Changed here · Reset" | from/inherits "all machines" | ✓ |
 | Machine block | `:132` its name, then health and plans (machineDetails) | `MachineDetails.tsx` (core/machines.js words) under the machine's name | ✓ (health/plans were missing) |
-| Home Assistant | `:60` switch, its line from the home round (homeAbout), Make home space beside it when there is none | Switch, homeAbout, row.extra button (`service/main.ts` home.makereq, also on turning it on) | ✓ (Make home space and the round's lines were missing) |
+| Home Coordinator | `:60` switch, its line from the home round (homeAbout), Make home space beside it when there is none | Switch, homeAbout, row.extra button (`service/main.ts` home.makereq, also on turning it on) | ✓ (Make home space and the round's lines were missing) |
 | Limits · Set its own | `:150` "Limits" "Same as all machines." Set its own | reveals row, ST.MACHINES.own | ✓ |
 | Set before for its spaces | `:153` names, "These still apply to its spaces unless a space sets its own." Reset | button row | ✓ |
 

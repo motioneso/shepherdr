@@ -1,5 +1,5 @@
 // Settings: Shepherdr's settings window (the sidebar foot's Shepherdr; lib/ui.js openSettings). How
-// Assistants, workers and reviewers run, how tasks are reviewed, merged and queued, Autopilot,
+// Coordinators, workers and reviewers run, how tasks are reviewed, merged and queued, Autopilot,
 // Notify, Secrets, Machines and the Window's switches; Herdr's own settings are the sidebar foot's
 // other button, Settings. Props: { space?: that space's own settings, section? }.
 // One scope (DECISIONS.md, "UI/UX review decisions"): it edits Everywhere. A space's own values
@@ -432,7 +432,7 @@ export default class ShepherdrSettings extends View {
 
   // Sections -------------------------------------------------------------
 
-  // Notify (notify.js), as Shepherdr's: what reaches you from a space's Assistant. A space's own
+  // Notify (notify.js), as Shepherdr's: what reaches you from a space's Coordinator. A space's own
   // is set in its settings or its sidebar menu.
   notify(t) {
     const sc = this.scope;
@@ -531,7 +531,7 @@ export default class ShepherdrSettings extends View {
         segmented("archive", withValue(ARCHIVE, days, daysWord), days, (v, _e, cx) => this.set("tasks", "archive_after", v, cx)),
         this.scoped("tasks", "archive_after")))
       // Per repo (a space's scope is its repo): off, its tasks work in the folder itself, as in a
-      // folder without git, and the Assistant queues tasks that touch the same files.
+      // folder without git, and the Coordinator queues tasks that touch the same files.
       .child(this.row(t, rowTitle("tasks.worktrees"), ABOUT["tasks.worktrees"],
         toggleSwitch("worktrees", k.worktrees !== false, (next, _e, cx) => this.set("tasks", "worktrees", next, cx)),
         this.scoped("tasks", "worktrees")))

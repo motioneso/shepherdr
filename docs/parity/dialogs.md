@@ -2,7 +2,7 @@
 
 Made from the window's mods: `mods/newspace` (and its opener and sizes, `lib/coordinator.js` newSpace / NEWSPACE),
 `mods/machine-add-chat`, `mods/spaces-chat/rename.js` and `icon.js`, Herdr's own worktree dialog (`mods/worktree` in the
-Herdr home: Herdr ships it, Shepherdr opens it from `mods/spaces-chat/popups.js:80`), the Assistant's close dialog
+Herdr home: Herdr ships it, Shepherdr opens it from `mods/spaces-chat/popups.js:80`), the Coordinator's close dialog
 (`mods/coordinator/main.js` closeDialog) and `mods/prompt-chat` (Rename tab). ✓ matches, ◇ a web-only form on purpose
 (why), ✗ still differs.
 
@@ -25,7 +25,7 @@ a × in its header: ◇ the web has no window frame, and a touch screen has no E
 
 | Element | Window (file:line, exact words/control) | Web (file:line) | State |
 |---|---|---|---|
-| Opens from | the + menu's New space, a machine's + › New space, Ctrl+Shift+N (`mods/tabs-tasks/main.js:61`, `mods/spaces-chat/popups.js:42`) | the Assistant's + menu (`web/plugins/coordinators/client.tsx`), a machine's + › New space (`web/plugins/places/client.tsx`), `openAddSpace` (`add.tsx:19`) | ✓ |
+| Opens from | the + menu's New space, a machine's + › New space, Ctrl+Shift+N (`mods/tabs-tasks/main.js:61`, `mods/spaces-chat/popups.js:42`) | the Coordinator's + menu (`web/plugins/coordinators/client.tsx`), a machine's + › New space (`web/plugins/places/client.tsx`), `openAddSpace` (`add.tsx:19`) | ✓ |
 | Ctrl+Shift+N | opens it on the shown space's machine (`keys.json`) | none | ◇ the browser keeps Ctrl+Shift+N (a private window) |
 | Its machine | the one it was opened for, else the shown space's, else this computer; no machine picker (`lib/coordinator.js:180`) | the same (`add.tsx:68`); 2.1's machine picker removed | ✓ |
 | Before it opens | the machine's recent folders and home are found first; unreachable: toast `Couldn't reach vm` / `Try New space again once it's connected.` (`lib/coordinator.js:183`) | `api/newspace` (`service/spaces.ts` newSpaceInfo) while the field waits; unreachable: the same words in red in the footer (`add.tsx:89`) | ◇ the web's dialog is already open when it asks, so it says it there |
@@ -43,7 +43,7 @@ a × in its header: ◇ the web has no window frame, and a touch screen has no E
 | Make it a git repo | a checkbox, on by default, `Make it a git repo` + dim `so each task gets its own worktree`, for a folder outside git that isn't home or / (`main.js:284`) | `role="checkbox"`, `W.makeRepo` / `W.makeRepoWhy`, `NS.offersRepo` (`add.tsx:295`) | ✓ |
 | In a repo | branch icon + `A git repo: each task gets its own worktree` (`main.js:289`) | `W.isRepo` (`add.tsx:301`) | ✓ |
 | Footer | an error in red at the left, `Cancel`, `Create space` (`Creating…`), disabled until the folder is known (`main.js:339`) | `add.tsx:305` | ✓ |
-| Create | mkdir -p a missing folder (`Couldn't make ~/x.`), git init on main + `First commit` (`Couldn't make it a git repo: …`), named as Herdr names it (`Home` at home, its repo's, else its folder's), its icon kept, its Assistant (on the space's machine) when Settings says so, lands in it (`main.js:219`, `:225`, `:236`, `lib/coordinator.js` createSpace) | `service/spaces.ts` newSpace with `NS.NEW_REPO`, `NS.placeName`, `NS.WORDS.cantMake` / `cantRepo`; the window's tab bar gives a new space its Assistant, on any machine without a Shepherdr window of its own; the web opens it once it shows (`add.tsx:110`) | ✓ |
+| Create | mkdir -p a missing folder (`Couldn't make ~/x.`), git init on main + `First commit` (`Couldn't make it a git repo: …`), named as Herdr names it (`Home` at home, its repo's, else its folder's), its icon kept, its Coordinator (on the space's machine) when Settings says so, lands in it (`main.js:219`, `:225`, `:236`, `lib/coordinator.js` createSpace) | `service/spaces.ts` newSpace with `NS.NEW_REPO`, `NS.placeName`, `NS.WORDS.cantMake` / `cantRepo`; the window's tab bar gives a new space its Coordinator, on any machine without a Shepherdr window of its own; the web opens it once it shows (`add.tsx:110`) | ✓ |
 | 2.1's extras | — | the machine picker, the Name field and its rules, `Likely repos`, `Already a space.` and the status sentences: removed | ✓ |
 
 ## Rename (space, section, machine) and New section
@@ -111,12 +111,12 @@ The window's is Herdr's own `mods/worktree/main.js` (in the Herdr home; cited as
 | Esc | closes (`main.js:170`) | `AddMachine.tsx:66` | ✓ |
 | 2.1's extras | — | the one `Host` field dialog with `Adding…`: removed | ✓ |
 
-## Close the Assistant, Rename tab
+## Close the Coordinator, Rename tab
 
 | Element | Window (file:line, exact words/control) | Web (file:line) | State |
 |---|---|---|---|
-| Close: when | only while the Assistant has workers; else its tab closes (its space's last: Close space's confirm) (`lib/coordinator.js:380`) | counts first, then the same (`web/plugins/coordinators/client.tsx` closeTab flow) | ✓ |
-| Close: title, text | `Close the Assistant?`, `It has N worker(s) running. Their branches and worktrees stay either way.` (`mods/coordinator/main.js:191`) | `coordinators/client.tsx` CloseAssistant | ✓ |
+| Close: when | only while the Coordinator has workers; else its tab closes (its space's last: Close space's confirm) (`lib/coordinator.js:380`) | counts first, then the same (`web/plugins/coordinators/client.tsx` closeTab flow) | ✓ |
+| Close: title, text | `Close the Coordinator?`, `It has N worker(s) running. Their branches and worktrees stay either way.` (`mods/coordinator/main.js:191`) | `coordinators/client.tsx` CloseAssistant | ✓ |
 | Close: choices | `Stop its workers` / `Ends the agents it started and closes their tabs.`, `Let them finish` / `Workers keep running in their own tabs, on their own.`, Stop first; Up/Down switch (`main.js:197`) | radio rows, the same words | ✓ |
-| Close: buttons | `Cancel`, `Close Assistant`; Enter confirms (`main.js:200`) | the same | ✓ |
+| Close: buttons | `Cancel`, `Close Coordinator`; Enter confirms (`main.js:200`) | the same | ✓ |
 | Rename tab | `Rename tab`, label `Name`, value the name given (empty: unnamed), placeholder its name, `Save` (`mods/prompt-chat/main.js:42`, `lib/coordinator.js` renameTab) | `CF.RENAME_TAB` (`coordinators/client.tsx` TabRename; `core/confirm.js`) | ✓ |

@@ -41,7 +41,7 @@ describe("rows", () => {
     const terms = { t1: { labels: { "herdr.role": "reviewer" } }, t2: { labels: { "herdr.role": "coordinator" } }, "vm/t3": { name: "herd-12-fix" } };
     const find = (a) => terms[a] ?? null;
     expect(senderName("t1", "", { find })).toBe("Reviewer");
-    expect(senderName("t2", "", { find })).toBe("Assistant");
+    expect(senderName("t2", "", { find })).toBe("Coordinator");
     expect(senderName("vm/t3", "", { find })).toBe("HERD-12 on vm");
     expect(senderName("t9 shep-7-web", "", { find, taskOf: () => null })).toBe("SHEP-7");
     expect(senderName("box/ppid:12", "From Coverage: hi")).toBe("Coverage");

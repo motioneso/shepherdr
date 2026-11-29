@@ -298,7 +298,7 @@ function TerminalView({ chatKey, panel }: { chatKey: string; panel?: boolean }) 
   )
 }
 
-/** A phone has no room for 3.0's tab bar: its ⋯ lists the space's tabs (the Assistant's first, the shown one ticked),
+/** A phone has no room for 3.0's tab bar: its ⋯ lists the space's tabs (the Coordinator's first, the shown one ticked),
  *  then Chat or Terminal, which a wider header shows as its own switch. Wider, the tab bar has the tabs. */
 function PlaceTerm({ place }: { place: Place }) {
   const ui = useUI()
@@ -307,7 +307,7 @@ function PlaceTerm({ place }: { place: Place }) {
   const other = !!ui.term?.startsWith('t:') && (place.tabs ?? []).some((t) => t.term === ui.term)
   const on = ui.term === place.chat
   const go = (term: string | null) => setUI({ term, arts: null, menu: false, plus: null, pick: null })
-  const tabs = [{ term: null as string | null, name: place.assistantTab?.name ?? 'Assistant', cli: place.assistantTab?.cli }, ...(place.tabs ?? [])]
+  const tabs = [{ term: null as string | null, name: place.assistantTab?.name ?? 'Coordinator', cli: place.assistantTab?.cli }, ...(place.tabs ?? [])]
   return (
     <>
       {/* Settings › Window › Show tabs off: the space's tabs aren't listed */}
@@ -340,7 +340,7 @@ function PlaceTerm({ place }: { place: Place }) {
   )
 }
 
-/** 3.0's Chat | Terminal in the Assistant's header (a desktop's or tablet's) */
+/** 3.0's Chat | Terminal in the Coordinator's header (a desktop's or tablet's) */
 function ChatOrTerminal({ place }: { place: Place }) {
   const device = useUI((u) => u.device)
   const term = useUI((u) => u.term === place.chat)

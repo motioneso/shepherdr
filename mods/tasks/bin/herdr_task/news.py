@@ -1,4 +1,4 @@
-"""News: what changed in a space's tasks, told to its Assistant."""
+"""News: what changed in a space's tasks, told to its Coordinator."""
 
 import fcntl
 import json
@@ -23,7 +23,7 @@ from .takeover import backup_news
 
 
 # ---- news -----------------------------------------------------------------------------------
-# Herdr itself tells a space's Assistant (its coordinator) when one of its tasks needs the person
+# Herdr itself tells a space's Coordinator (its coordinator) when one of its tasks needs the person
 # (with the reason), is Ready, is Done, failed, or went quiet: one tagged line each, and the lines
 # of one moment as one message (as Shepherdr's task news); workers don't report. The status is
 # the one people see (view(): task_status() and its reason, as `list` and the Tasks panel). Each
@@ -32,7 +32,7 @@ from .takeover import backup_news
 
 NEWS = os.path.join(STORE, ".news.json")
 NEWS_SETTLE_MS = 5000          # a line waits this long for others of the same moment
-NEWS_KEEP_MS = 6 * 3600000     # undelivered (no Assistant to tell) this long: dropped
+NEWS_KEEP_MS = 6 * 3600000     # undelivered (no Coordinator to tell) this long: dropped
 QUIET_MS = 20 * 60000          # Working with nothing happening this long: stalled
 NEWS_BG_GRACE_MS = 10 * 60000  # idle within this long of a background-run stamp (bg_busy): no line
 NEWS_VERSION = 2               # .news.json written by the aside rules; an older one is only a baseline
@@ -97,7 +97,7 @@ def news_state(s, t, live):
     event = {"ready": "ready", "done": "done", "needs": "needs-you"}.get(v["status"])
     aside = v.get("aside")
     if aside:
-        # Assistant-only stops: the board says Working, the Assistant is told.
+        # Coordinator-only stops: the board says Working, the Coordinator is told.
         event = {"idle": "idle", "stopped": "failed", "provider": "failed", "attention": "attention"}[aside]
         if str(v.get("why") or "").startswith("Couldn't start"):
             event = "failed"
@@ -105,7 +105,7 @@ def news_state(s, t, live):
         if event == "idle" and t.get("bg_cmd") and now() - (t.get("bg_busy") or 0) < BG_BUSY_MS:
             v["why"] = f"{v.get('why') or 'Waits for your reply'} (still running: {t['bg_cmd']})"
     elif event == "needs-you" and t.get("assistant") and v["needs"] == "provider":
-        event = "failed"  # signed out: the person's, and the Assistant hears it failed
+        event = "failed"  # signed out: the person's, and the Coordinator hears it failed
     stall = stall_of(t, v, live) if v["status"] == "working" else None
     return v, event, stall
 
@@ -117,7 +117,7 @@ def cur_status_resets(status):
 
 def news_pass(report, folder=None):
     """Notes each task's status; queues a line for each change worth telling, and sends the lines
-    that settled, one message per Assistant. Runs inside the tick lock (scheduler, tick)."""
+    that settled, one message per Coordinator. Runs inside the tick lock (scheduler, tick)."""
     try:
         with open(NEWS) as f:
             state = json.load(f)
@@ -128,7 +128,7 @@ def news_pass(report, folder=None):
     if upgrade:
         state["outbox"] = []  # lines queued under the old rules are old news
     state["v"] = NEWS_VERSION
-    assistants = {}  # space -> its Assistant's address or None, looked up once a pass
+    assistants = {}  # space -> its Coordinator's address or None, looked up once a pass
     seen, outbox, quiet = state.setdefault("seen", {}), state.setdefault("outbox", []), state.setdefault("quiet", {})
     current = {}  # key -> (status, stall mark), to check queued lines against
     for path in store_files(folder):
@@ -151,7 +151,7 @@ def news_pass(report, folder=None):
                     outbox[:] = [x for x in outbox if x["key"] != key]
                     continue
                 live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] if t["state"] in ("running", "ready") else []
-                # The Assistant's running or not, as the board's rule reads it (task["assistant"]); a task
+                # The Coordinator's running or not, as the board's rule reads it (task["assistant"]); a task
                 # nobody stamped counts as having none, so Needs you, never an aside nobody hears.
                 space = bare(t["space"]) if t.get("space") else None
                 if s.write and space and t["state"] in ("running", "ready"):
@@ -248,7 +248,7 @@ def news_pass(report, folder=None):
                     if rec is not None and x["tell"] not in rec.setdefault("told", []):
                         rec["told"].append(x["tell"])
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
-            # Kept for the main machine's home Assistant, which keeps every machine's overview.
+            # Kept for the main machine's home Coordinator, which keeps every machine's overview.
             try:
                 from .home import log_news
                 log_news([{"at": now(), "space": space, "folder": batch[0].get("folder"), "to": to, "lines": [x["text"] for x in batch]}])
@@ -266,13 +266,13 @@ def news_pass(report, folder=None):
     os.replace(tmp, NEWS)
 
 
-READ = "herdr.chat.read"  # the Assistant's turn last read (mods/chat/unread.js)
+READ = "herdr.chat.read"  # the Coordinator's turn last read (mods/chat/unread.js)
 NO_REPLY = re.compile(r"^\s*(?:<hc\s+no-reply\s*/>|</?no-reply\b[^\n]*)\s*$")
 
 
 def news_read(quiet):
-    """Unread is a new turn of the Assistant's (mods/chat/unread.js). News it answered only with
-    <no-reply> shows nothing, so it isn't new: an Assistant read before the news is read after
+    """Unread is a new turn of the Coordinator's (mods/chat/unread.js). News it answered only with
+    <no-reply> shows nothing, so it isn't new: a Coordinator read before the news is read after
     it too. quiet = {address: {turn, at}}, the ones told while read; done ones leave it."""
     for addr, q in list(quiet.items()):
         k = hc_json("get", addr) or {}
@@ -321,7 +321,7 @@ def news_send(address, text, check=True):
 
 # ---- the person is writing ------------------------------------------------------------------
 # Nothing automatic is typed into an agent while the person writes to it (HERD-71): news,
-# autopilot wakes, the overview, GitHub news, another Assistant's words, a task's messages. They
+# autopilot wakes, the overview, GitHub news, another Coordinator's words, a task's messages. They
 # wait until the person has sent or cleared what they wrote, then go as one message. Writing is
 # its chat box holding unsent words (mods/chat labels the terminal herdr.typing=<ms>, again each
 # minute while they stay, removed once they're gone), or the CLI's own input line holding text

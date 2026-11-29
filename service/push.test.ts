@@ -25,7 +25,7 @@ test("an alert encrypted for a subscription decrypts with its keys", async () =>
   expect(new TextDecoder().decode(plain.slice(0, -1))).toBe('{"title":"SHEP-7 needs you"}');
 });
 
-// the window's toast words: who and what, an Assistant by its space, its Notify followed
+// the window's toast words: who and what, a Coordinator by its space, its Notify followed
 test("alerts say what the window's toasts say", () => {
   const place = (level: string) => ({ name: "Notify", level: "sp1", rows: [{ key: "notify", value: level }] });
   const snap = (level = "Needs me") => ({
@@ -36,12 +36,12 @@ test("alerts say what the window's toasts say", () => {
     alerts: [{ id: "a1", title: "HERD-4 · Stuck", body: "why", notify: true }],
   });
   const a = [...alertsOf(snap()).values()];
-  expect(a.map((x) => x.title)).toEqual(["tt-repo Assistant · Needs you", "HERD-5 · Needs you", "HERD-4 · Finished", "HERD-4 · Stuck"]);
+  expect(a.map((x) => x.title)).toEqual(["tt-repo Coordinator · Needs you", "HERD-5 · Needs you", "HERD-4 · Finished", "HERD-4 · Stuck"]);
   expect(a[0].body).toBe("Rerun CI?");
   // another machine's task by its machine's name, never its raw id ("m3:HERD-6")
   const far = { ...snap(), machines: [{ machine: "m3", name: "MacBook" }], needs: [{ id: "q3", chat: "m3:HERD-6/worker", place: "sp1", task: "m3:HERD-6" }], tasks: [], alerts: [] };
   expect([...alertsOf(far).values()].map((x) => x.title)).toEqual(["HERD-6 on MacBook · Needs you"]);
-  // Notify Off: nothing from its Assistant; tasks as always
+  // Notify Off: nothing from its Coordinator; tasks as always
   expect([...alertsOf(snap("Off")).values()].map((x) => x.title)).toEqual(["HERD-5 · Needs you", "HERD-4 · Finished", "HERD-4 · Stuck"]);
 });
 
@@ -49,5 +49,5 @@ test("an agent's own alert, from its label", () => {
   const snap = { places: [{ id: "sp1", name: "tt-repo", chat: "sp1" }], tasks: [], settings: [] };
   const terms = [{ address: "t1", state: "live", labels: { "herdr.role": "coordinator", "herdr.alert": JSON.stringify({ id: "x", at: 5, title: "Can't wait", body: "Look now" }) } }];
   const out = agentAlerts(terms, snap, (a) => (a === "t1" ? "sp1" : null), "/nonexistent");
-  expect(out).toEqual([{ id: "x", at: 5, title: "tt-repo Assistant · Can't wait", body: "Look now", chat: "sp1", place: "sp1", notify: true }]);
+  expect(out).toEqual([{ id: "x", at: 5, title: "tt-repo Coordinator · Can't wait", body: "Look now", chat: "sp1", place: "sp1", notify: true }]);
 });

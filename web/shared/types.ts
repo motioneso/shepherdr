@@ -56,7 +56,7 @@ export function nameProblem(name: string, taken: string[] = []): string | undefi
 
 /** what a tab's agent is doing, as Herdr's status: a spinner, needs you, done (a dot), or nothing */
 export type TabState = 'working' | 'blocked' | 'done' | 'idle'
-/** a space's tab other than its Assistant's (Shepherdr 3's tab bar) */
+/** a space's tab other than its Coordinator's (Shepherdr 3's tab bar) */
 export interface PlaceTab {
   id?: string
   name: string
@@ -85,9 +85,9 @@ export interface Place {
   /** Shepherdr 3: the space's other tabs (a terminal or an agent each), by name, with the key their terminal opens by;
    *  as 3.0's tab bar: Herdr's tab id, whether a name was given, the agent CLI in it, its status and its folder */
   tabs?: PlaceTab[]
-  /** Shepherdr 3: its Assistant's own tab, first in the tab bar (live: its agent runs) */
+  /** Shepherdr 3: its Coordinator's own tab, first in the tab bar (live: its agent runs) */
   assistantTab?: { id?: string; name: string; named: boolean; state: TabState; live: boolean; cli?: string; agent?: string }
-  /** Shepherdr 3: its Autopilot as the Assistant's header shows it (this computer's spaces): on, its next wake, queued
+  /** Shepherdr 3: its Autopilot as the Coordinator's header shows it (this computer's spaces): on, its next wake, queued
    *  (pending) or waking (inflight), its events, and blank: its heartbeat still unwritten */
   pilot?: { on: boolean; next_run: number | null; pending: boolean; inflight: boolean; events: string[]; blank: boolean }
   /** its name, Slack-channel style ("my-project"), unique on its machine: the slug its links and commands use */
@@ -115,10 +115,10 @@ export interface Place {
   git?: 'main' | 'linked'
   /** its repo (the common .git folder): worktree spaces nest under their repo's main space */
   repo?: string
-  /** its chat's header under its name, as 3.0's pane header: "Assistant · Claude Code", and the folder it works in */
+  /** its chat's header under its name, as 3.0's pane header: "Coordinator · Claude Code", and the folder it works in */
   header?: string
   where?: string
-  /** the folder its Assistant works in now, as the window's pane header shows it (`where` until it has one) */
+  /** the folder its Coordinator works in now, as the window's pane header shows it (`where` until it has one) */
   cwd?: string
   /** where its artifacts are kept (its repo's main folder, else its own) and that folder's name, as the window's
    *  Artifacts header ("~" at home) */
@@ -395,7 +395,7 @@ export interface Question {
   terminal?: boolean
   /** A CLI's own menu: a tap presses that choice at once. */
   press?: boolean
-  /** a task worker's ask in its Assistant's chat (3.0's): headed by its task, "Open chat" goes to its own chat */
+  /** a task worker's ask in its Coordinator's chat (3.0's): headed by its task, "Open chat" goes to its own chat */
   by?: { ref: string; title?: string; chat: string }
   /** A terminal checkbox prompt can be declined without enabling any of its choices. */
   reject?: string
@@ -558,7 +558,7 @@ export interface Message {
   /** 3.0's quiet row for a message the person didn't type: a launch brief ("New session", "Task brief") or one
    *  another agent sent ("Message from Reviewer"); its words (text) open under it. bare: no preview (a fresh start) */
   brief?: { label: string; bare?: boolean }
-  /** 3.0's task news line in an Assistant's chat (core/chat-view.js newsWords): its mark, what happened, the rest;
+  /** 3.0's task news line in a Coordinator's chat (core/chat-view.js newsWords): its mark, what happened, the rest;
    *  live: still needs you (red); accept: the newest ready line of a task still Ready */
   news?: { task: string; ref: string; mark: 'started' | 'needs' | 'ready' | 'done' | 'other'; what: string; text: string; live?: boolean; accept?: boolean }
   /** the agent's own question as the log has it (3.0's "Asked you" box): open, answered, or closed without one */
@@ -582,7 +582,7 @@ export interface Message {
 export interface SecretAsk {
   id: string
   name: string
-  /** a task worker's, in its Assistant's chat: its task */
+  /** a task worker's, in its Coordinator's chat: its task */
   by?: { ref: string; title?: string; chat: string }
   /** why the agent needs it, in its words */
   why?: string
@@ -963,7 +963,7 @@ export interface SettingRow {
   stepFrom?: string
   /** what an empty box says, dim (a note's example, Base branch's "Its branch now: main") */
   placeholder?: string
-  /** a button beside its control (Home Assistant's Make home space): pressing it sets key to "on" */
+  /** a button beside its control (Home Coordinator's Make home space): pressing it sets key to "on" */
   extra?: { label: string; key: string }
   /** words a Copy button beside it copies (Web's link) */
   copy?: string

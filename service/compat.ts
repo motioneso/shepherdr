@@ -1,7 +1,7 @@
 // The web app is Shepherdr 2.1's screen (its design, phone layout and motion, kept as they were), fed with
 // Shepherdr 3's data: this turns what the service builds with the shared core (spaces, tasks, chats) into the
 // shapes 2.1's screen reads (web/shared/types.ts: Snapshot, Chat), and its chat keys back into terminals.
-//   a space's chat (its Assistant):  p:<space id, "/" as ":">     a task's chat:  <task id>/worker
+//   a space's chat (its Coordinator):  p:<space id, "/" as ":">     a task's chat:  <task id>/worker
 // A task id is its ref ("SHEP-7"), "<machine>:<ref>" on another machine, as 2.1 wrote them.
 import type { Snapshot, Place, Task, Need, Section, Machine, Chat, Message, Status, TaskStatus, StepKind, ActivityAnswer, Question, Artifact, SettingSection, Job } from "../web/shared/types.ts";
 import * as T from "../core/tasks.js";
@@ -46,7 +46,7 @@ const tilde = (p: string | null) => (p && p.startsWith(HOME + "/") ? `~${p.slice
 
 /** Settings › Autopilot's rows, as the window's (mods/shepherdr-settings/autopilot-section.js): one setting for every
  *  space, as Tasks is: the heartbeat (its file's words), the schedule (picks or its own words) and the events. A space
- *  only switches it on, in its Assistant's header. e: Everywhere's, from herdr-task (model.ts pilotEverywhere). */
+ *  only switches it on, in its Coordinator's header. e: Everywhere's, from herdr-task (model.ts pilotEverywhere). */
 function pilotRows(e: any) {
   const R = AP.ROWS;
   return [
@@ -58,7 +58,7 @@ function pilotRows(e: any) {
   ];
 }
 
-/** What an Assistant's header shows of its Autopilot (3.0's switch): on, the next wake, queued or waking, its events,
+/** What a Coordinator's header shows of its Autopilot (3.0's switch): on, the next wake, queued or waking, its events,
  *  and whether its heartbeat is still empty (unchanged from herdr-task's starter: "Write a heartbeat") */
 function headerPilot(a: any) {
   const words = String(a?.words ?? "").trim();
@@ -70,7 +70,7 @@ function headerPilot(a: any) {
 export const placeKey = (spaceId: string) => `p:${spaceId.replace("/", ":")}`;
 export const taskId = (r: Row) => (r.machine ? `${r.machine}:${r.ref}` : r.ref);
 
-/** What a space's tasks give its Assistant's news lines (newsTimeline: their status, ready and done): a chat is only
+/** What a space's tasks give its Coordinator's news lines (newsTimeline: their status, ready and done): a chat is only
  *  read again when its conversation moves, so a task accepted or done since shows by this changing (SHEP-29: a
  *  Ready line kept its Accept after the task was done) */
 export const newsKey = (rows: Row[]) => JSON.stringify(rows.filter((r) => r.space && r.ref).map((r) => [r.space, r.ref, r.section, r.ready_at, r.done_at]));
@@ -287,7 +287,7 @@ export class Compat {
     const places: Place[] = spaces.map((s) => {
       const key = placeKey(s.id);
       if (s.assistant) chats.set(key, s.assistant);
-      // its other tabs: each tab's first terminal, opened by the key t:<address> (the Assistant's tab is its chat)
+      // its other tabs: each tab's first terminal, opened by the key t:<address> (the Coordinator's tab is its chat)
       // (3.0's tab bar: its id, its name as the bar shows it, what runs in it, its status and folder)
       const named = (n: unknown) => typeof n === "string" && !!n && !/^tb\d+$/.test(n);
       const shortHome = (p: string | null | undefined) => (!p ? "" : s.machine ? p : p === HOME ? "~" : p.startsWith(HOME + "/") ? `~${p.slice(HOME.length)}` : p);
@@ -309,19 +309,19 @@ export class Compat {
             // what its pane header calls it: the agent, else the program in front, else its title
             prog: prog ?? (k?.foreground?.name || k?.title || "Shell") };
         });
-      // the Assistant's own tab (first in the bar): the tab its terminal or chat is in
+      // the Coordinator's own tab (first in the bar): the tab its terminal or chat is in
       const ak: any = s.assistant ? (this as any).terminalsOf?.(s.assistant) : null;
       const atLabel = ak?.labels?.["herdr.coordinator.tab"] ?? ak?.labels?.["herdr.tab"];
       const own = (s.tabs ?? []).find((t: any) => (t.terminals ?? []).includes(s.assistant) || (atLabel && (t.id === atLabel || t.id === `${s.machine}/${atLabel}`)));
-      const assistantTab = { ...(own ? { id: own.id } : {}), name: named(own?.name) ? own.name : "Assistant", named: named(own?.name), state: s.assistant ? stateOf(ak) : "idle", live: !!s.assistant, ...(kindOfTerm(ak) ? { cli: kindOfTerm(ak) } : {}),
+      const assistantTab = { ...(own ? { id: own.id } : {}), name: named(own?.name) ? own.name : "Coordinator", named: named(own?.name), state: s.assistant ? stateOf(ak) : "idle", live: !!s.assistant, ...(kindOfTerm(ak) ? { cli: kindOfTerm(ak) } : {}),
         ...(agentIn(ak) || kindOfTerm(ak) ? { agent: agentIn(ak)?.key ?? kindOfTerm(ak) } : {}) };
       const name = spaceName(s, { home: s.machine ? null : HOME, repo: s.git?.name ?? null });
-      // what 3.0's pane header says under it: "Assistant · Claude Code" (just "Assistant" until it has started), and the
+      // what 3.0's pane header says under it: "Coordinator · Claude Code" (just "Coordinator" until it has started), and the
       // folder it works in, home shortened to ~
       const kind = s.assistant ? kindOfTerm((this as any).terminalsOf?.(s.assistant)) : null;
-      const header = `Assistant${kind ? ` · ${CLI_NAMES[kind] ?? kind}` : ""}`;
+      const header = `Coordinator${kind ? ` · ${CLI_NAMES[kind] ?? kind}` : ""}`;
       const where = s.machine ? s.folder : s.folder === HOME ? "~" : s.folder.startsWith(HOME + "/") ? `~${s.folder.slice(HOME.length)}` : s.folder;
-      // the folder the header shows, as the window's (mods/pane-chat): where its Assistant works now, home as ~ (another
+      // the folder the header shows, as the window's (mods/pane-chat): where its Coordinator works now, home as ~ (another
       // machine's too, as its own window shows it); the space's folder until it has one
       const live = ak?.foreground?.cwd ?? ak?.cwd;
       const cwd = live ? (s.machine ? SPc.tilde(live) : shortHome(live)) : null;
@@ -399,7 +399,7 @@ export class Compat {
       ...input.sections.map((x: any) => ({ id: `s:${x.id}`, name: x.name, ...(x.icon ? { emoji: x.icon } : {}), machine: x.machine ?? host, spaces: x.spaces ?? [] })),
     ];
 
-    // unread: a space's chat counts as new until its Assistant's turn is read (core label herdr.chat.read)
+    // unread: a space's chat counts as new until its Coordinator's turn is read (core label herdr.chat.read)
     const last: Record<string, number> = {}, read: Record<string, number> = { "*": 0 };
     for (const s of spaces) { const k = placeKey(s.id); last[k] = s.unread ? 2 : 1; read[k] = 1; }
 
@@ -424,7 +424,7 @@ export class Compat {
     ];
 
     // Autopilot (3.0's Settings › Autopilot, herdr-task keeps it): one setting for every space, Everywhere's page only;
-    // a space switches it on in its Assistant's header. The Autopilot add-on off: no page, no switch (Settings › Window)
+    // a space switches it on in its Coordinator's header. The Autopilot add-on off: no page, no switch (Settings › Window)
     const pilotOn = !(input.off ?? []).includes("autopilot");
     const ev = input.pilot ?? { ...AP.everywhereOf(null), words: AP.STARTER };
     if (pilotOn) notify.push({ name: "Autopilot", level: "all", about: AP.ABOUT, rows: pilotRows(ev) } as SettingSection);
@@ -442,7 +442,7 @@ export class Compat {
     return this.last;
   }
 
-  /** An Assistant's tasks' workers (its space's tasks with an agent), by the Assistant's address: [{ addr, ref }]. */
+  /** A Coordinator's tasks' workers (its space's tasks with an agent), by the Coordinator's address: [{ addr, ref }]. */
   workersOf(addr: string) {
     const key = [...this.chats].find(([k, a]) => a === addr && k.startsWith("p:"))?.[0];
     if (!key) return [];
@@ -450,7 +450,7 @@ export class Compat {
     return this.rows.filter((r) => r.space === space && r.worker && r.ref).map((r) => ({ addr: r.worker as string, ref: r.ref as string }));
   }
 
-  /** What the person asked an Assistant started from its chat (the window's data/chat-first/<slot>.txt), else null. */
+  /** What the person asked a Coordinator started from its chat (the window's data/chat-first/<slot>.txt), else null. */
   private firsts = new Map<string, { at: number; text: string | null }>();
   firstTask(t: any, addr?: string | null) {
     const safe = (s: string) => String(s).replace(/[^\w.-]/g, "_");
@@ -480,7 +480,7 @@ export class Compat {
     const items: any[] = reader.conv?.items ?? [];
     const machine = reader.machine ?? null;
     const term = (a: string) => (this as any).terminalsOf?.(a) ?? null;
-    // an Assistant's chat: its space's tasks (as the window's newsLines(): Herdr's news in place, a start, ready or done
+    // a Coordinator's chat: its space's tasks (as the window's newsLines(): Herdr's news in place, a start, ready or done
     // it never said from the task's own record), and their workers, by address, for who sent a message
     const space = key.startsWith("p:") ? key.slice(2).replace(":", "/") : null;
     const spaceRows = space ? this.rows.filter((r) => r.space === space && r.ref) : [];
@@ -502,7 +502,7 @@ export class Compat {
     // what pages sent it, known again in the log: the page's id comes back on it
     const sends = (own && this.sends.get(own)) || [], takenSends = new Set<string>();
     const asking = !!own && (this.asks?.of(own) ?? []).some((a: any) => a.words?.kind === "questions");
-    // an Assistant started from its chat with the person's words: what they asked (data/chat-first, as the window's)
+    // a Coordinator started from its chat with the person's words: what they asked (data/chat-first, as the window's)
     const ft = reader.start === 0 && items[0]?.kind === "user" ? this.firstTask(t, own)?.trim() : null;
     for (const [i, raw] of items.entries()) {
       let x = raw;
@@ -546,7 +546,7 @@ export class Compat {
       else if (x.kind === "ask" && !x.closed && asking) continue;
       else if (x.kind === "ask" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, asked: x.closed === "answered" ? "answered" : x.closed ? "dismissed" : "open" });
       else if (x.kind === "news" && x.ref) {
-        // a task's news line in its Assistant's chat (<herdr-news task=… event=…>), as it was said
+        // a task's news line in its Coordinator's chat (<herdr-news task=… event=…>), as it was said
         const e = inline.get(x.id);
         if (e) messages.push(newsLine(e));
       } else if (x.kind === "artifact") {
@@ -590,7 +590,7 @@ export class Compat {
       }
     };
     if (addr) screens(addr, null);
-    // an Assistant's chat: its tasks' workers' asks on their own cards, headed by their task (one per task, its oldest),
+    // a Coordinator's chat: its tasks' workers' asks on their own cards, headed by their task (one per task, its oldest),
     // their secrets, their start screens, and how each closed
     if (space) for (const r of spaceRows.filter((r) => r.worker)) {
       const by = { ref: r.ref, title: r.title, chat: `${taskId(r)}/worker` };

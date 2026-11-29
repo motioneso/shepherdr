@@ -1,5 +1,5 @@
 """GitHub news: what GitHub says about a Ready task's pull request, passed on to its resting agent,
-and its base branch going red after merges, told to the space's Assistant (as Shepherdr's)."""
+and its base branch going red after merges, told to the space's Coordinator (as Shepherdr's)."""
 
 import datetime
 import json
@@ -196,7 +196,7 @@ def verdict(runs, sha):
 
 def main_check(s, base, w, report):
     """One look at a watched base branch on GitHub: its newest commit whose push runs all finished
-    decides. Red for the first time since it was green: news for the Assistant (w["notice"]),
+    decides. Red for the first time since it was green: news for the Coordinator (w["notice"]),
     with the failing runs, the end of a failed log and what merged since it was last green."""
     repo = w["repo"]
     ok, out, _ = gh("api", f"repos/{repo}/commits?sha={base}&per_page=50", "--jq", "map(.sha)")
@@ -260,7 +260,7 @@ def main_check(s, base, w, report):
 
 def main_pass(s, report):
     """Every watched base branch of this folder: checked every MAIN_EVERY while its watch lasts (or
-    while it is red), and its news delivered to the space's Assistant."""
+    while it is red), and its news delivered to the space's Coordinator."""
     watch = s.data.get("main_watch") or {}
     for base, w in list(watch.items()):
         if now() > (w.get("until") or 0) and not w.get("red"):
@@ -279,7 +279,7 @@ def main_pass(s, report):
                 s.dirty = True
                 report.setdefault("news", []).append({"to": to, "lines": ["main-red"]})
             elif now() - (n.get("at") or 0) > NOTICE_KEEP_MS:
-                n["dropped"] = True  # no Assistant to tell for hours: old news
+                n["dropped"] = True  # no Coordinator to tell for hours: old news
                 s.dirty = True
     if not watch and "main_watch" in s.data:
         s.data.pop("main_watch")

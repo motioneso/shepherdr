@@ -1,5 +1,5 @@
 // Accept shows what you approve (as Shepherdr's merge card): a Ready task's Accept (the Tasks
-// panel's row, the task chat's header, the Assistant chat's live row) opens this dialog first.
+// panel's row, the task chat's header, the Coordinator chat's live row) opens this dialog first.
 // Props { ref, folder, machine?, title? }. It reads `herdr-task show --evidence` (from Git,
 // GitHub and the task's artifacts, never the agent's own words but its summary and details): the
 // short summary first, then small sections: Changes (commits, files), Checks, Proof (opens its
@@ -325,7 +325,7 @@ export default class AcceptCard extends View {
       .child(div().text_color(t.foreground).child(text));
   }
 
-  // Comment box for the space's Assistant, pinned above the footer while Ready.
+  // Comment box for the space's Coordinator, pinned above the footer while Ready.
   commentSection(t, ready) {
     const hasText = Boolean(this.commentText());
     const disabled = !ready || Boolean(this.busy);

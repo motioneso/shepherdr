@@ -406,7 +406,7 @@ function TriggerValue({ row, phone, onPick }: { row: SettingRow & { trigger: Non
           <Small className="text-pretty">{AP.CUSTOM_HINT}</Small>
         </div>
       ) : null}
-      {row.text ? null : <Small className="text-pretty">{row.key === 'heartbeat.on' ? 'Other news waits for the next heartbeat. ' : ''}Ask the Assistant for anything else.</Small>}
+      {row.text ? null : <Small className="text-pretty">{row.key === 'heartbeat.on' ? 'Other news waits for the next heartbeat. ' : ''}Ask the Coordinator for anything else.</Small>}
     </div>
   )
 }
@@ -639,7 +639,7 @@ function Control({ row, phone, set, edit, level }: { row: SettingRow; phone: boo
   if (onOff) {
     const [yes, no] = /^on$/i.test(options[0]) ? options : [options[1], options[0]]
     const sw = <Switch label={row.label} on={row.value === yes} disabled={row.disabled} onChange={(on) => set(on ? yes : no)} />
-    // Home Assistant's Make home space, beside its switch
+    // Home Coordinator's Make home space, beside its switch
     return row.extra ? <span className="flex items-center gap-2.5"><Ghost onClick={() => setExtra(row.extra!.key)}>{row.extra.label}</Ghost>{sw}</span> : sw
   }
   if (SEGMENTS.has(row.key)) return <Segments label={row.label} value={row.value} options={options} onPick={set} fill={phone} />

@@ -2,7 +2,7 @@
 # Restarts an agent in its own tab, optionally as another agent. The new one
 # starts beside the old one (same tab labels), gets a short handoff, then the
 # old one ends, so the tab keeps its name and place. A coordinator restarted
-# without an argv runs the assistant template again (edited instructions apply).
+# without an argv runs the coordinator template again (edited instructions apply).
 # Its workers get herdr.coordinator=<tab> so they stay nested under the new one.
 # Usage: restart.sh <old address> [argv as JSON array]
 # Prints the new agent's address.
@@ -15,7 +15,7 @@ old=$1 argv=${2:-}
 info=$(hc get "$old" --json) || exit 1
 get() { jq -r "$1 // empty" <<<"$info"; }
 space=$(get '.labels["herdr.space"]') tab=$(get '.labels["herdr.tab"]') role=$(get '.labels["herdr.role"]')
-# Assistants start from the assistant template (earlier ones from "coordinator").
+# Coordinators start from the coordinator template (earlier ones from "coordinator").
 case $(get .template) in assistant|coordinator) role=coordinator ;; esac
 cwd=$(get .cwd) app=$(get .status.app) pid=$(get .foreground.pid) created=$(get .created_ms)
 # A parked agent (behind a chat) has no tab labels: the chat names where it goes instead.

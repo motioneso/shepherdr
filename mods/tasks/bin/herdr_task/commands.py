@@ -185,7 +185,7 @@ def cmd_show(args):
         text.append("comes after: " + ", ".join(v["after_refs"]))
     if v.get("review_rounds"):
         r = v["review_rounds"]
-        text.append(f"review rounds: {r['used']} of {r['of']} used" + (f" ({r['added']} added by the assistant)" if r["added"] else "")
+        text.append(f"review rounds: {r['used']} of {r['of']} used" + (f" ({r['added']} added by the coordinator)" if r["added"] else "")
                     + (" (ready refused: out of rounds)" if v.get("review_out") else ""))
     if v.get("agents_md"):
         text.append(f"for AGENTS.md: {v['agents_md']}")
@@ -246,7 +246,7 @@ def cmd_start(args):
         else:
             a = begin(s, t, argv, space, parent)
             v = view(s, t)
-    # The scheduler starts queued tasks and tells the Assistant its tasks' news.
+    # The scheduler starts queued tasks and tells the Coordinator its tasks' news.
     try:
         ensure_scheduler(quiet=True)
     except Exception:
@@ -313,7 +313,7 @@ def cmd_ready(args):
             note = " ".join(str(args.agents_md or "").split())
             if note:
                 # "For AGENTS.md": what the next agent would need about setting up or testing this
-                # repo; the Assistant decides whether it goes into the repo's AGENTS.md.
+                # repo; the Coordinator decides whether it goes into the repo's AGENTS.md.
                 t["agents_md"] = note[:300]
             for k in ("attention", "fix_requested", "progress", "retry", "review_out", "back", "question"):
                 t.pop(k, None)
@@ -361,7 +361,7 @@ def review_refusal(s, t, wt):
     commit), or None. Only tasks whose brief taught `reviewed` (review_gate) and whose Settings
     block says Review: on. A worktree task's final commit must be one a round was recorded on; a
     task in the folder itself needs a round recorded since it started. Out of rounds, only the
-    Assistant adds one (review-more): the task then waits, saying so (review_out)."""
+    Coordinator adds one (review-more): the task then waits, saying so (review_out)."""
     on, rounds = review_limits(s, t)
     if not on or not t.get("review_gate"):
         return None
@@ -376,7 +376,7 @@ def review_refusal(s, t, wt):
     if rounds_used(t) >= rounds:
         t["review_out"] = now()
         return (f"All {rounds} review rounds are used and {what} isn't reviewed. Say why in your chat, set your status line to "
-                f"it, and end your turn: only your Assistant can add a round (herdr-task review-more {ref}).")
+                f"it, and end your turn: only your Coordinator can add a round (herdr-task review-more {ref}).")
     return (f"Review is on and {what} isn't reviewed. Have it reviewed as your brief says, fix what must be fixed, record the "
             f"round with `{ht} reviewed {ref} --folder {folder} --report \"<findings, a line>\"` (on the commit you'd say "
             f"ready at), then run ready again. {rounds - rounds_used(t)} of {rounds} rounds left.")
@@ -385,7 +385,7 @@ def review_refusal(s, t, wt):
 def cmd_reviewed(args):
     """A task's agent records one review round of its current commit (its own review: a subagent
     or a headless CLI, as its brief says). Uses one of its Review rounds; `ready` then accepts that
-    commit. Out of rounds it is refused: only the Assistant adds one (review-more)."""
+    commit. Out of rounds it is refused: only the Coordinator adds one (review-more)."""
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] not in ("running", "ready"):
@@ -396,7 +396,7 @@ def cmd_reviewed(args):
         used = rounds_used(t)
         if used >= rounds:
             raise Fail(f"All {rounds} review rounds of {s.ref(t)} are used. Say why in your chat and end your turn: only your "
-                       f"Assistant can add a round (herdr-task review-more {s.ref(t)}).")
+                       f"Coordinator can add a round (herdr-task review-more {s.ref(t)}).")
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         head = None
         if wt and os.path.isdir(wt):
@@ -416,14 +416,14 @@ def cmd_reviewed(args):
 
 
 def cmd_review_more(args):
-    """The Assistant gives a task exactly one more review round (as Shepherdr's `task review-more`):
+    """The Coordinator gives a task exactly one more review round (as Shepherdr's `task review-more`):
     only once all its rounds are used. The limit stops an agent reviewing for ever, so the task's
     own agent can never raise it. Its agent is told."""
     labels = caller_labels()
     with open_store(args) as s:
         t = s.find(args.id)
         if labels.get("herdr.task") == s.key(t) or labels.get("herdr.role") == "reviewer":
-            raise Fail("A task's own agent can't add review rounds: say why in your chat and end your turn; your Assistant decides.")
+            raise Fail("A task's own agent can't add review rounds: say why in your chat and end your turn; your Coordinator decides.")
         on, rounds = review_limits(s, t)
         if not on:
             raise Fail(f"Review is off for {s.ref(t)}.")
@@ -441,7 +441,7 @@ def cmd_review_more(args):
             ht, folder = own_path(), shlex.quote(s.loc["folder"])
             from .news import send_or_hold
             r = send_or_hold(live[-1]["address"],
-                     f"Your Assistant added one review round to {s.ref(t)}: {rounds + 1} in all. Have your final commit reviewed, "
+                     f"Your Coordinator added one review round to {s.ref(t)}: {rounds + 1} in all. Have your final commit reviewed, "
                      f"record it with `{ht} reviewed {s.ref(t)} --folder {folder} --report \"<findings, a line>\"`, then run ready again.")
             told = live[-1]["address"] if r else None
         v = view(s, t)
@@ -489,7 +489,7 @@ def cmd_status(args):
 
 
 def cmd_ask(args):
-    """A task's agent (or its Assistant) flags a question only the person can answer. The task
+    """A task's agent (or its Coordinator) flags a question only the person can answer. The task
     then shows Needs you with that text, until the agent works a later turn, ready is said, or
     --clear. Stores the turn after the asking one per agent (ready_turns), so the asking turn's
     own end never answers it (question_answered())."""
@@ -518,7 +518,7 @@ ALERT = "herdr.alert"
 def cmd_alert(args):
     """An agent tells the person something that can't wait (as Shepherdr's `shepherdr alert`): a
     toast and a sound in every Herdr window. Never asks permission. A task's agent (or an alert
-    --task names) always reaches the person; an Assistant's follows its space's Notify (Off:
+    --task names) always reaches the person; a Coordinator's follows its space's Notify (Off:
     nothing). It sets the core label herdr.alert on the caller's own terminal, which every Herdr
     client sees at once, here or on another machine; Herdr shows each new one once (inbox.js)."""
     title, body = " ".join(str(args.title or "").split()), " ".join(str(args.body or "").split())
@@ -555,7 +555,7 @@ def cmd_alert(args):
 def back_to_work(s, t, why, said=WORKING_AGAIN):
     """A Ready task taken back to work (herdr-task fix or resume, or its agent at work again):
     Working, its status line saying so until its agent reports, and no Accept until its next
-    ready. why: what took it back, for its Assistant's news ("SHEP-7 is working again: why")."""
+    ready. why: what took it back, for its Coordinator's news ("SHEP-7 is working again: why")."""
     if t["state"] != "ready":
         return False
     t["state"] = "running"
@@ -1025,7 +1025,7 @@ def cmd_accept(args):
 
 
 def tell_coordinator(s, t, text):
-    """Sends a message from the person to the space's Assistant (coordinator), or the task's
+    """Sends a message from the person to the space's Coordinator (coordinator), or the task's
     live parent if no space coordinator is found. Returns (address, delivery) where delivery is
     'sent', 'held', or None."""
     addr = coordinator_in(t.get("space"))
@@ -1039,11 +1039,11 @@ def tell_coordinator(s, t, text):
 
 
 def cmd_comment(args):
-    """Sends the person's comment on a Ready task to its space's Assistant (coordinator),
+    """Sends the person's comment on a Ready task to its space's Coordinator (coordinator),
     leaving the task in Ready so they can review or discuss before accepting."""
     text = str(args.text or "").strip()[:4000]
     if not text:
-        raise Fail("Write a comment to send to the Assistant.")
+        raise Fail("Write a comment to send to the Coordinator.")
     with open_store(args, write=False) as s:
         t = s.find(args.id)
         if t["state"] != "ready":
@@ -1051,14 +1051,14 @@ def cmd_comment(args):
         ref, title = s.ref(t), t["title"]
         to, delivery = tell_coordinator(s, t, f'Comment on Ready task {ref} ("{title}"):\n{text}')
         if not delivery:
-            raise Fail("No Assistant is running in this space to receive the comment.")
+            raise Fail("No Coordinator is running in this space to receive the comment.")
         v = view(s, t)
     say(args, {**v, "commented": True, "coordinator": to, "delivery": delivery}, f"{ref}: comment {delivery} to {to}.")
 
 
 def cmd_reject(args):
     """Rejects a Ready task: moves it out of Ready back to Working ('Changes requested') and
-    notifies the space's Assistant (coordinator) that changes are required."""
+    notifies the space's Coordinator (coordinator) that changes are required."""
     reason = str(args.reason or "").strip()[:4000]
     with open_store(args) as s:
         t = s.find(args.id)
@@ -1072,7 +1072,7 @@ def cmd_reject(args):
                if reason else f'Rejected Ready task {ref} ("{title}") — changes required. Please follow up with the worker.')
         to, delivery = tell_coordinator(s, t, msg)
         v = view(s, t)
-    note = f"; told {to}" if delivery else "; no Assistant is running in this space"
+    note = f"; told {to}" if delivery else "; no Coordinator is running in this space"
     say(args, {**v, "rejected": True, "coordinator": to, "delivery": delivery}, f"{ref} rejected (changes requested){note}.")
 
 

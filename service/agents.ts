@@ -1,6 +1,6 @@
 // The model menu and restart from the web (2.1's restart sheet): what an agent runs on now and what its CLIs offer
 // (core/agents.js, as the window's model menu), and restarting it on another model, effort or speed the window's way:
-// herdr-task switch for a task's agent, the Assistant's restart.sh for an Assistant, parked behind its chat.
+// herdr-task switch for a task's agent, the Coordinator's restart.sh for a Coordinator, parked behind its chat.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Hub } from "./hub.ts";
@@ -123,7 +123,7 @@ export class Agents {
       return out.terminal as string;
     }
     const script = join(APP, "mods", "coordinator", "restart.sh");
-    if (!existsSync(script)) throw new Error("Restarting an Assistant needs Shepherdr's window layout installed.");
+    if (!existsSync(script)) throw new Error("Restarting a Coordinator needs Shepherdr's window layout installed.");
     const p = Bun.spawn(["bash", script, addr, JSON.stringify(built.argv)], { stdout: "pipe", stderr: "pipe", stdin: "ignore",
       env: { ...process.env, HERDR_RESTART_CHAT: pane, ...(built.resume ? { HERDR_RESTART_RESUME: "1" } : {}) } });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);

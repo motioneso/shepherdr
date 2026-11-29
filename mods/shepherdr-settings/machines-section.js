@@ -5,7 +5,7 @@
 //   start_memory, start_disk }; herdr-task's tick holds queued tasks by them), and how task agents
 //   run (low_priority, worker_memory; HERD-61, herdr-task's machine_option()).
 // - Then each machine: its health and what is left of each agent CLI's plan (machines.js), its
-//   Home Assistant, and its own limits (machines[key].machine) when it sets any ("Set its own").
+//   Home Coordinator, and its own limits (machines[key].machine) when it sets any ("Set its own").
 // Values a machine set for all its spaces before (agents, tasks: the old machine scope) still
 // apply there (herdr-task's settings_for and coordinator.js read them); they show on that
 // machine with Reset, and nothing new is written there.
@@ -16,7 +16,7 @@ import { machines, home, readTextFile, setShared } from "herdr";
 import { HOLD, machineDetails, pollNow } from "./machines.js";
 import { LOCAL_MACHINE } from "./coordinator.js";
 import { TEXT, button, link, toggleSwitch } from "./ui.js";
-// The rows' words, a machine block's and Home Assistant's lines: core/settings.js, shared with the web app.
+// The rows' words, a machine block's and Home Coordinator's lines: core/settings.js, shared with the web app.
 import { MACHINES, OLD_NAMES, SECTIONS, CHANGED_HERE, RESET, SAME_AS_ALL_MACHINES, machinesOwn, homeAbout, machineLabel } from "./core/settings.js";
 
 const pct = (v) => (v == null ? "Off" : `${v}%`);
@@ -41,8 +41,8 @@ function askOnce(view, cx) {
   cx.spawn(async (cx) => { await pollNow({ limitsOlder: 60000 }); cx.notify(); });
 }
 
-// Home Assistant (HERD-51), as Shepherdr's home spaces: a machine's home space (its ~) has an
-// Assistant that also looks after the machine; this computer's keeps every machine's overview.
+// Home Coordinator (HERD-51), as Shepherdr's home spaces: a machine's home space (its ~) has an
+// Coordinator that also looks after the machine; this computer's keeps every machine's overview.
 // Per machine in ~/.herdr/shepherdr.json machines[key].home; unset, on for this computer only.
 // What herdr-task's home round last found (~/.herdr/tasks/.home.json) says how each is now.
 export const homeOn = (cfg, key) => {
@@ -128,7 +128,7 @@ function limitRows(view, t, key) {
   return rows;
 }
 
-// One machine: its health and plans, its Home Assistant, its own limits, and what it set before.
+// One machine: its health and plans, its Home Coordinator, its own limits, and what it set before.
 function machineBlock(view, t, k) {
   const layer = view.cfg.machines?.[k] ?? {};
   const ownLimits = FIELDS.some((f) => f in (layer.machine ?? {}));

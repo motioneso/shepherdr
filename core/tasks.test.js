@@ -5,7 +5,7 @@ import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
 const list = (tasks, more = {}) => ({ slug: "dev-x", prefix: "X", folder: "/f", machine: null, tasks, ...more });
-// A task here has a running Assistant unless it says assistant: false (what the news pass stamps).
+// A task here has a running Coordinator unless it says assistant: false (what the news pass stamps).
 const at = (t, live = [], loaded = true) => { const task = { assistant: true, ...t }; return place(list([task]), task, { live, loaded, now: NOW }); };
 
 describe("a task's status (as herdr-task's task_status)", () => {
@@ -28,7 +28,7 @@ describe("a task's status (as herdr-task's task_status)", () => {
     expect(at({ id: 1, state: "running" }, [{ address: "t1", status: "working" }]).section).toBe("working");
     expect(at({ id: 1, state: "running", started: NOW - 10_000 }).section).toBe("working");
   });
-  test("an idle live agent, or none at all, goes to the Assistant; with no Assistant it needs you", () => {
+  test("an idle live agent, or none at all, goes to the Coordinator; with no Coordinator it needs you", () => {
     expect(at({ id: 1, state: "running", started: NOW - 600_000 }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "working", needs: null, aside: "idle" });
     expect(at({ id: 1, state: "running", started: NOW - 600_000 })).toMatchObject({ section: "working", needs: null, aside: "stopped" });
     expect(at({ id: 1, state: "running", started: NOW - 600_000, assistant: false }, [{ address: "t1", status: "idle" }])).toMatchObject({ section: "needs", needs: "reply" });

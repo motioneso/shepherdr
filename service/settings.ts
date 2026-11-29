@@ -231,7 +231,7 @@ export class Settings {
   }
 
   /** Machines: when new tasks wait and how task agents run, for every machine (null) or one's own; a machine's page
-   *  has its Home Assistant too. */
+   *  has its Home Coordinator too. */
   private machines(m: string | null): SettingRow[] {
     const every = this.file.everywhere?.machine ?? {}, layer = m ? this.file.machines?.[m] ?? {} : {};
     const own = m ? layer.machine ?? {} : every;
@@ -264,7 +264,7 @@ export class Settings {
     if (old.length) rows.push({ label: MACHINES.old.title, key: `machine.old${at}`, value: "", button: RESET, group,
       hint: MACHINES.old.about([...new Set(old.map((x) => OLD_NAMES[x] ?? x))]) } as SettingRow);
     if (m) {
-      // Home Assistant: its line says what herdr-task's home round last found; a machine without a home space has
+      // Home Coordinator: its line says what herdr-task's home round last found; a machine without a home space has
       // Make home space beside the switch
       const home = typeof layer.home === "boolean" ? layer.home : m === LOCAL;
       const st = this.homes?.[m];
@@ -323,11 +323,11 @@ export class Settings {
       if (!key.startsWith("machine.")) throw new Error("That setting can't be changed here.");
       const layer = machine ? ((next.machines ??= {})[machine] ??= {}) : (next.everywhere ??= {});
       if (field === "old") {
-        // Reset of what a machine set for all its spaces before: only its own rows and Home Assistant stay
+        // Reset of what a machine set for all its spaces before: only its own rows and Home Coordinator stay
         if (!machine) throw new Error("That is set per machine.");
         for (const k of Object.keys(layer)) if (!["machine", "home"].includes(k)) delete layer[k];
       } else if (field === "home") {
-        if (!machine) throw new Error("Home Assistant is set per machine.");
+        if (!machine) throw new Error("Home Coordinator is set per machine.");
         const on = word === "on";
         if (on === (machine === LOCAL)) delete layer.home; else layer.home = on;
       } else {

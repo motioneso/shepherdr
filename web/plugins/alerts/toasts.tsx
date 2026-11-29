@@ -5,7 +5,7 @@
 // at most one short line under it; several at once are one ("2 tasks need you", who under it); a tap goes to it (to
 // Needs you for several), a swipe up puts it away, and it goes after its time too.
 // What they say, as the window's: an agent that needs you ("HERD-4 · Needs you", why under it) and one that finished
-// while you weren't looking at it ("HERD-4 · Finished"); an Assistant follows its space's Notify (a new reply only on
+// while you weren't looking at it ("HERD-4 · Finished"); a Coordinator follows its space's Notify (a new reply only on
 // All, nothing on Off). A task on another machine says which ("SHEP-17 on Mac mini"). One event is one toast: an agent
 // that needs you again before its toast went changes that toast. While the app is off screen, push alerts say it
 // instead (service/push.ts).
@@ -35,7 +35,7 @@ const dismiss = (id: string) => set(list.filter((n) => n.id !== id))
 
 const DOT: Record<string, string> = { red: 'bg-need', amber: 'bg-work', green: 'bg-ready', accent: 'bg-accent' }
 
-/** who it is, as the window's toastWho: a task's agent by its ref (and its machine, not this computer's), an Assistant
+/** who it is, as the window's toastWho: a task's agent by its ref (and its machine, not this computer's), a Coordinator
  *  by its space */
 const who = (snap: Snapshot, n: { task?: string; place: string }) => (n.task ? taskWho(snap, n.task) : T.assistantWho(snap.places.find((p) => p.id === n.place)?.name))
 
@@ -65,7 +65,7 @@ function news(was: Snapshot, now: Snapshot, looking: string[]) {
     const w = taskWho(now, t.id)
     out.push({ key: `done:${t.id}`, who: w, title: T.toastTitle(w, T.FINISHED), body: t.name, level: 'success', go: () => openTask(t.id) })
   }
-  // an Assistant that finished its turn: a new reply, which only All brings
+  // a Coordinator that finished its turn: a new reply, which only All brings
   const busy = new Set(was.places.filter((p) => p.status === 'work').map((p) => p.id))
   for (const p of now.places) {
     if (!busy.has(p.id) || p.status === 'work' || p.status === 'need' || seen(p.chat)) continue

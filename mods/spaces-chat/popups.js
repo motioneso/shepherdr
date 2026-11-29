@@ -63,10 +63,10 @@ const ITEMS = {
   // The machine header's +.
   add: (p) => built(addMenu(), { "new-space": () => newSpace(p.machine), "new-section": () => openNewSection(p.machine) }),
   space: (p) => built(spaceMenu({ unread: p.unread, pinned: isPinned(p.space), git: p.git, assistant: p.assistant !== false }), {
-    // No Assistant's tab yet (on any machine): the tab bar opens it, on the space's machine, taking
+    // No Coordinator's tab yet (on any machine): the tab bar opens it, on the space's machine, taking
     // one already running there (coordinator.js openCoordinator); the view goes to it.
     assistant: () => requestCoordinator({ id: p.space }),
-    // Its Assistant's Notify (notify.js), as Shepherdr's: picked in place, the menu stays open.
+    // Its Coordinator's Notify (notify.js), as Shepherdr's: picked in place, the menu stays open.
     notify: { notify: p.space },
     read: () => markRead(assistantOf({ id: p.space, machine: p.machine })),
     pin: () => pin(p.space), unpin: () => pin(p.space, false),

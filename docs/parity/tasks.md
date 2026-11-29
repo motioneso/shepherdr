@@ -54,7 +54,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 | Automations group last | T:359 "Automations", one group, every list's | W `autoGroup` | ✓ fixed (was one per space, at the foot) |
 | Archived while searching | T:363 an "Archived" group after Automations | W `archivedGroup` | ✓ fixed (sat before Automations) |
 | Archived link | T:514-524 hairline, archive icon, "Archived", count, chevron | W ArchivedLink | ✓ |
-| Nothing at all | T:361,545-547 "Nothing to do." / "No tasks on any machine. Ask an Assistant to plan some." | W | ✓ (was skipped while only archived tasks existed) |
+| Nothing at all | T:361,545-547 "Nothing to do." / "No tasks on any machine. Ask a Coordinator to plan some." | W | ✓ (was skipped while only archived tasks existed) |
 | No match | T:365 `No tasks match “q”.` | W | ✓ |
 | Reading | T:390 "Reading tasks…" | W | ✓ |
 | Lists unreadable | T:387-389 "Couldn't read the task lists: …" card | (the service reads them) | ◇ the service keeps the last lists; a read failure there shows as the service's own banner |
@@ -84,7 +84,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 | Archived rows | T:538 done glyph, no pin menu | W TaskRow, `menu` off when archived | ✓ fixed (offered Pin) |
 | Selected | T:833 the focused agent's row | W the open task's row | ◇ the web has no focused pane; the open task is what's shown |
 | Right-click menu | T:786-790, TM:26-32 Pin / Unpin (core taskMenu) | W TaskMenu (right click, or a held finger) | ✓ / ◇ touch holds |
-| Agent need | T:617-628 its name, why (REASONS / request words), machine · space | W AgentNeedRow: "Assistant", REASONS.plan / the question / REASONS.permission | ✓ fixed (was "<space> Assistant", 2.1 words) |
+| Agent need | T:617-628 its name, why (REASONS / request words), machine · space | W AgentNeedRow: "Coordinator", REASONS.plan / the question / REASONS.permission | ✓ fixed (was "<space> Coordinator", 2.1 words) |
 | Secret ask | (the window's inbox has no secret item) | W "Wants the secret NAME" | ◇ the web's secret card has to be reachable from the list; the window answers it in the chat |
 | Failed automation in Needs you | T:635-636 red repeat mark, its name, "Didn't run" / "Didn't start its task", tap opens Automations | W agentNeeds `autos`, AgentNeedRow | ✓ fixed (missing) |
 | Automation row | T:601-613 repeat mark (red on error), name, no id, next run at line 1's end ("9:00", "Tue 9:00", "Nov 12 9:00"), "Didn't start" / "Paused" on line 2, error on hover, tap opens its last task | W AutoRow (core `day`), compat `nextAt`, `error`, `task`, `listName` | ✓ fixed (2.1's clock row with Run now / Pause / Remove: removed, as the window's has none) |

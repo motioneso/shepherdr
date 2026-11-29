@@ -1,5 +1,5 @@
 // What the window's chat watches on an agent besides its log, done here for the chats web pages have open (and an
-// open Assistant chat's task workers, as the window's Assistant chat watches them):
+// open Coordinator chat's task workers, as the window's Coordinator chat watches them):
 // - a CLI stopped on its own start screen (trust, theme, sign in): a card with its choices (core/screens.js, the
 //   window's own reading), pressed only on the screen it was drawn from. The window's cards (shared "chat.screens")
 //   show too; a screen both saw shows once.
@@ -108,7 +108,7 @@ export class AgentWatch {
         if (r.code !== 0) throw new Error((r.stderr ?? "").trim() || "It didn't go through.");
       } else {
         // herdr-task would resume the same gone session again: its task starts it anew
-        if (t.labels?.["herdr.task"]) throw new Error("ask the Assistant to resume its task.");
+        if (t.labels?.["herdr.task"]) throw new Error("ask the Coordinator to resume its task.");
         const pane = t.labels?.["herdr.chat"];
         const script = join(APP, "mods", "coordinator", "restart.sh");
         if (!pane || !existsSync(script)) throw new Error("its chat isn't open in the Herdr window.");

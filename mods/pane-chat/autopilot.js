@@ -1,7 +1,7 @@
-// Autopilot in an Assistant's header (DECISIONS.md, "Shepherdr gaps being closed": a plain on/off
+// Autopilot in a Coordinator's header (DECISIONS.md, "Shepherdr gaps being closed": a plain on/off
 // switch on the left, right after the agent name and folder). herdr-task keeps it (`herdr-task
-// autopilot ...`, its scheduler wakes the Assistant) in ~/.herdr/tasks/.autopilot.json; this reads
-// that file and asks herdr-task to change it. An Assistant on another machine keeps its Autopilot there (its
+// autopilot ...`, its scheduler wakes the Coordinator) in ~/.herdr/tasks/.autopilot.json; this reads
+// that file and asks herdr-task to change it. A Coordinator on another machine keeps its Autopilot there (its
 // scheduler runs there), so its reads and flips go to that machine: `herdr-task --on <machine> autopilot ...`.
 //
 // The switch: "Autopilot", and when on its next wake dim after it. No menu: the heartbeat, the
@@ -23,7 +23,7 @@ const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 export const CHIP_W = 150, CHIP_COMPACT_W = 28, COMPACT_BELOW = 480;
 const CHIP_H = 22;
 
-// Where the Assistant in this terminal (or waiting in this lazy slot) keeps its Autopilot: { machine, space }
+// Where the Coordinator in this terminal (or waiting in this lazy slot) keeps its Autopilot: { machine, space }
 // (machine null: this computer), else null.
 export function apSpace(address, lazy) {
   const labels = address && !lazy ? terminals().find((x) => x.address === address)?.labels : null;
@@ -160,7 +160,7 @@ export function apHeartbeatLink(view, target, pane) {
 
 // Flips it. On with an empty heartbeat still turns on; the header then offers "Write a heartbeat".
 function apToggle(view, target, cx) {
-  // A remote space whose first read failed still flips (off until its Assistant's machine answers).
+  // A remote space whose first read failed still flips (off until its Coordinator's machine answers).
   const was = view.ap ?? (target.machine ? { on: false } : null);
   if (!was || view.apBusy) return;
   const on = !was.on;

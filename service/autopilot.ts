@@ -1,5 +1,5 @@
 // Autopilot from the web, as the window's Settings › Autopilot: one setting for every space (its heartbeat file,
-// schedule and events), kept by herdr-task; a space switches it on in its Assistant's header (service/actions.ts mode).
+// schedule and events), kept by herdr-task; a space switches it on in its Coordinator's header (service/actions.ts mode).
 // Its refusal is said as herdr-task says it.
 import { writeFileSync } from "node:fs";
 import * as APc from "../core/autopilot.js";
@@ -36,7 +36,7 @@ export async function setPilot(_place: string, key: string, value: string | null
   throw new Error("Not an Autopilot setting.");
 }
 
-/** Wakes a space's Assistant now (queued until it is idle). */
+/** Wakes a space's Coordinator now (queued until it is idle). */
 export const runPilot = (space: string) => {
   if (!/^[\w-]+$/.test(space) || space === "all") throw new Error("Autopilot runs on that space's own machine.");
   return task(["run-now", "--space", space]);

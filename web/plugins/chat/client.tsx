@@ -1158,7 +1158,7 @@ const Messages = memo(function Messages({ chat, from }: { chat: Chat; from: stri
     <div ref={list} data-messages className="mx-auto flex w-full max-w-read flex-1 flex-col gap-4 px-5 pt-5 pb-3 phone:px-4">
       <HeadRow chat={chat} />
       {!rows.length && !chat.top && !chat.earlier ? (
-        // the window's empty Assistant chat; any other agent's, its notice
+        // the window's empty Coordinator chat; any other agent's, its notice
         chat.key.startsWith('p:') ? (
           <Empty className="p-0!">
             <span className="block font-medium text-fg">{WORDS.emptyTitle}</span>
@@ -1254,7 +1254,7 @@ export function CardShell({ title, plan, icon, action, source, head, children }:
 /** a hook ask's card header, as the window's: whose ask ("Claude asks"), and "Answer in terminal" (no decision here:
  *  the CLI asks in its terminal, which then shows) */
 function askHead(q: Question, chat: Chat) {
-  // a task worker's, in its Assistant's chat: headed by its task, its own chat a link (no terminal link)
+  // a task worker's, in its Coordinator's chat: headed by its task, its own chat a link (no terminal link)
   if (q.by) return { who: q.by.ref, links: [{ label: 'Open chat', fn: () => goChat(q.by!.chat) }] }
   const terminal = () => void act({ type: 'answer', chat: chat.key, question: q.id, terminal: true } as never).then(() => openTerminal(chat.key), () => undefined)
   return { who: chat.cli === 'codex' ? 'Codex' : 'Claude', links: [{ label: 'Answer in terminal', fn: terminal }] }
@@ -2573,12 +2573,12 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
 
 /* ---------- the chat ---------- */
 
-/** the message box's words, as the window's: "Reply instead…" while a card asks; else to the Assistant, a task by its
+/** the message box's words, as the window's: "Reply instead…" while a card asks; else to the Coordinator, a task by its
  *  id, or the agent of one of the space's tabs */
 function placeholderOf(chatKey: string, chat: Chat | undefined, fallback: string) {
   // a card asks, or the agent asks in its terminal: words written here answer it
   if (chat?.blocked !== undefined || chat?.messages.some((m) => m.question && m.question.sent === undefined && !m.question.closed)) return WORDS.replyInstead
-  if (chatKey.startsWith('p:')) return 'Message the Assistant'
+  if (chatKey.startsWith('p:')) return 'Message the Coordinator'
   const task = taskChatId(chatKey)
   if (task) return `Message ${task}`
   return chatKey.startsWith('t:') ? `Message ${({ claude: 'Claude Code', codex: 'Codex' } as Record<string, string>)[chat?.cli ?? ''] ?? 'the agent'}` : fallback
@@ -2607,7 +2607,7 @@ function ChatView({ chatKey, placeholder, unreachable }: { chatKey: string; plac
   const override = useUI((u) => registry.chatBody.find((b) => b.when(u, chatKey)))
   if (override) return <override.View chatKey={chatKey} />
   // the window's notice instead of the conversation (opening, not a chat agent, not found, ended); a chat not heard
-  // from yet is opening (a space's empty Assistant chat is its own state: no agent yet)
+  // from yet is opening (a space's empty Coordinator chat is its own state: no agent yet)
   const shown = chat?.notice ? chat : !chat && !chatKey.startsWith('p:') ? ({ key: chatKey, cli: '', messages: [], notice: 'opening' } as Chat) : null
   if (shown) return <div className="flex min-h-0 flex-1 flex-col"><Notice chat={shown} resume={() => act({ type: 'task-resume', chat: chatKey } as never)} /></div>
   return (
@@ -2704,7 +2704,7 @@ export default definePlugin({
         return true
       },
     })
-    // 3.0 finds in a chat with Ctrl+F (its find bar), and restarts or switches an Assistant from its tab menu
+    // 3.0 finds in a chat with Ctrl+F (its find bar), and restarts or switches a Coordinator from its tab menu
     // (coordinators): no Search or Restart items here
     reg.overlays.push(RestartSheet)
     reg.composerAbove.push({ order: 20, View: Attachments }, { order: 30, View: PlusMenu })

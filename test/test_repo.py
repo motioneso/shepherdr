@@ -123,7 +123,7 @@ class Repo(unittest.TestCase):
             self.assertRegex(text, r"core/autopilot\.js", f"{os.path.relpath(path, ROOT)} doesn't read core/autopilot.js")
             for n in names:
                 self.assertIn(n, text, f"{os.path.relpath(path, ROOT)} doesn't use {n}")
-            for words in ("Its Assistant wakes on a schedule", "When it wakes by itself", '"Every 30 min"', '["needs-you", "Needs you"]'):
+            for words in ("Its Coordinator wakes on a schedule", "When it wakes by itself", '"Every 30 min"', '["needs-you", "Needs you"]'):
                 self.assertNotIn(words, text, f"{os.path.relpath(path, ROOT)} has its own copy of {words!r}")
 
     def test_task_views_from_one_core(self):
@@ -195,7 +195,7 @@ class Repo(unittest.TestCase):
             self.assertRegex(text, r"core/menus\.js", f"{os.path.relpath(path, ROOT)} doesn't read core/menus.js")
             for n in names:
                 self.assertIn(n, text, f"{os.path.relpath(path, ROOT)} doesn't use {n}")
-            for words in ('"Show Assistant"', "'Show Assistant'", '"Start an agent"', "'Start an agent'", '"This computer only"', '"Edit instructions…"', "'Edit instructions…'", '"Close tab"', "'Close tab'", '"End agent"', "'End agent'"):
+            for words in ('"Show Coordinator"', "'Show Coordinator'", '"Start an agent"', "'Start an agent'", '"This computer only"', '"Edit instructions…"', "'Edit instructions…'", '"Close tab"', "'Close tab'", '"End agent"', "'End agent'"):
                 self.assertNotIn(words, text, f"{os.path.relpath(path, ROOT)} has its own copy of {words}")
 
     def test_features_have_both_sides(self):

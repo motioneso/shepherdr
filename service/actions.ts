@@ -1,5 +1,5 @@
 // What a web page may do, each the same way the window does it (the shared core, hc and herdr-task): send the
-// person's words to an agent, stop it, mark an Assistant read, accept a Ready task, read a task's evidence.
+// person's words to an agent, stop it, mark a Coordinator read, accept a Ready task, read a task's evidence.
 // Anything else is refused. Inputs are checked here; commands run with argument lists, never a shell line.
 import type { Hub } from "./hub.ts";
 import { join } from "node:path";
@@ -49,8 +49,8 @@ function drain() {
   }, 1000);
 }
 
-// An Assistant's first message for a space whose machine is offline (the window's chat does the same): kept here and
-// sent again, so the Assistant starts there once the machine is back. One per space, the latest words; a day at most.
+// A Coordinator's first message for a space whose machine is offline (the window's chat does the same): kept here and
+// sent again, so the Coordinator starts there once the machine is back. One per space, the latest words; a day at most.
 const starts = new Map<string, { b: any; hub: Hub; compat: Compat; at: number }>();
 let startTimer: ReturnType<typeof setInterval> | null = null;
 function startWhenBack() {
@@ -65,7 +65,7 @@ function startWhenBack() {
   }, 15_000);
 }
 
-// An Assistant whose CLI showed a screen of its own (trust this folder) before hc could hand it its first message: the
+// A Coordinator whose CLI showed a screen of its own (trust this folder) before hc could hand it its first message: the
 // template's words and the task go once it is idle past that screen, as the window's chat does (mods/chat follow()).
 function firstWhenIdle(hub: Hub, addr: string, text: string) {
   const until = Date.now() + 15 * 60_000;
@@ -297,15 +297,15 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     return worktreeAct(hub, sp, b, compat.shared, () => act(hub, { type: "space-remove", place: b.place }, compat).catch(() => null), compat.allSpaces());
   }
   if (b?.type === "assistant-close" && typeof b.place === "string") {
-    // 3.0's Close Assistant: its tab closes; "stop" ends the workers it started first, "keep" lets them finish
+    // 3.0's Close Coordinator: its tab closes; "stop" ends the workers it started first, "keep" lets them finish
     const key = `p:${b.place.replace("/", ":")}`, a = compat.addrOf(key);
     const t: any = a ? hub.terminals.get(a) : null;
-    if (!t) throw new Error("This space has no Assistant running.");
+    if (!t) throw new Error("This space has no Coordinator running.");
     const workers = [...hub.terminals.values()].filter((x: any) => x.state === "live" && x.parent === a).length;
     if (b.mode === "count") return { ok: true, workers };
     const tab = t.labels?.["herdr.coordinator.tab"];
     const script = join(APP, "mods", "coordinator", "close.sh");
-    if (!tab || !existsSync(script)) throw new Error("Closing an Assistant needs Shepherdr's window layout installed.");
+    if (!tab || !existsSync(script)) throw new Error("Closing a Coordinator needs Shepherdr's window layout installed.");
     const r = await run(["bash", script, tab, a!, b.mode === "stop" ? "stop" : "keep"]);
     if (r.code !== 0) throw new Error("It didn't close: the Herdr window needs to be open.");
     return { ok: true };
@@ -320,10 +320,10 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   }
   if (b?.type === "tab-rename" && (typeof b.place === "string" || typeof b.tab === "string") && typeof b.name === "string") {
     // a tab's Rename… (3.0's tab menu, or a double-click on it): Herdr names the tab (an empty name: it is unnamed again,
-    // as the window's prompt does). tab: its id; place: the space whose Assistant's tab it is.
+    // as the window's prompt does). tab: its id; place: the space whose Coordinator's tab it is.
     const a = typeof b.place === "string" ? compat.addrOf(`p:${b.place.replace("/", ":")}`) : null, t: any = a ? hub.terminals.get(a) : null;
     const tab = typeof b.tab === "string" ? b.tab : t?.labels?.["herdr.coordinator.tab"], name = b.name.trim().slice(0, 80);
-    if (!tab || !/^[\w./:-]{1,200}$/.test(tab)) throw new Error("This space has no Assistant tab.");
+    if (!tab || !/^[\w./:-]{1,200}$/.test(tab)) throw new Error("This space has no Coordinator tab.");
     const r = await run(["herdr-app", "do", "tab.rename", "--id", tab, "--name", name]);
     if (r.code !== 0) throw new Error("Renaming a tab needs the Herdr window open.");
     return { ok: true };
@@ -361,7 +361,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   }
   if (b?.type === "tab-switch" && typeof b.chat === "string") {
     // a tab's Switch agent (3.0's: restart.sh with the agent's own command), and Restart for an agent that isn't Claude
-    // Code or Codex (no kind: as it runs now; an Assistant again from its template)
+    // Code or Codex (no kind: as it runs now; a Coordinator again from its template)
     const a = compat.addrOf(b.chat), t: any = a ? hub.terminals.get(a) : null;
     if (!a || !t) throw new Error("Its agent isn't running.");
     const known = await knownAgents(hub, compat, a.includes("/") ? a.split("/")[0] : null);
@@ -378,7 +378,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     return { ok: true };
   }
   if (b?.type === "space-remove" && typeof b.place === "string" && compat.shared) {
-    // Close a space: the window closes its own (herdr-app do space.close); the service forgets one of its own and ends its Assistant
+    // Close a space: the window closes its own (herdr-app do space.close); the service forgets one of its own and ends its Coordinator
     const own = Array.isArray(compat.shared.value("spaces")) ? compat.shared.value("spaces") : [];
     const mine = own.find((x: any) => (x.machine ? `${x.machine}/${x.id}` : x.id) === b.place);
     if (mine) {
@@ -421,8 +421,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     return { ok: res.code === 0 };
   }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) {
-    // a space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
-    // message as its task, as the window's empty Assistant chat does (mods/chat startAgent): in the window's slot for
+    // a space's Coordinator chat with no Coordinator yet: the first message starts it (the coordinator template) with the
+    // message as its task, as the window's empty Coordinator chat does (mods/chat startAgent): in the window's slot for
     // this space (its tab's chat pane takes it), else as the service's own (spaces.ts, a web-only install)
     const space = b.chat.slice(2).replace(":", "/"), sp = compat.spaceOf(space);
     if (!sp) throw new Error("That space isn't here any more.");
@@ -449,7 +449,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     tpl.done();
     let out: any = {};
     try { out = JSON.parse(r.stdout || "{}"); } catch {}
-    if (r.code !== 0 || !out.address) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || "The Assistant didn't start.");
+    if (r.code !== 0 || !out.address) throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || "The Coordinator didn't start.");
     // what the person asked, for its chat to show apart from the template (the window's data/chat-first)
     const first = join(process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app"), "data", "chat-first");
     const addr = sp.machine && !String(out.address).includes("/") ? `${sp.machine}/${out.address}` : String(out.address);

@@ -103,7 +103,7 @@ def here_state(kind):
 # backup starts in the same folder or worktree and branch, on its CLI's own default model, with
 # the brief and a short handover. Its first message opens with <herdr-backup>, which the task's
 # chat shows as a card ("Codex took over from Claude Code: Out of allowance"), and the space's
-# Assistant is told (news_pass, the task's "backup").
+# Coordinator is told (news_pass, the task's "backup").
 
 def head(reason):
     """A provider reason without its when and tries: "Out of allowance", "Provider overloaded"."""
@@ -236,6 +236,6 @@ def takeover(s, t, k, row, log, report):
 
 
 def backup_news(t):
-    """What the Assistant is told when a backup took over: "Codex took over from Claude Code: …"."""
+    """What the Coordinator is told when a backup took over: "Codex took over from Claude Code: …"."""
     b = t.get("backup") or {}
     return f"{NAMES.get(b.get('to'), b.get('to'))} took over from {NAMES.get(b.get('from'), b.get('from'))}: {b.get('why')}"

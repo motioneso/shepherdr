@@ -4,7 +4,7 @@
 // watches with the same): two matching reads a poll apart put a card up, and one press on a
 // choice presses it in the terminal, only if the screen still shows what the card was drawn from.
 // Cards live in shared "chat.screens" = { [address]: [card, ...] } (newest last), so the
-// agent's own chat and its Assistant's chat (a task worker's) show the same card and both see
+// agent's own chat and its Coordinator's chat (a task worker's) show the same card and both see
 // how it closed (the card's fields: core/screens.js).
 
 import { hc, shared, setShared } from "herdr";

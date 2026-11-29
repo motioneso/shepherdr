@@ -167,7 +167,7 @@ asks.on(() => { model.rebuild(); live.chats?.refreshAll(); });
 asks.start();
 // another machine's agents a page shows (the web served from a machine other than theirs): their asks too
 asks.remote(hub, () => live.watched());
-// start screens and lost sessions of the agents whose chats pages have open, and of an open Assistant chat's workers
+// start screens and lost sessions of the agents whose chats pages have open, and of an open Coordinator chat's workers
 // (service/watch.ts, as the window's chat watches them)
 const watch = new AgentWatch(hub, hcRun, {
   watched: () => {
@@ -202,7 +202,7 @@ const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live
   // every machine the window's sidebar lists: one not connected reads "Offline" (or "Connecting…") under its header
   machines: [{ name: me?.host ?? "this machine", here: true, state: "connected" }, ...b.known.map((m) => ({ name: m.name, here: false, state: m.state }))],
 })));
-// a task that moved on (accepted, done) changes its news lines in its Assistant's chat, whose conversation may not move:
+// a task that moved on (accepted, done) changes its news lines in its Coordinator's chat, whose conversation may not move:
 // open chats are told again (compat.chat reads the rows the snapshot just took)
 let newsWas: string | null = null;
 model.onBuild = (b) => {
@@ -308,8 +308,8 @@ function file(path: string): Response {
   } });
 }
 
-// a call's name for its agent (a space's Assistant by the space, a task's by its id), and what it reads of the chat
-const callName = (key: string) => (key.startsWith("p:") ? `the ${compat.last?.places.find((p) => p.chat === key)?.name ?? "space"} Assistant` : key.split("/")[0]);
+// a call's name for its agent (a space's Coordinator by the space, a task's by its id), and what it reads of the chat
+const callName = (key: string) => (key.startsWith("p:") ? `the ${compat.last?.places.find((p) => p.chat === key)?.name ?? "space"} Coordinator` : key.split("/")[0]);
 function chatView(addr: string): ChatView {
   const items = () => (compat.reader?.(addr)?.conv?.items ?? []) as any[];
   return {
@@ -528,7 +528,7 @@ const server = Bun.serve<{ who: string }>({
           const sp = level !== "all" && !level.startsWith("m:") ? model.spaceById(level) : null;
           const folder = sp ? (await exec(hub, ["git", "-C", sp.folder || "~", "rev-parse", "--show-toplevel"], sp.machine ?? null).catch(() => null))?.stdout.trim() || sp.folder : null;
           const value = typeof body.value === "string" ? body.value : null;
-          // Home Assistant's Make home space (and turning it on), as the window's: herdr-task's home round makes one
+          // Home Coordinator's Make home space (and turning it on), as the window's: herdr-task's home round makes one
           const home = /^machine\.(makehome|home)@([\w.-]+)$/.exec(body.key);
           if (home && (home[1] === "makehome" || value === "on")) await store.set("home.makereq", { machine: home[2] === "local" ? null : home[2], at: Date.now() });
           if (home?.[1] === "makehome") return json({ ok: true });

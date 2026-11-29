@@ -17,7 +17,7 @@ SCHEDULER = "herdr-automations"
 
 def ensure_scheduler(quiet=False):
     """Keeps one scheduler on this machine while any folder has automations or tasks at work (it
-    runs the queue and tells Assistants their tasks' news): herdr-core runs it (hc run --keep) as
+    runs the queue and tells Coordinators their tasks' news): herdr-core runs it (hc run --keep) as
     herdr-automations, outside Herdr's spaces."""
     need = any((d := read_list(p) or {}).get("automations") or any(t.get("state") in ("queued", "running", "ready") for t in d.get("tasks") or [])
                for p in store_files())

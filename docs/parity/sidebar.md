@@ -99,7 +99,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 |---|---|---|---|
 | # or emoji | main.js:654 "#", or its emoji; # bright when unread, muted when open, else dim | P:334 | ✓ |
 | Name | main.js:91 `nameText`: bold and bright while unread; dim when muted; bright when open; else muted | P:338 | ✓ (counts no longer make it bold) |
-| Unread | unread.js: Assistant's turn unread; never when muted; Settings › Window › Bold unread spaces | src/unread.ts `placeUnread`, `look.unread` | ✓ |
+| Unread | unread.js: Coordinator's turn unread; never when muted; Settings › Window › Bold unread spaces | src/unread.ts `placeUnread`, `look.unread` | ✓ |
 | Notify Off look | main.js:654-659 dimmed, emoji at half, crossed-out bell, counts still show | P:334-352 | ✓ |
 | After the name | main.js:598-616 `gitTail`: machine in Pinned, repo/branch, ↑ahead ↓behind | P:322 core/spaces.js `gitTail` | ✓ |
 | Two spaces with one name | main.js:619 its folder, from ~ | P:302 `sharedNames`, `tilde` (core/spaces.js) | ✓ (was missing) |

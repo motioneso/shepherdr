@@ -28,7 +28,7 @@ BACKUP_KEEP = 48
 BACKUP_NAME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ$")
 THIS = "this-computer"
 # The sidebar's state in shared.json: sections, icons, pins, machine names; space colors; the
-# Assistant chats waiting for a first message.
+# Coordinator chats waiting for a first message.
 SIDEBAR_KEYS = ("spaces-chat", "space.colors", "coordinator.slots")
 # What a terminal was, enough to start it again (its status and turn change all the time).
 TERMINAL_KEYS = ("address", "name", "agent", "template", "cwd", "parent", "state")

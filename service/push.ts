@@ -10,7 +10,7 @@ import { notifies, taskWho } from "../web/shared/alerts.ts";
 
 /**
  * What each push alert says, as the window's toasts (core/toasts.js): an agent that needs you, "HERD-4 · Needs you" or
- * "tt-repo Assistant · Needs you", why under it (an Assistant only by its space's Notify); a task whose agent finished,
+ * "tt-repo Coordinator · Needs you", why under it (a Coordinator only by its space's Notify); a task whose agent finished,
  * ready to accept, "HERD-4 · Finished" under its name, a tap opening its Accept card. Keyed so each goes once.
  */
 export function alertsOf(snap: any): Map<string, { title: string; body: string; tag: string; waits?: true; url?: string }> {
@@ -22,7 +22,7 @@ export function alertsOf(snap: any): Map<string, { title: string; body: string; 
   }
   for (const t of snap.tasks ?? []) if (t.status === "ready" && !t.archived)
     now.set(`ready:${t.id}`, { title: T.toastTitle(taskWho(snap, t.id), T.FINISHED), body: t.name, tag: t.id, url: `./#accept=${encodeURIComponent(t.id)}` });
-  // an agent's own alert (herdr-task alert), as its toast: a task's always, an Assistant's by its space's Notify
+  // an agent's own alert (herdr-task alert), as its toast: a task's always, a Coordinator's by its space's Notify
   for (const a of snap.alerts ?? []) if (a.notify) now.set(`alert:${a.id}`, { title: a.title, body: a.body, tag: `alert:${a.id}` });
   return now;
 }
@@ -31,7 +31,7 @@ export function alertsOf(snap: any): Map<string, { title: string; body: string; 
  * The agents' own alerts (`herdr-task alert "<title>" --body "<why>"`: the core label herdr.alert = { id, at, title,
  * body, task?, about? } on the agent's terminal), as the window's toasts say them (lib/inbox.js agentAlerts): "<who> ·
  * <title>" (60 characters at most) over its body (300), the chat it is from, and whether it reaches the person (a
- * task's agent or an alert about a task always; an Assistant's by its space's Notify). chatOf: a terminal's chat key.
+ * task's agent or an alert about a task always; a Coordinator's by its space's Notify). chatOf: a terminal's chat key.
  */
 export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (address: string) => string | null, home: string) {
   const out: { id: string; at: number; title: string; body: string; chat?: string; place?: string; notify: boolean }[] = [];
@@ -49,7 +49,7 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     const notify = Boolean(a.about || task || k.labels?.["herdr.task"] || !place || notifies(snap, { go: { place } }));
     out.push({ id: String(a.id), at: Number(a.at) || 0, title: T.clip(T.toastTitle(who, String(a.title ?? "")), 60), body: T.clip(String(a.body ?? ""), 300), ...(chat ? { chat } : {}), ...(place ? { place } : {}), notify });
   }
-  // Assistants here that their model's provider kept cutting off (herdr-task tick's .retries.json), once per cut, as
+  // Coordinators here that their model's provider kept cutting off (herdr-task tick's .retries.json), once per cut, as
   // the window's (lib/inbox.js readRetries): "<who> · <why>", "Write to it to carry on, or restart it."
   let rows: Record<string, any> = {};
   try { rows = JSON.parse(readFileSync(join(home, ".herdr", "tasks", ".retries.json"), "utf8")) ?? {}; } catch {}

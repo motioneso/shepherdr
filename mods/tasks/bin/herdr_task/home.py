@@ -1,9 +1,9 @@
-"""Home: each machine's home space (the space at its home folder, ~) has an Assistant that also
+"""Home: each machine's home space (the space at its home folder, ~) has a Coordinator that also
 looks after the machine, as Shepherdr's home coordinator: its disk, load and memory (HERD-40's
 health sample), processes stuck busy, and worktrees finished tasks left behind. Herdr tells it in
 tagged lines only what changed (a meter crossing its alert limit or coming back, a process newly
 stuck, worktrees newly left over); it tells the person only what matters. The main machine's home
-Assistant (where the window lives) also keeps every machine's overview: every space's task news,
+Coordinator (where the window lives) also keeps every machine's overview: every space's task news,
 one line each, and each home machine's health news.
 
 Opt-in per machine: Shepherdr settings machines[<name> | "local"].home (true / false); unset, on
@@ -32,7 +32,7 @@ BACK_UNDER = 0.9               # back under: below this share of its limit, so a
 STUCK_AFTER_S = 30 * 60        # busy since at least this long ...
 STUCK_SHARE = 0.9              # ... at this share of one core all along: stuck
 LEFTOVER_MS = 24 * 3600000     # a finished task's worktree this long after it finished: left over
-KEEP_MS = 6 * 3600000          # lines nobody could be told (no live home Assistant) this long: dropped
+KEEP_MS = 6 * 3600000          # lines nobody could be told (no live home Coordinator) this long: dropped
 
 
 def main_here():
@@ -49,7 +49,7 @@ def read_settings():
 
 
 def home_on(cfg, key):
-    """Whether machine `key` ("local" or its name) has a home Assistant: its own setting, else on
+    """Whether machine `key` ("local" or its name) has a home Coordinator: its own setting, else on
     for this computer only. On another machine its pushed settings say which it is ("here")."""
     v = ((cfg.get("machines") or {}).get(key) or {}).get("home")
     return v if isinstance(v, bool) else key == LOCAL_MACHINE
@@ -149,7 +149,7 @@ def leftover_worktrees():
 
 
 def assistant_in(space):
-    """The space's live Assistant here, or None."""
+    """The space's live Coordinator here, or None."""
     from .launch import coordinator_in
     return coordinator_in(space)
 
@@ -179,7 +179,7 @@ def local_report(candidates=None, since=None, news_only=False):
 
 def log_news(entries):
     """news_pass's sent batches go here too (at most NEWSLOG_KEEP lines): the main machine's home
-    Assistant reads every machine's (overview)."""
+    Coordinator reads every machine's (overview)."""
     try:
         with open(NEWSLOG) as f:
             log = json.load(f)
@@ -301,7 +301,7 @@ def health_lines(name, rep, st):
 
 
 def deliver(to, lines, quiet=None, idle_only=False):
-    """Sends one message of lines to an Assistant; False when it can't take it now. idle_only:
+    """Sends one message of lines to a Coordinator; False when it can't take it now. idle_only:
     not while it works (the overview alone never steers a turn about something else)."""
     from .news import news_send, READ
     from .agents import status_word
@@ -316,9 +316,9 @@ def deliver(to, lines, quiet=None, idle_only=False):
 
 def home_pass(report, force=False, only=None, to=None):
     """The main machine's round, at most every EVERY_MS: each home machine's health news to its own
-    home Assistant; every machine's task news and each home machine's health news, one line each,
-    to the main machine's home Assistant. only: just this machine ("local" or a name; a test).
-    to: send everything to this address instead (a test's own Assistant)."""
+    home Coordinator; every machine's task news and each home machine's health news, one line each,
+    to the main machine's home Coordinator. only: just this machine ("local" or a name; a test).
+    to: send everything to this address instead (a test's own Coordinator)."""
     if not main_here() and not to:
         return
     try:
@@ -397,10 +397,10 @@ def home_pass(report, force=False, only=None, to=None):
                 for line in x.get("lines") or []:
                     mt = re.match(r'<herdr-news task="([^"]*)" event="([^"]*)">(.*)</herdr-news>$', line)
                     task, event, text = mt.groups() if mt else (None, None, re.sub(r"<[^>]+>", "", line))
-                    text = text.split(" · For AGENTS.md:")[0]  # the space's own Assistant decides that
+                    text = text.split(" · For AGENTS.md:")[0]  # the space's own Coordinator decides that
                     outbox.append({"to": "home:local", "line": tagged("herdr-overview", f"{place}: {text}", machine=m or "",
                                                                                 space=space, task=task, event=event), "at": now()})
-    # Each line waits for its home's Assistant (as seen this round): one that isn't live yet, or
+    # Each line waits for its home's Coordinator (as seen this round): one that isn't live yet, or
     # whose machine didn't answer, gets it on a later round.
     homes = {f"home:{k}": to or machines[k].get("assistant") for k in reports if k in machines}
     homes["home:local"] = main_to
@@ -437,9 +437,9 @@ def home_pass(report, force=False, only=None, to=None):
 # ---- the command ----------------------------------------------------------------------------
 
 def cmd_home(args):
-    """herdr-task home: what the home Assistant asks. `show` (default): is this Assistant its
+    """herdr-task home: what the home Coordinator asks. `show` (default): is this Coordinator its
     machine's home one, the main machine's, and the machine now. `report`: the facts, for the
-    main machine's round. `pass`: one round now (--to: a test's own Assistant)."""
+    main machine's round. `pass`: one round now (--to: a test's own Coordinator)."""
     what = getattr(args, "home", None) or "show"
     if what == "report":
         try:
@@ -465,9 +465,9 @@ def cmd_home(args):
     if args.json:
         print(json.dumps(out))
         return
-    role = ("the main machine's home Assistant: this machine, plus every machine's overview" if out["main"]
-            else "this machine's home Assistant" if home else
-            "not a home Assistant" + ("" if out["on"] else " (Home Assistant is off for this machine in Settings)"))
+    role = ("the main machine's home Coordinator: this machine, plus every machine's overview" if out["main"]
+            else "this machine's home Coordinator" if home else
+            "not a home Coordinator" + ("" if out["on"] else " (Home Coordinator is off for this machine in Settings)"))
     print(f"You are {role}.")
     print(f"Now: {meters_words(rep['health'])}")
     for k, v in rep["top"].items():

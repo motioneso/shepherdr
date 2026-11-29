@@ -46,17 +46,17 @@ test("the starter heartbeat, events and default schedule are herdr-task's", () =
 
 const coordinator = (address, extra = {}) => ({ address, state: "live", labels: { "herdr.role": "coordinator", ...extra } });
 
-test("an Assistant's switch finds its machine and space", () => {
+test("a Coordinator's switch finds its machine and space", () => {
   // Terminal (or a chat pane's agent): the machine is in the address, the space is that machine's own id.
   expect(apTarget("xbmx/t1", { "herdr.role": "coordinator", "herdr.space": "sphome" })).toEqual({ machine: "xbmx", space: "sphome" });
   expect(apTarget("xbmx/t1", { "herdr.role": "coordinator", "herdr.coordinator.space": "sp2" })).toEqual({ machine: "xbmx", space: "sp2" });
   expect(apTarget("t1", { "herdr.role": "coordinator", "herdr.space": "sp1" })).toEqual({ machine: null, space: "sp1" });
-  // A lazy slot (its Assistant not started) holds the app's id: "<machine>/<id>" on another machine.
+  // A lazy slot (its Coordinator not started) holds the app's id: "<machine>/<id>" on another machine.
   expect(apTarget(null, {}, { space: "xbmx/sp3" })).toEqual({ machine: "xbmx", space: "sp3" });
   expect(apTarget(null, {}, { space: "sp3" })).toEqual({ machine: null, space: "sp3" });
 });
 
-test("anything that is not an Assistant has no switch", () => {
+test("anything that is not a Coordinator has no switch", () => {
   expect(apTarget("xbmx/t1", { "herdr.role": "worker", "herdr.space": "sp1" })).toBe(null);
   expect(apTarget("xbmx/t1", {})).toBe(null);
   expect(apTarget("xbmx/t1", { "herdr.role": "coordinator" })).toBe(null);
@@ -90,8 +90,8 @@ test("herdr-task's own empty-heartbeat report follows the same cases", () => {
   expect(py).toContain("heartbeat_blank=");
 });
 
-test("the settings page shows the machine whose Assistants it serves", () => {
-  // This computer has an Assistant: it is the source.
+test("the settings page shows the machine whose Coordinators it serves", () => {
+  // This computer has a Coordinator: it is the source.
   expect(sourceMachine([coordinator("t1", { "herdr.space": "a" }), coordinator("xbmx/t2")], ["xbmx"])).toBe(null);
   // Only a connected machine has one: the first such machine.
   expect(sourceMachine([coordinator("xbmx/t2"), coordinator("vm/t3")], ["vm", "xbmx"])).toBe("vm");
@@ -99,7 +99,7 @@ test("the settings page shows the machine whose Assistants it serves", () => {
   expect(sourceMachine([coordinator("gone/t1"), { address: "vm/t9", state: "live", labels: { "herdr.role": "worker" } },
     { address: "t5", state: "gone", labels: { "herdr.role": "coordinator" } }], ["vm"])).toBe(null);
   expect(sourceMachine([], ["vm"])).toBe(null);
-  // A lazy slot (Assistant not started) counts, here or on a machine.
+  // A lazy slot (Coordinator not started) counts, here or on a machine.
   expect(sourceMachine([], ["xbmx"], { 1: { space: "xbmx/sp1" } })).toBe("xbmx");
   expect(sourceMachine([], ["xbmx"], { 1: { space: "xbmx/sp1" }, 2: { space: "sp4" } })).toBe(null);
 });

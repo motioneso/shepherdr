@@ -15,7 +15,7 @@ export const addressOf = (machine, card) => {
   return machine ? `${machine}/${card.terminal}` : card.terminal;
 };
 
-// Where a reply goes when the posting agent has ended: the space's Assistant tab, else the first
+// Where a reply goes when the posting agent has ended: the space's Coordinator tab, else the first
 // agent in the card's tab. Agent spaces and tabs are "<machine>/<id>"; the card holds the bare id.
 export const fallbackTarget = (agents, machine, card) => {
   if (!card.space) return null;

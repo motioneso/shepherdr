@@ -1,5 +1,5 @@
 // What the web app shows, built with the shared core from the same data the window reads: every machine's
-// spaces (Herdr's "herdr-app" documents), their Assistants and unread marks, and every task list (herdr-task's
+// spaces (Herdr's "herdr-app" documents), their Coordinators and unread marks, and every task list (herdr-task's
 // files, through READ_LISTS) with each task's status from its live agents. Kept fresh from herdr-core's events,
 // the local task folder's changes, and a slow poll for other machines.
 import { watch, readFileSync, existsSync } from "node:fs";
@@ -199,7 +199,7 @@ export class Model {
         // needs the person
         said: w?.text ? { text: w.text, done: w.done ?? null, left: w.left ?? null, paused: !!w.paused } : null,
         machine: list.machine, folder: list.folder, slug: list.slug, id: task.id, list: list.name,
-        // the space whose Assistant started it (herdr-task keeps it): the window counts and lists it there
+        // the space whose Coordinator started it (herdr-task keeps it): the window counts and lists it there
         space: task.space ? (list.machine ? `${list.machine}/${task.space}` : task.space) : null,
         worker, archived: !!task.archived, pinned: pins.has(taskKey(list, task)),
         started: task.started ?? null, ready_at: task.ready_at ?? null, done_at: task.done_at ?? null,

@@ -21,20 +21,20 @@ WORKER_MD_BEFORE_TEMPLATES = WORKER_MD_BEFORE_NEWS.replace(
     "- If something blocks you or the task is unclear, ask in your chat and wait.\n",
     "- If something blocks you or the task is unclear, ask in your chat and wait. Before you ask the person or stop to wait, "
     "set your status line to why, in your own words (the `herdr-task status` command below, at most 40 characters, e.g. "
-    "\"Needs a go to screenshot the menu\"): the person and the Assistant see it. End your message with one full question "
+    "\"Needs a go to screenshot the menu\"): the person and the Coordinator see it. End your message with one full question "
     "that names what you need and why (\"Can I take the window for 30s to screenshot the More menu?\"), never a bare \"Go?\".\n")
 # Since the roles are templates: the reviewer's words are in its template.
 WORKER_MD_BEFORE_GATE = WORKER_MD_BEFORE_TEMPLATES.replace("~/.herdr/instructions/reviewer.md", "~/.config/herdr-core/templates/reviewer.md")
 # Since ready waits for a reviewed final commit (HERD-49), with GitHub news and "For AGENTS.md".
 REVIEW_GATE = (" After each round, record it on the commit it reviewed with the `herdr-task reviewed` command given at the end "
                "of your brief: `ready` refuses a final commit no round was recorded on. Rounds used and your final commit "
-               "unreviewed: say why in your chat, set your status line to it and end your turn; only your Assistant can add a round.")
+               "unreviewed: say why in your chat, set your status line to it and end your turn; only your Coordinator can add a round.")
 AFTER_READY = ("- After ready, GitHub news on your pull request may arrive (a <herdr-github> message: a failed check, a review "
                "or comment with words). A failure your change caused: fix it. One outside it (the base is red too): say so in "
                "one line. A clear wish that fits the brief: do it. Anything else: ask the person in one short message. Then "
                "run ready again.\n"
                "- Anything about setting up or testing this repo that the next agent would need and AGENTS.md lacks: add "
-               "`--agents-md \"<one line>\"` to your ready command. The Assistant decides whether it goes in; never commit it yourself.\n")
+               "`--agents-md \"<one line>\"` to your ready command. The Coordinator decides whether it goes in; never commit it yourself.\n")
 _REVIEW_END = "as do findings below the bar."
 WORKER_MD_BEFORE_SUMMARY = WORKER_MD_BEFORE_GATE.replace(_REVIEW_END, _REVIEW_END + REVIEW_GATE) + AFTER_READY
 # Since the ready summary is short and for the person (HERD-64, as Shepherdr's).

@@ -3,7 +3,7 @@
 // (its space, its machine, Everywhere; the most specific first), Save and Decline. Save writes
 // the vault here directly (secrets.js keep()); the agent is told by name only. The value never
 // goes through hc send, the conversation, a log or an artifact. For a few seconds after, the
-// card says "Kept: NAME". Shown in the agent's own chat where it asked, and in its Assistant's
+// card says "Kept: NAME". Shown in the agent's own chat where it asked, and in its Coordinator's
 // chat for a task's worker (main.js workerAsks()), as strips of the timeline (strips.js).
 
 import { InputState } from "gpui-base";

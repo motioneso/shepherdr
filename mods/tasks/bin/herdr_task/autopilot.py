@@ -1,6 +1,6 @@
-"""Autopilot: a space's Assistant woken like an automation (on a schedule or on task events), each
+"""Autopilot: a space's Coordinator woken like an automation (on a schedule or on task events), each
 wake bringing it the space's heartbeat and its own saved progress. No sandbox: it is the same
-regular Assistant, with its usual permissions."""
+regular Coordinator, with its usual permissions."""
 
 import contextlib
 import datetime
@@ -25,9 +25,9 @@ from .automations import EVENTS, events_in, HOW, next_run, parse_every, parse_on
 #   {"version": 3,
 #    "everywhere": {"every" (an --every rule, or null), "events" ([--on events])},
 #    "spaces": {"<space id>": {
-#      "on" (its Assistant header's switch), "name", "folder", "next_run",
+#      "on" (its Coordinator header's switch), "name", "folder", "next_run",
 #      "applied" (what last applied: sync() acts on a change),
-#      "pending" ({reasons, at}: a wake waiting for its Assistant to be idle),
+#      "pending" ({reasons, at}: a wake waiting for its Coordinator to be idle),
 #      "inflight" ({at, reason, to, turn}: a wake delivered, its turn not ended yet),
 #      "last_wake" ({at, reason, outcome}), "wakes" (the last 10 of those),
 #      "progress" ({text, at}), "completed" ({text, at}), "seen" (events_in's record per folder)}}}
@@ -41,7 +41,7 @@ from .automations import EVENTS, events_in, HOW, next_run, parse_every, parse_on
 STATE = os.path.join(STORE, ".autopilot.json")
 HEARTBEATS = os.environ.get("HERDR_AUTOPILOT_HOME") or os.path.join(HOME, ".config", "herdr-core", "autopilot")
 DEFAULT_EVERY = "every 60 minutes"
-PENDING_MAX_MS = 6 * 3600000     # a wake that found no Assistant this long: missed
+PENDING_MAX_MS = 6 * 3600000     # a wake that found no Coordinator this long: missed
 TURN_MAX_MS = 3 * 3600000        # a wake's turn not seen ending this long: closed anyway
 HEARTBEAT_MAX = 8000             # characters of the heartbeat in a wake (the rest: read the file)
 STARTER = """Direction: what Autopilot works toward in this space.
@@ -165,7 +165,7 @@ def space_info(space):
 
 
 def my_space(args):
-    """--space, else the caller's (an Assistant's own: its pane's, or its chat's). None: --everywhere."""
+    """--space, else the caller's (a Coordinator's own: its pane's, or its chat's). None: --everywhere."""
     if getattr(args, "everywhere", False):
         if getattr(args, "space", None):
             raise Fail("Pass --space or --everywhere, not both.")
@@ -175,7 +175,7 @@ def my_space(args):
     labels = caller_labels()
     sp = labels.get("herdr.space") or labels.get("herdr.coordinator.space")
     if not sp:
-        raise Fail("Which space? Run this as the space's Assistant, or pass --space <space id> (or --everywhere).")
+        raise Fail("Which space? Run this as the space's Coordinator, or pass --space <space id> (or --everywhere).")
     return bare(sp)
 
 
@@ -275,7 +275,7 @@ def queue(a, reason):
 
 
 def message(space, a, reasons):
-    """The wake: one tagged message (the chat shows none of it, only the Assistant's answer)."""
+    """The wake: one tagged message (the chat shows none of it, only the Coordinator's answer)."""
     path = heartbeat_path()
     beat = heartbeat_words(path).strip()
     if beat == STARTER.strip():
@@ -301,7 +301,7 @@ def message(space, a, reasons):
 
 
 def deliver(space, a):
-    """Sends the waiting wake when the space's Assistant is live and idle. Returns what happened, or
+    """Sends the waiting wake when the space's Coordinator is live and idle. Returns what happened, or
     None when it still waits."""
     from .restart import active_run
     if active_run():
@@ -314,18 +314,18 @@ def deliver(space, a):
     if not k or k.get("state") != "live" or not agent_running(k):
         if now() - p["at"] > PENDING_MAX_MS:
             a.pop("pending")
-            log_wake(a, p["reasons"][0], "Missed: no Assistant was running")
+            log_wake(a, p["reasons"][0], "Missed: no Coordinator was running")
             return "missed"
-        p["note"] = "Waiting for its Assistant to run"
+        p["note"] = "Waiting for its Coordinator to run"
         return None
     if status_word(k) in ("working", "blocked"):
-        p["note"] = "Waiting for its Assistant to be idle" if status_word(k) == "working" else "Waiting: its Assistant asks you something"
+        p["note"] = "Waiting for its Coordinator to be idle" if status_word(k) == "working" else "Waiting: its Coordinator asks you something"
         return None
     if typing(to, k):
-        p["note"] = "Waiting: you're writing to its Assistant"
+        p["note"] = "Waiting: you're writing to its Coordinator"
         return None
     if not news_send(to, message(space, a, p["reasons"]), check=False):
-        p["note"] = "Waiting: its Assistant couldn't take it yet"
+        p["note"] = "Waiting: its Coordinator couldn't take it yet"
         return None
     a.pop("pending")
     a["inflight"] = {"at": now(), "reason": p["reasons"][0], "to": to, "turn": k.get("turn") or 0}
@@ -345,7 +345,7 @@ def settle(a):
         return
     a.pop("inflight")
     saved = (a.get("progress") or {}).get("at", 0) >= f["at"]
-    outcome = ("Assistant stopped" if gone else "Turn ended" if ended else "No turn end seen") + \
+    outcome = ("Coordinator stopped" if gone else "Turn ended" if ended else "No turn end seen") + \
               (", progress saved" if saved else ", no progress saved")
     w = a.get("last_wake")
     if w and w.get("at") and w["at"] >= f["at"] - 1000 and w["outcome"] == "Delivered":
@@ -380,7 +380,7 @@ def events_for(space, a, events):
 
 def autopilot_pass(report):
     """The scheduler's round: due schedules and heard events queue a wake; a waiting wake goes to
-    its idle Assistant; a delivered one is settled when its turn ends. Nothing while the
+    its idle Coordinator; a delivered one is settled when its turn ends. Nothing while the
     autopilot add-on is off."""
     if addon_off("autopilot"):
         return
@@ -409,7 +409,7 @@ def any_on(d=None):
 
 # ---- commands -------------------------------------------------------------------------------
 
-PER_SPACE = "Autopilot is switched on per space, with the switch in its Assistant's header: pass --space."
+PER_SPACE = "Autopilot is switched on per space, with the switch in its Coordinator's header: pass --space."
 SAME_EVERYWHERE = "The schedule and events are the same in every space: set them with --everywhere."
 
 
@@ -428,7 +428,7 @@ def cmd_autopilot(args):
         raise Fail(SAME_EVERYWHERE)
     space = None if sub == "heartbeat" else my_space(args)
     if space is None and sub in ("on", "off", "run-now"):
-        raise Fail(PER_SPACE if sub != "run-now" else "Run now wakes one space's Assistant: pass --space.")
+        raise Fail(PER_SPACE if sub != "run-now" else "Run now wakes one space's Coordinator: pass --space.")
     msg = ""
     with state(write=sub != "show") as d:
         e = d["everywhere"]
@@ -463,7 +463,7 @@ def cmd_autopilot(args):
             sync(d)
             queue(a, "run now")
             got = deliver(space, a)
-            msg = "Woke its Assistant." if got == "delivered" else f"Queued: {(a.get('pending') or {}).get('note') or 'it goes when its Assistant is idle'}."
+            msg = "Woke its Coordinator." if got == "delivered" else f"Queued: {(a.get('pending') or {}).get('note') or 'it goes when its Coordinator is idle'}."
         elif sub == "heartbeat":
             msg = ensure_heartbeat()
             text = getattr(args, "text", None)
@@ -477,13 +477,13 @@ def cmd_autopilot(args):
 
 
 def cmd_progress(args):
-    """The Assistant saves where Autopilot is and its next step; the next wake brings it back."""
+    """The Coordinator saves where Autopilot is and its next step; the next wake brings it back."""
     space = my_space(args)
     text = " ".join(args.text.split()) if "\n" not in args.text else args.text.strip()
     if not text:
         raise Fail("Say what was done and what's next.")
     if space is None:
-        raise Fail("Progress is a space's: run this as its Assistant, or pass --space.")
+        raise Fail("Progress is a space's: run this as its Coordinator, or pass --space.")
     with state() as d:
         a = d["spaces"].get(space)
         if a is None:
@@ -499,7 +499,7 @@ def cmd_complete(args):
     if not args.evidence.strip():
         raise Fail("Give the evidence that the goal is met.")
     if space is None:
-        raise Fail("A goal is a space's: run this as its Assistant, or pass --space.")
+        raise Fail("A goal is a space's: run this as its Coordinator, or pass --space.")
     with state() as d:
         a = d["spaces"].get(space)
         if a is None or not resolve(d, a)["on"]:

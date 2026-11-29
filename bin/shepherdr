@@ -17,7 +17,7 @@ What goes where (each under --root, default your home):
   .config/herdr-app/mods/<mod>          the add-ons' mods (lib/addons.json lists them), one swap per mod
   .config/herdr-app/layouts/shepherdr.json, lib/, core/, bin/
   .config/herdr-app/keys.json           our keys merged in: free ones added, a key you use asked about first
-  .config/herdr-core/templates/*.md     the Assistant's, worker's and reviewer's instructions
+  .config/herdr-core/templates/*.md     the Coordinator's, worker's and reviewer's instructions
   .local/bin/{herdr-task,herdr-artifact,herdr-secret,herdr-browser,shepherdr}   links into the above
   .local/bin/herdr-app                  with --guard: a guard that refuses a window with another home
   .local/share/shepherdr/               the Shepherdr service (service/, core/) and the built web app (web/dist)

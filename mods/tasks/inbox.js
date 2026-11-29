@@ -11,7 +11,7 @@
 //   waiting  a task whose agent went quiet without saying ready (herdr-task's derived status:
 //            Needs you, needs "reply"): why (its own status line, its question or last words)
 //   auto     an automation that failed to fire or to start its task
-//   provider an assistant (coordinator) its model's provider kept cutting off: herdr-task tick
+//   provider a coordinator (coordinator) its model's provider kept cutting off: herdr-task tick
 //            told it to carry on after 1, 2, 4 and 8 minutes, and the fifth try was cut off too,
 //            or the error is one waiting can't fix (signed out, out of allowance)
 //
@@ -135,7 +135,7 @@ const release = (id) => writeTextFile(`${ASKS()}/ans/${id}.json`, "", null).catc
 // the Tasks row does.
 async function alert(a) {
   if (chatOf(a.terminal) || threadShown(a.terminal) || terminals().find((k) => k.address === a.terminal)?.status === "blocked") return;
-  // An Assistant whose space's Notify is Off stays quiet.
+  // A Coordinator whose space's Notify is Off stays quiet.
   if (!notifies(terminals().find((k) => k.address === a.terminal), "need")) return;
   let req = null;
   try { req = JSON.parse(await readTextFile(`${ASKS()}/req/${a.id}.json`) ?? ""); } catch {}
@@ -151,7 +151,7 @@ async function alert(a) {
 // terminal gets the core label herdr.alert = { id, at, title, body, task?, about? }, which every
 // Herdr client sees at once. Each new one: the blocked sound and a toast, a click on it goes to
 // the agent (a task's chat in the Tasks panel). A task's agent, or an alert about a task
-// (--task), always reaches the person; an Assistant's follows its space's Notify (notify.js).
+// (--task), always reaches the person; a Coordinator's follows its space's Notify (notify.js).
 // After a restart, only those from the last 15 seconds still show.
 const ALERT = "herdr.alert";
 const shownAlert = new Map(); // terminal -> the id of its alert last seen
@@ -250,7 +250,7 @@ async function readTasksNow() {
   await readRetries();
 }
 
-// Assistants (coordinators) here that their provider kept cutting off (herdr-task tick's
+// Coordinators (coordinators) here that their provider kept cutting off (herdr-task tick's
 // .retries.json): an item each, and once a toast. Task workers' show on their tasks.
 const told = new Set();
 async function readRetries() {

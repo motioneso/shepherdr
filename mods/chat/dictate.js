@@ -81,7 +81,7 @@ export class Dictation {
 // Only its "error:" lines count: it logs loading the model on every run.
 function trouble(said) {
   const errors = said.split("\n").filter((l) => /^error:/i.test(l.trim())).join("\n");
-  if (/model|context/i.test(errors)) return "Dictation's speech model is missing. Ask the Assistant to set up dictation again.";
+  if (/model|context/i.test(errors)) return "Dictation's speech model is missing. Ask the Coordinator to set up dictation again.";
   if (/audio|input file/i.test(errors)) return "Nothing was recorded. Check the microphone, then try again.";
   return "Couldn't write that down. Try again.";
 }

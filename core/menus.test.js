@@ -10,8 +10,8 @@ test("a space's menu is the window's: Notify, Mark as read when unread, Pin, Ren
   expect(words(spaceMenu({ git: "main" }))).not.toContain("Remove worktree");
   // Notify's quiet note under its choices, the same in the window's menu and the web's
   expect(spaceMenu()[0].note).toBe("Tasks alert either way.");
-  // a space with no Assistant's tab yet (any machine) offers to start one, first after Notify
-  expect(words(spaceMenu({ assistant: false })).slice(0, 4)).toEqual(["Notify", "—", "Start Assistant", "Pin"]);});
+  // a space with no Coordinator's tab yet (any machine) offers to start one, first after Notify
+  expect(words(spaceMenu({ assistant: false })).slice(0, 4)).toEqual(["Notify", "—", "Start Coordinator", "Pin"]);});
 
 test("the sidebar's other menus and a task row's", () => {
   expect(words(addMenu())).toEqual(["New space", "New section"]);
@@ -27,18 +27,18 @@ test("the sidebar's other menus and a task row's", () => {
   expect(machineLabel("vm", "Build box")).toBe("Build box");
 });
 
-test("a tab's menu (the tab bar's): Rename…, Edit instructions… on an Assistant's, Switch agent, Restart, then Close tab", () => {
+test("a tab's menu (the tab bar's): Rename…, Edit instructions… on a Coordinator's, Switch agent, Restart, then Close tab", () => {
   expect(words(tabMenu())).toEqual(["Rename…", "—", "Close tab"]);
   expect(words(tabMenu({ assistant: true, switchable: true, restartable: true }))).toEqual(
     ["Rename…", "Edit instructions…", "Switch agent", "Restart", "—", "Close tab"]);
   expect(SWITCH_AGENT).toEqual({ title: "Switch agent", loading: "Checking installed agents…", current: "Current" });
 });
 
-test("the + menu's words: the Assistant's row, the agents it offers, and a tab's name", () => {
-  expect(assistantRow({ open: true })).toEqual({ label: "Show Assistant", hint: "", enabled: true });
-  expect(assistantRow()).toEqual({ label: "Assistant", hint: "C", enabled: true });
-  // another machine's space starts its Assistant there, as here (SHEP-8)
-  expect(assistantRow({ remote: true })).toEqual({ label: "Assistant", hint: "C", enabled: true });
+test("the + menu's words: the Coordinator's row, the agents it offers, and a tab's name", () => {
+  expect(assistantRow({ open: true })).toEqual({ label: "Show Coordinator", hint: "", enabled: true });
+  expect(assistantRow()).toEqual({ label: "Coordinator", hint: "C", enabled: true });
+  // another machine's space starts its Coordinator there, as here (SHEP-8)
+  expect(assistantRow({ remote: true })).toEqual({ label: "Coordinator", hint: "C", enabled: true });
   const list = agentChoices([{ key: "a", installed: false }, { key: "b", installed: true }, { key: "c", installed: false }, { key: "d", installed: false }]);
   expect(list.map((a) => a.key)).toEqual(["b", "a", "c"]);
   expect(list.map(agentHint)).toEqual(["1", "Not installed", "Not installed"]);

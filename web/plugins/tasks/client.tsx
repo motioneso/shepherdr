@@ -2,7 +2,7 @@
 // (tasks and what any agent asks), then by the header's Group by (Status, Space, Machine, Machine › Space; kept on this
 // device). A filter row picks one status (All statuses, Needs you, Working, Ready, the rest under More). Each heading
 // folds what is under it away. A row says where its task is, as far as the grouping doesn't; a Ready row has Accept. A
-// row's menu only pins it (core/menus.js taskMenu, the window's too); the Assistant does the rest. Done tasks archive
+// row's menu only pins it (core/menus.js taskMenu, the window's too); the Coordinator does the rest. Done tasks archive
 // themselves: the Archived row at the bottom opens them.
 import clsx from 'clsx'
 import { openAccept, useAccepting } from '@client/screens/Accept.tsx'
@@ -257,7 +257,7 @@ const FILTER_ORDER = ['needs', 'ready', 'merging', 'working', 'queued', 'todo', 
 /** the chips that show beside All statuses before More, as far as there is room (3.0's filterRow) */
 const PRIMARY = ['needs', 'working', 'ready']
 
-/** what needs you that is no task's: an agent asking (an Assistant's question, a secret, its turn waiting), or an
+/** what needs you that is no task's: an agent asking (a Coordinator's question, a secret, its turn waiting), or an
  *  automation that didn't run or didn't start its task (the window's inbox items) */
 type AgentNeed = { id: string; chat?: string; who: string; why: string; where?: string; auto?: Automation }
 function agentNeeds(snap: Snapshot): AgentNeed[] {
@@ -271,8 +271,8 @@ function agentNeeds(snap: Snapshot): AgentNeed[] {
     const q = n.question
     const why = q ? (q.kind === 'Plan' ? REASONS.plan : fit(q.title) || (q.choices?.[0]?.label === 'Allow' ? REASONS.permission : REASONS.question))
       : n.secret ? fit(`Wants the secret ${n.secret.name}`) : REASONS.question
-    // an agent's item: its name (a space's agent is its Assistant), where it is: its machine and space
-    return { id: n.id, chat: n.chat, who: 'Assistant', why, where: where(p?.machine, p?.name) }
+    // an agent's item: its name (a space's agent is its Coordinator), where it is: its machine and space
+    return { id: n.id, chat: n.chat, who: 'Coordinator', why, where: where(p?.machine, p?.name) }
   })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
   const autos = Object.values(snap.automations ?? {}).flat().filter((a) => a.error)
@@ -537,7 +537,7 @@ function TaskListBody(_: { placeId: string }) {
         {/* Automations: their own group, last */}
         {autoGroup}
         {/* nothing at all: said once, never "yet" (3.0's) */}
-        {loaded && nothing && !q ? <Empty className="pt-3 text-fg3">{snap.tasks.length ? 'Nothing to do.' : 'No tasks on any machine. Ask an Assistant to plan some.'}</Empty> : null}
+        {loaded && nothing && !q ? <Empty className="pt-3 text-fg3">{snap.tasks.length ? 'Nothing to do.' : 'No tasks on any machine. Ask a Coordinator to plan some.'}</Empty> : null}
         {archivedGroup ? (
           <div key="archived">
             <GroupHeading label="Archived" count={archivedGroup.tasks.length} flip="group:archived" />

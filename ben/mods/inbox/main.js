@@ -91,7 +91,7 @@ export default class Inbox extends View {
     this.note = null;
     cx.notify();
     cx.spawn(async (cx) => {
-      // The posting agent first; if it has ended, the space's Assistant, else the first agent in that tab.
+      // The posting agent first; if it has ended, the space's Coordinator, else the first agent in that tab.
       const line = replyLine(card, text);
       let sentTo = null;
       try {

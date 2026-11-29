@@ -364,7 +364,7 @@ const since = new Map<string, number>()
  *  (a wait, a sleep, a helper it waits on): a calm clock, no spinner */
 export function WorkingLine({ chatKey }: { chatKey: string }) {
   const chat = useStore((s) => s.chats[chatKey])
-  // the Assistant this chat is starting (its first message started it), before it says anything
+  // the Coordinator this chat is starting (its first message started it), before it says anything
   const starting = useStore((s) => chatKey.startsWith('p:') && !s.chats[chatKey]?.messages.length && s.outbox.some((o) => o.chat === chatKey && o.state !== 'failed'))
   const [stopping, setStopping] = useState(false)
   const on = !!chat?.working && !chat.finished

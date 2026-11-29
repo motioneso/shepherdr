@@ -12,13 +12,13 @@ export const addMenu = () => [
 ];
 
 // git: null (not a repo), "main" (a repo's own folder) or "linked" (one of its worktrees). assistant: false when the
-// space has no Assistant's tab yet (on any machine): Start Assistant opens it, taking one already running there.
+// space has no Coordinator's tab yet (on any machine): Start Coordinator opens it, taking one already running there.
 export function spaceMenu({ unread = false, pinned = false, git = null, assistant = true } = {}) {
   return [
-    // its Assistant's Notify, picked in place (the menu stays open), a quiet note under it
+    // its Coordinator's Notify, picked in place (the menu stays open), a quiet note under it
     { id: "notify", label: "Notify", setting: true, note: "Tasks alert either way." },
     sep,
-    ...(assistant ? [] : [{ id: "assistant", label: "Start Assistant", icon: "network" }]),
+    ...(assistant ? [] : [{ id: "assistant", label: "Start Coordinator", icon: "network" }]),
     ...(unread ? [{ id: "read", label: "Mark as read", icon: "check-check" }] : []),
     pinned ? { id: "unpin", label: "Unpin", icon: "pin-off" } : { id: "pin", label: "Pin", icon: "pin" },
     { id: "rename", label: "Rename…", icon: "square-pen" },
@@ -49,7 +49,7 @@ export const taskMenu = ({ pinned = false, place = null } = {}) => [
 ];
 
 // The tab bar: a tab's menu (right-click on a tab; the web's touch screens also open it from the shown tab's ⋯). Rename…,
-// Edit instructions… on an Assistant's tab, Switch agent (a submenu of the installed agents) while an agent runs in it
+// Edit instructions… on a Coordinator's tab, Switch agent (a submenu of the installed agents) while an agent runs in it
 // and one is installed, Restart when it can restart, then Close tab under a line.
 export const tabMenu = ({ assistant = false, switchable = false, restartable = false } = {}) => [
   { id: "rename", label: "Rename…", icon: "square-pen" },
@@ -73,14 +73,14 @@ export const appMenu = () => [
 // Switch agent's submenu: its heading, while the installed agents are looked up, and the one the tab runs now.
 export const SWITCH_AGENT = { title: "Switch agent", loading: "Checking installed agents…", current: "Current" };
 
-// The tab bar's + menu: its fixed rows' words, the Assistant's row, and which agents it offers to start.
+// The tab bar's + menu: its fixed rows' words, the Coordinator's row, and which agents it offers to start.
 export const NEW_MENU = {
   terminal: "Terminal", agents: "Start an agent", loading: "Checking installed agents…", failed: "Couldn't load agents",
   notInstalled: "Not installed", space: "New space", worktreeNew: "New worktree…", worktreeOpen: "Open worktree…",
 };
-// open: the space has its Assistant's tab (the row goes to it). On another machine's space too: its Assistant runs
+// open: the space has its Coordinator's tab (the row goes to it). On another machine's space too: its Coordinator runs
 // there, from that machine's assistant template. Its key is C.
-export const assistantRow = ({ open = false } = {}) => ({ label: open ? "Show Assistant" : "Assistant", hint: open ? "" : "C", enabled: true });
+export const assistantRow = ({ open = false } = {}) => ({ label: open ? "Show Coordinator" : "Coordinator", hint: open ? "" : "C", enabled: true });
 // The installed agents (keys 1 to 9, in order), then at most two that aren't.
 export const agentChoices = (agents) => [...agents.filter((a) => a.installed), ...agents.filter((a) => !a.installed).slice(0, 2)];
 export const agentHint = (a, i) => (a.installed ? (i < 9 ? String(i + 1) : "") : NEW_MENU.notInstalled);

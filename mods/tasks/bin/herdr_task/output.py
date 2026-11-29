@@ -25,7 +25,7 @@ def view(s, task, live=None):
         flagged = (task.get("question") or {}).get("text")
         v["why"] = (fit(flagged) if flagged else None) or own_line(task, k and k["address"]) or (ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg")) if k else v["why"])
     if v["needs"] == "reply" or v["aside"] == "idle":
-        # Refused ready with its rounds used up (review_refusal): the Assistant can add one.
+        # Refused ready with its rounds used up (review_refusal): the Coordinator can add one.
         v["why"] = own_line(task) or ("Out of review rounds" if task.get("review_out") else None) or last_words(task)
     if known:
         progress_clock(s, task, v["status"])

@@ -26,11 +26,11 @@ export const ACCEPT = {
   accepting: "Accepting…",
   reject: "Reject",
   rejecting: "Rejecting…",
-  commentLabel: "Comment for Assistant",
-  commentPlaceholder: "Leave a note or requested changes for the Assistant…",
+  commentLabel: "Comment for Coordinator",
+  commentPlaceholder: "Leave a note or requested changes for the Coordinator…",
   sendComment: "Send comment",
   sendingComment: "Sending…",
-  commentSent: "Sent to Assistant.",
+  commentSent: "Sent to Coordinator.",
   noTask: "No task to accept.",
 };
 

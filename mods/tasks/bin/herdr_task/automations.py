@@ -339,7 +339,7 @@ def matches(a, t):
 
 
 def widen_events(events):
-    """A saved event choice from before the Assistant's asides: whoever heard "needs-you" also hears
+    """A saved event choice from before the Coordinator's asides: whoever heard "needs-you" also hears
     "idle", and whoever heard "failed" also "attention" (what those stops were then). New list."""
     out = list(events or [])
     for old, new in (("needs-you", "idle"), ("failed", "attention")):
@@ -362,7 +362,7 @@ def events_in(s, seen):
         status = status_of(t, working_ones) if t["state"] == "running" else t["state"]
         st_, needs, _, aside = status_aside(t, working_ones)
         # What Autopilot and saved automations hear: "needs-you" for what the person must do (and with no
-        # Assistant, every stop), "failed" for a stopped agent or a provider that gave up.
+        # Coordinator, every stop), "failed" for a stopped agent or a provider that gave up.
         signed_out = needs == "provider" and bool(t.get("assistant"))
         needs_you = st_ == "needs" and not signed_out
         failed = aside in ("stopped", "provider") or signed_out or str(t.get("attention") or "").startswith("Couldn't start")
@@ -386,7 +386,7 @@ def events_in(s, seen):
                 out.append(("needs-you", t))
             if failed and not old and not prev.get("failed"):
                 out.append(("failed", t))
-            # The Assistant's stops: its agent went idle, or Herdr found something to look at.
+            # The Coordinator's stops: its agent went idle, or Herdr found something to look at.
             if aside == "idle" and not old and prev.get("aside") != "idle":
                 out.append(("idle", t))
             if look and not old and not prev.get("look"):

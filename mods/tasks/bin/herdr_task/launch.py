@@ -175,7 +175,7 @@ def in_shell(argv):
 # So agents never take the machine down: a task's worker and reviewer start below everything else
 # (Settings > Machines "Workers run at low priority", on unless turned off): CPU nice 10, IO
 # best-effort 7, and an OOM score of +500, so under memory pressure the kernel ends a worker
-# first, never herdr-core's holder or an Assistant. Where systemd's user manager runs, each worker
+# first, never herdr-core's holder or a Coordinator. Where systemd's user manager runs, each worker
 # also gets its own scope (with the optional per-worker memory cap as MemoryHigh), so oomd, which
 # ends whole cgroups, ends that worker rather than the holder that keeps every terminal. On a Mac:
 # nice 10 and the utility QoS clamp (taskpolicy). Anything missing is skipped, never fatal.
@@ -329,7 +329,7 @@ def closing_line(s, task, parent=None, argv=None):
                  "(then end your turn), `herdr-secret run NAME -- <command>`, `herdr-secret list`; these run without asking too.")
     if argv and agent_key(argv) == "codex":
         text += " Codex's sandbox can't reach Herdr, so give those commands sandbox_permissions \"require_escalated\" from the first try."
-    # No "report to your coordinator": Herdr tells the Assistant itself (news_pass).
+    # No "report to your coordinator": Herdr tells the Coordinator itself (news_pass).
     return text
 
 

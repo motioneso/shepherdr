@@ -22,11 +22,11 @@ export const WORDS = {
   sendNow: "Send now",
   ended: "This task's agent has ended.",
   resuming: "Resuming…",
-  emptyTitle: "What should the Assistant do?",
+  emptyTitle: "What should the Coordinator do?",
   emptyBody: "It plans the work, starts a task for each part and keeps you posted.",
   late: "Not in the conversation. Check the terminal.",
-  // an Assistant asked for on a machine that's offline: its first message waits for it
-  offline: (machine) => `${machine} is offline. The Assistant starts when it's back.`,
+  // a Coordinator asked for on a machine that's offline: its first message waits for it
+  offline: (machine) => `${machine} is offline. The Coordinator starts when it's back.`,
   publishing: "Publishing an artifact…",
   stopping: "Stopping…",
   working: "Working",
@@ -46,7 +46,7 @@ export const WORDS = {
   notFoundBody: "Chat reads the agent's own session log, and Herdr can't tell which one this agent writes. Rather than show the wrong one, it shows none.",
   noAgent: "No agent to show",
   noAgentBody: "This chat pane isn't tied to an agent.",
-  startingAssistant: "Starting the Assistant…",
+  startingAssistant: "Starting the Coordinator…",
   sessionGone: "Earlier session was gone, starting a new one…",
 };
 
@@ -55,7 +55,7 @@ export const WORDS = {
 export const LOST = /\bno (?:saved )?(?:conversation|session|rollout)\b.*\bfound\b|\b(?:conversation|session)\b.*\bnot found\b/i;
 // What a new agent hears when its earlier session is gone (Shepherdr's words); the chat shows it as one quiet row.
 export const FRESH = "Your earlier session is gone, so this is a new one that remembers none of it. Check what is already here and preserve existing work.";
-// The new agent's first message: the handover, its task (a worker's), and an Assistant's role again (its template's
+// The new agent's first message: the handover, its task (a worker's), and a Coordinator's role again (its template's
 // words, after the front matter).
 export function lostMessage({ ref = null, template = null } = {}) {
   let msg = `<restart>${FRESH}</restart>`;
@@ -141,7 +141,7 @@ export const signedBy = (text) => SIGNED.exec(String(text ?? ""))?.[1]?.trim() |
 export const unsigned = (text) => String(text ?? "").replace(SIGNED, "");
 
 // Who sent a message with hc (<hc from="t7 herd-12-fix-login">): its role or task as people know it ("Reviewer",
-// "HERD-12", "Assistant on vm-ssa"), never its terminal address. An artifact's form says its title; the person's own
+// "HERD-12", "Coordinator on vm-ssa"), never its terminal address. An artifact's form says its title; the person's own
 // lines (a kept secret) are "You". A sender outside any terminal (from="<machine>/ppid:123") or one gone goes by the
 // name it signed the message with, else "Another agent".
 //   find(address): that terminal ({ name, labels }), else null; machine: the chat's agent's machine (null: here);
@@ -159,7 +159,7 @@ export function senderName(from, text = null, { find = () => null, machine = nul
   const on = full.includes("/") ? full.split("/")[0] : null;
   const away = on && on !== machine ? ` on ${on}` : "";
   if (l["herdr.role"] === "reviewer" || /\breview/i.test(name)) return "Reviewer";
-  if (l["herdr.role"] === "coordinator" || /^coord/i.test(name)) return `Assistant${away}`;
+  if (l["herdr.role"] === "coordinator" || /^coord/i.test(name)) return `Coordinator${away}`;
   const task = taskOf(full) ?? /^([a-z][a-z0-9]*)-(\d+)(?:-|$)/i.exec(name)?.slice(1, 3).join("-").toUpperCase();
   if (task) return `${task}${away}`;
   return `${name || signed || "Another agent"}${away}`;
@@ -204,7 +204,7 @@ export function newsWords(e, x) {
   return { mark, what, text };
 }
 
-// The lines a space's tasks make in its Assistant's chat, in time order, each { id, at, ref, event, text, made }:
+// The lines a space's tasks make in its Coordinator's chat, in time order, each { id, at, ref, event, text, made }:
 // Herdr's news in the conversation (items of kind "news") as said, and a start, ready or done it never said here
 // (before this log's first page, or not sent) from the task's own started / ready_at / done_at. tasks: Map ref -> task.
 // Each comes with live (needs you still, red) and accept (the newest ready line of a task still Ready).

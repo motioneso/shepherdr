@@ -1,8 +1,8 @@
 # Shepherdr
 
-Mission control for your coding agents inside Herdr: your spaces in a sidebar, each with its own Assistant you talk to
+Mission control for your coding agents inside Herdr: your spaces in a sidebar, each with its own Coordinator you talk to
 as a chat, and a Tasks panel on the right that shows which task needs you, which is ready and which is still working.
-You tell the Assistant what needs doing; it turns it into tasks, each run by its own agent in its own git worktree,
+You tell the Coordinator what needs doing; it turns it into tasks, each run by its own agent in its own git worktree,
 and asks you on a card when it needs a decision. Shepherdr 3.1.2, for herdr-app 0.1.12 and herdr-core 0.1.17 or newer.
 
 ![Shepherdr](preview.png)
@@ -13,13 +13,13 @@ Left to right, on the theme's `canvas` background, no title bar:
 
 - **Sidebar** (391px, 44–480, the theme's `chrome`): Herdr's brand row on top (46px, the shipped `workspace-chrome`).
   Then Spaces, grouped by machine ("This computer" first, then each connected machine with a load meter), Pinned and
-  sections of your own you can drag spaces into; each space is `#` or an emoji, bold when its Assistant has something
+  sections of your own you can drag spaces into; each space is `#` or an emoji, bold when its Coordinator has something
   new, with a red count of what needs you and a green count of what's Ready. At the foot (97px): Settings (Herdr's
   own), Shepherdr (its settings) and Add machine.
 - **Tab bar** (42px): the space's tabs, then on the right `+`, the side panels' buttons (Files, Changes, Tasks with its
   red/green counts, Artifacts) and the layout switcher.
-- **Main** (the active tab): each pane has a 30px header (`pane-chat`): the agent's name and folder ("Assistant ·
-  Claude Code ~"), an Autopilot switch on an Assistant, and Chat | Terminal. Chat shows the agent's conversation as
+- **Main** (the active tab): each pane has a 30px header (`pane-chat`): the agent's name and folder ("Coordinator ·
+  Claude Code ~"), an Autopilot switch on a Coordinator, and Chat | Terminal. Chat shows the agent's conversation as
   bubbles with question, permission and secret cards in the timeline, a box with attach, model choice, dictation and
   Send (or Call when the box is empty). Panes are 10px rounded with a 1px border, accent when focused, 8px apart.
 - **Side panel** (510px, 280–900): one of Files, Changes, Tasks or Artifacts. Tasks is one list grouped by status
@@ -37,15 +37,15 @@ Left to right, on the theme's `canvas` background, no title bar:
   you (one red dot: a question, permission or plan card waits), ready (green: its agent said it's finished, with a
   summary; Accept merges it and marks it done), done (grey check), queued and to do (outlines).
 - A question or permission prompt from Claude Code or Codex arrives as a card in the chat (the hooks the installer
-  adds); you answer with a click, also from the Assistant's chat. Secrets are typed into a masked card and never
+  adds); you answer with a click, also from the Coordinator's chat. Secrets are typed into a masked card and never
   shown.
 - Ctrl+K opens Jump (spaces, tasks, artifacts), Ctrl+Shift+? the keys list, Ctrl+Shift+D dictates, Ctrl+Shift+Space
-  calls the Assistant, Ctrl+F finds in the chat. Alt+1…9 pick a tab, Alt+Up/Down a space, Alt+Enter splits.
+  calls the Coordinator, Ctrl+F finds in the chat. Alt+1…9 pick a tab, Alt+Up/Down a space, Alt+Enter splits.
 - Shepherdr settings (the sidebar foot): Agents, Tasks, Autopilot, Notify, Secrets, Machines, Window and Web. Window
   holds the look switches and the add-on switches: Artifacts, Voice and dictation, Reactions, Task browser, Autopilot,
   Other machines and Web can be turned off; the rest is always on in 3.1.2. Web shows the web app's link and Serve
   from, the machine that serves it.
-- The web app (`https://<this machine>/shepherdr/`, your tailnet only): the same spaces, Assistants, tasks, cards,
+- The web app (`https://<this machine>/shepherdr/`, your tailnet only): the same spaces, Coordinators, tasks, cards,
   artifacts and settings on a phone, a tablet or another browser, on the same data.
 
 ## Built from
@@ -87,7 +87,7 @@ Left to right, on the theme's `canvas` background, no title bar:
 - `shepherdr doctor` says "whole", and `bin/sync-shared --check` passes.
 - Ctrl+Shift+L shows the Shepherdr layout: the sidebar lists your spaces by machine, the tab bar has Tasks and
   Artifacts, the status bar shows the machine.
-- A new space's Assistant opens as a chat; asking it for a task adds a row under Working in Tasks with a pie dot,
+- A new space's Coordinator opens as a chat; asking it for a task adds a row under Working in Tasks with a pie dot,
   and the task's Ready row has Accept.
 - An agent's permission prompt shows as a card in its chat.
 - Turning Reactions off in Shepherdr settings › Window hides the smiley on messages; turning it on brings it back.

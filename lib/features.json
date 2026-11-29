@@ -115,7 +115,7 @@
         ]
       },
       "forms": {
-        "herdr": "Tab bar: Assistant first, counts, dots, drag, rename, close, + menu",
+        "herdr": "Tab bar: Coordinator first, counts, dots, drag, rename, close, + menu",
         "desktop": "Tab strip under the space header",
         "tablet": "Same, scrolls sideways",
         "phone": "Space title opens a tab switcher sheet"
@@ -530,7 +530,7 @@
     {
       "id": "assistant",
       "addon": "assistants",
-      "title": "Assistant per space",
+      "title": "Coordinator per space",
       "core": [
         "spaces"
       ],
@@ -573,7 +573,7 @@
         ]
       },
       "forms": {
-        "herdr": "News lines in the Assistant chat; Accept on Ready",
+        "herdr": "News lines in the Coordinator chat; Accept on Ready",
         "desktop": "Same lines, inline Accept",
         "tablet": "Same",
         "phone": "Same; Accept opens the sheet"
@@ -1010,7 +1010,7 @@
         ]
       },
       "forms": {
-        "herdr": "Call an Assistant (ElevenLabs), mute, call bar",
+        "herdr": "Call a Coordinator (ElevenLabs), mute, call bar",
         "desktop": "Same, through the service",
         "tablet": "Same",
         "phone": "Full-width call bar"
@@ -1093,7 +1093,7 @@
         ]
       },
       "forms": {
-        "herdr": "Switch in the Assistant header; Settings › Autopilot",
+        "herdr": "Switch in the Coordinator header; Settings › Autopilot",
         "desktop": "Same switch and page",
         "tablet": "Same",
         "phone": "Switch in the chat's menu; settings page"
@@ -1124,7 +1124,7 @@
         ]
       },
       "forms": {
-        "herdr": "Health meter, plan limits, home Assistant, Add machine, tools kept in step",
+        "herdr": "Health meter, plan limits, home Coordinator, Add machine, tools kept in step",
         "desktop": "Machine headers in the sidebar; Add machine dialog (terminal for passwords)",
         "tablet": "Same",
         "phone": "Machine rows in the drawer; sheets"

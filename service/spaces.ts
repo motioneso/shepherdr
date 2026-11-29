@@ -1,7 +1,7 @@
 // New spaces from the web, and spaces without a Herdr window. With the window (Shepherdr's layout installed), a space
-// is the window's: it makes it (herdr-app do space.new), names it as New space does, and gives it its Assistant (new
+// is the window's: it makes it (herdr-app do space.new), names it as New space does, and gives it its Coordinator (new
 // spaces get one). A web-only install has no window: its spaces are the service's own list (the shared document's
-// "spaces"), each with an Assistant started here from the assistant template, labelled as the window labels one.
+// "spaces"), each with a Coordinator started here from the coordinator template, labelled as the window labels one.
 // Folders for the New space dialog are read on the space's machine (no hidden ones; a repo is a folder with .git); its
 // words and rules are core/newspace.js, the window's New space's too.
 import { existsSync } from "node:fs";
@@ -57,7 +57,7 @@ export async function newSpaceInfo(hub: Hub, machine: string | null, at: string 
   return { home, recent, start: NS.startFolder(at, recent, home) };
 }
 
-/** The template to start an Assistant from on machine. There hc runs a template's command under sh -c, and where sh is
+/** The template to start a Coordinator from on machine. There hc runs a template's command under sh -c, and where sh is
  *  dash (Debian, Ubuntu) the shell stays the terminal's program, so no chat would know its CLI: as the window's chat
  *  (mods/chat startAgent), a one-off copy whose command execs it, removed by done() once it has started. Here: name.
  *  words: the template's own words (its first message), when read. */
@@ -110,12 +110,12 @@ export async function newSpace(hub: Hub, opts: { machine: string | null; path: s
     await iconOf(place);
     return place;
   }
-  // no window: the service's own space, and its Assistant from the assistant template
+  // no window: the service's own space, and its Coordinator from the coordinator template
   const id = `sp${crypto.randomUUID().replace(/-/g, "")}`;
   const list = Array.isArray(opts.store.value("spaces")) ? opts.store.value("spaces") : [];
   await opts.store.set("spaces", [...list, { id, name, folder: abs, machine, at: Date.now() }]);
   await iconOf(machine ? `${machine}/${id}` : id);
-  // Settings › Window › Assistant in new spaces off: it opens without one
+  // Settings › Window › Coordinator in new spaces off: it opens without one
   if (opts.store.value("coordinator.auto") === false) return machine ? `${machine}/${id}` : id;
   const t = await execTemplate(hub, "assistant", machine);
   await run(["hc", "run", "--bg", "--keep", "--no-parent", ...(machine ? ["--on", machine] : []), "--cwd", abs,

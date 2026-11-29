@@ -1,4 +1,4 @@
-// Notify, as Shepherdr's (shared/alerts.ts): what reaches the person from a space's Assistant.
+// Notify, as Shepherdr's (shared/alerts.ts): what reaches the person from a space's Coordinator.
 //   All       every new message from it alerts too
 //   Needs me  its questions and alerts (the default)
 //   Off       nothing from it; its sidebar row is muted: dimmed, a crossed-out bell, never bold
@@ -12,9 +12,9 @@
 export const NOTIFY = ["All", "Needs me", "Off"];
 export const NOTIFY_DEFAULT = "Needs me";
 export const NOTIFY_HINT = {
-  All: "Every new message from its Assistant.",
-  "Needs me": "Its Assistant's questions and alerts.",
-  Off: "Nothing from its Assistant. Its row stays quiet.",
+  All: "Every new message from its Coordinator.",
+  "Needs me": "Its Coordinator's questions and alerts.",
+  Off: "Nothing from its Coordinator. Its row stays quiet.",
 };
 
 const valid = (v) => (NOTIFY.includes(v) ? v : null);

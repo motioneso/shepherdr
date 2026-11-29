@@ -27,7 +27,7 @@ SETTINGS = os.environ.get("HERDR_TASK_SETTINGS") or os.path.join(HOME, ".herdr",
 # coordinator's), worker.md and reviewer.md. Workers and reviewers used ~/.herdr/instructions.
 TEMPLATES = os.environ.get("HERDR_TASK_TEMPLATES") or os.path.join(HOME, ".config", "herdr-core", "templates")
 OLD_INSTRUCTIONS = os.path.join(HOME, ".herdr", "instructions")
-ASSISTANT_TEMPLATES = ("assistant", "coordinator")  # "coordinator": Assistants started before the rename
+ASSISTANT_TEMPLATES = ("assistant", "coordinator")  # "coordinator": Coordinators started before the rename
 DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "max_running": MAX_RUNNING, "worktrees": True,
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": ""},
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {}, "backup": {}}
@@ -224,7 +224,7 @@ def argv_model(argv):
 # --reviewer...). The brief's own words win over the block.
 
 SETTINGS_HEAD = "Settings: (from herdr-task show; where the brief above says otherwise, it wins)"
-SET_BY = {"task": "set by the assistant for this task", "folder": "this folder's setting", "machine": "this machine's setting",
+SET_BY = {"task": "set by the coordinator for this task", "folder": "this folder's setting", "machine": "this machine's setting",
           "all": "your setting everywhere"}
 MERGE_WORDS = {"ask": "ask the person first: they accept it in the Tasks panel, which merges it",
                "checks": "after checks: once you say ready, Herdr merges it when its checks pass",
@@ -369,7 +369,7 @@ def task_settings(s, t, space=None, argv=None):
         add("Must fix", MUST_WORDS[must], must, "task" if "must_fix" in sets else by_layer(s, space, "tasks", "must_fix", must, "major"))
         rounds = sets.get("review_rounds") or (rounds_cfg if rounds_cfg > 0 else 3)
         more = int(t.get("review_rounds_added") or 0)
-        add("Review rounds", f"at most {rounds + more}" + (f" ({more} added by the assistant)" if more else ""), rounds + more,
+        add("Review rounds", f"at most {rounds + more}" + (f" ({more} added by the coordinator)" if more else ""), rounds + more,
             "task" if "review_rounds" in sets else by_layer(s, space, "tasks", "review_rounds", rounds, 3))
     policy = sets.get("merge") or (k.get("merge") if k.get("merge") in MERGE_WORDS else "ask")
     m_by = "task" if "merge" in sets else by_layer(s, space, "tasks", "merge", policy, "ask")
@@ -398,7 +398,7 @@ def settings_block(s, t, space=None, argv=None):
 
 def review_limits(s, t):
     """(review on, rounds allowed now): the Settings block's Review and Review rounds lines, with
-    the rounds the assistant added (review-more)."""
+    the rounds the coordinator added (review-more)."""
     on, rounds = False, 0
     for x in task_settings(s, t):
         if x["label"] == "Review":

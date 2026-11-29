@@ -566,7 +566,7 @@ export default class Tasks extends View {
   // The list's line when it shows nothing at all: how tasks come, unless there are some (all
   // archived, say).
   emptyLine() {
-    return this.lists.some((l) => l.tasks.length) ? "Nothing to do." : "No tasks on any machine. Ask an Assistant to plan some.";
+    return this.lists.some((l) => l.tasks.length) ? "Nothing to do." : "No tasks on any machine. Ask a Coordinator to plan some.";
   }
 
   // Folded headings ("<group key>"), remembered.
@@ -674,7 +674,7 @@ export default class Tasks extends View {
   }
 
   // To an agent: a task's worker (a reviewer too) opens inside this panel (drill in); any other
-  // agent (an Assistant asking) goes to its chat (inbox.js).
+  // agent (a Coordinator asking) goes to its chat (inbox.js).
   toWorker(address, x = null) {
     const k = terminals().find((y) => y.address === address);
     const m = machineOf(address);
@@ -755,7 +755,7 @@ export default class Tasks extends View {
   }
 
   // Where a click on a task goes: always into it, inside this panel (drill in; never a tab, a
-  // peek or the Assistant's box). Its worker while one runs (the one asking first; a reviewer
+  // peek or the Coordinator's box). Its worker while one runs (the one asking first; a reviewer
   // alone too); else its last agent's conversation, read from that agent's own log, with Resume
   // (mods/chat); a task that never started says why it waits. Nowhere in a layout without the view.
   target(p) {

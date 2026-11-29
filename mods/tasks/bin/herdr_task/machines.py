@@ -1,5 +1,5 @@
 """Machines: the same task tools on every machine (sync), what each machine reaches (the reach
-map, hop by hop), the Assistants there (the directory) and messages between them.
+map, hop by hop), the Coordinators there (the directory) and messages between them.
 
 Reach is only what the real links allow, seen from where each link starts: a machine's own
 herdr-core links (`hc machine ls` there), the ssh hosts it can log into with what it already has
@@ -439,7 +439,7 @@ def cmd_sync_auto(names):
 # ---- the reach map --------------------------------------------------------------------------
 # PROBE runs on a machine (python3 -c, its own source on stdin as S, its options as argv[1]) and
 # answers what that machine is and reaches: its herdr-core links, the ssh hosts it can log into,
-# its Tailscale peers, its Assistants and spaces. Then, while hops are left, it runs itself on
+# its Tailscale peers, its Coordinators and spaces. Then, while hops are left, it runs itself on
 # each machine it reaches that nobody on the way has looked at yet, through that very link
 # (`hc exec --on`, or ssh), and puts the answer under the link as "next".
 
@@ -473,7 +473,7 @@ if hc:
         if not m.get("temporary"):
             me["links"].append({"how": "herdr-core", "to": m.get("name"), "id": m.get("id"), "target": m.get("target"),
                                 "state": m.get("state"), "ok": m.get("state") == "connected"})
-    # Assistants: live terminals labelled herdr.role=coordinator, or started from the assistant template.
+    # Coordinators: live terminals labelled herdr.role=coordinator, or started from the coordinator template.
     seen = {}
     for args in (["--label", "herdr.role=coordinator"], []):
         for t in (js(sh([hc, "ls", "--json"] + args)[1]) or {}).get("terminals") or []:
@@ -669,10 +669,10 @@ def cmd_reach(args):
                 print(f"  {how}: " + (", ".join(ok) or "none") + (f"; can't: {', '.join(no)}" if no else ""))
 
 
-# ---- the Assistant directory and messages ---------------------------------------------------
+# ---- the Coordinator directory and messages ---------------------------------------------------
 
 def directory(refresh=False, max_age=30000):
-    """Every live Assistant on every machine reachable from here: [{target, machine, route,
+    """Every live Coordinator on every machine reachable from here: [{target, machine, route,
     address, space, space_name, folder}]. target is how to address it (vm-demo/t3, laptop>vm-x/t3,
     t3 here)."""
     d = reach(refresh=refresh, max_age=max_age)
@@ -691,7 +691,7 @@ def cmd_assistants(args):
         print(json.dumps(rows))
         return
     if not rows:
-        print("No live Assistants on any machine reachable from here.")
+        print("No live Coordinators on any machine reachable from here.")
     for a in rows:
         print(f"{a['target']:<28} {a.get('space_name') or '?':<20} {a.get('folder') or ''}")
 
@@ -746,7 +746,7 @@ def _deliver(names, hows, address, text):
         if not typing(address, there=there):
             break
         if i == 11:
-            raise Fail("not sent: the person is writing to that Assistant right now; try again in a few minutes")
+            raise Fail("not sent: the person is writing to that Coordinator right now; try again in a few minutes")
         time.sleep(5)
     if there(["hc", "send", address, text]).returncode != 0:
         return False
@@ -765,9 +765,9 @@ def tell(target, text, sender=None):
         d, rows = directory(refresh=True)
         hits = _find(rows, target)
     if not hits:
-        raise Fail(f"no live Assistant {target!r} reachable from here (herdr-task assistants lists them)")
+        raise Fail(f"no live Coordinator {target!r} reachable from here (herdr-task assistants lists them)")
     if len(hits) > 1:
-        raise Fail(f"{target!r} is more than one Assistant: " + ", ".join(a["target"] for a in hits))
+        raise Fail(f"{target!r} is more than one Coordinator: " + ", ".join(a["target"] for a in hits))
     to = hits[0]
     me = sender or os.environ.get("HC_TERMINAL_ID")
     graph = d["graph"]

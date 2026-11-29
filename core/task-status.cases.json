@@ -1,5 +1,5 @@
 {
- "about": "A running task's section, Needs-you kind and Assistant-only aside: core/tasks.js place() and herdr-task's status_aside() both pass these (core/tasks.test.js, test/test_herdr_task.py). now is fixed; each agent is { address, status, turn, role, status_ms } (status_ms: when its status last changed). assistant: true is stamped by the news pass while the space's Assistant is running; a task without it has none.",
+ "about": "A running task's section, Needs-you kind and Coordinator-only aside: core/tasks.js place() and herdr-task's status_aside() both pass these (core/tasks.test.js, test/test_herdr_task.py). now is fixed; each agent is { address, status, turn, role, status_ms } (status_ms: when its status last changed). assistant: true is stamped by the news pass while the space's Coordinator is running; a task without it has none.",
  "now": 1800000000000,
  "cases": [
   {

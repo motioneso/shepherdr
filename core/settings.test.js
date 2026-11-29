@@ -15,7 +15,7 @@ const WORDS = [
   ...Object.values(S.ABOUT), S.BACKUP.about, S.NOTIFY_ABOUT, S.BASE.about, S.SECRETS.about, S.SECRETS.hint, S.SECRETS.none,
   S.SECRETS.badName, S.MACHINES.heading, S.MACHINES.low.about, S.MACHINES.cap.about, ...S.MACHINES.limits.map((l) => l.about),
   ...S.SWITCHES.map((s) => s.about), ...S.ROLES.map((r) => r.about), ...S.ROLES.map((r) => r.told), ...S.NOTES.map((n) => n.example),
-  ...Object.values(S.INSTRUCTIONS.notes), "Only for ", "use their own", "On, private to your tailnet.", "Its home space's Assistant watches",
+  ...Object.values(S.INSTRUCTIONS.notes), "Only for ", "use their own", "On, private to your tailnet.", "Its home space's Coordinator watches",
 ];
 
 test("the window's mod, the service and the web read Settings' words from core/settings.js, never their own copy", () => {

@@ -75,7 +75,7 @@ function parked(terminal) {
 export default class Pane extends View {
   init(_props, cx) {
     this.hovered = false;
-    // An Assistant's header: its Autopilot, looked at again now and then (the scheduler changes it).
+    // A Coordinator's header: its Autopilot, looked at again now and then (the scheduler changes it).
     cx.timer.every(4000, (cx) => apPoll(this, cx));
     this.opening = false;
     // A copy just started (the swap's new pane) may still be handed the toggle that made it:
@@ -216,14 +216,14 @@ export default class Pane extends View {
     // An artifact (mods/artifacts: mod "art-<id>") shows its title and version.
     const art = self.mod?.startsWith("art-") ? shared("artifacts.titles")?.[self.mod] ?? self.title : null;
     const prog = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "Shell";
-    // An Assistant reads "Assistant · Claude Code": the role first, then what it runs.
+    // A Coordinator reads "Coordinator · Claude Code": the role first, then what it runs.
     const isAssistant = Boolean(lazy) || terminals().find((x) => x.address === (agent ?? self.terminal))?.labels?.["herdr.role"] === "coordinator";
-    const name = art ?? (lazy ? "Assistant" : chatMode && p === self ? "Chat" : isAssistant ? `Assistant · ${prog}` : prog);
+    const name = art ?? (lazy ? "Coordinator" : chatMode && p === self ? "Chat" : isAssistant ? `Coordinator · ${prog}` : prog);
     const pic = art !== null ? svg("mods/artifacts/artifacts.svg").size(14).flex_none().text_color(t.dim) : icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = self.pane;
     const canSwitch = chatMode ? Boolean(entry) || Boolean(lazy) : chatty(self);
-    // An Assistant (chat or terminal): its Autopilot switch after the folder (none while the
+    // A Coordinator (chat or terminal): its Autopilot switch after the folder (none while the
     // Autopilot add-on is off).
     const apFor = addonOn("autopilot") ? apSpace(agent ?? (chatMode ? null : self.terminal), lazy || null) : null;
     apWatch(this, apFor, cx);
