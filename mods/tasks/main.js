@@ -11,7 +11,7 @@
 // "Needs you" lists everything that needs the person (inbox.js), here or not.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { machines, exec, readTextFile, watchFolder, appHome, home, run, theme, nextCommand, shared, setShared, openOverlay, layout } from "herdr";
 import { spaces, panes, agents, terminals, inRender } from "./live.js";
 // What needs the person, from every space and machine (lib/inbox.js, shared; the tab
@@ -26,6 +26,7 @@ import { READ_LISTS, taskLists } from "./core/tasklists.js";
 import { button, TEXT, H, RADIUS, red, amber } from "./ui.js";
 
 const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
+const SEPARATOR = "#9db0d0"; // the To do / Done lines: a light bluish white
 const DONE_SHOWN = 5; // Done rows a group shows before "Show N more"
 const ROWS_SHOWN = 30; // Rows a group builds before "Show N more" (a long list drew too slowly)
 // Task ids in a monospace column (Herdr ships JetBrains Mono: each character is 0.6 em wide).
@@ -101,6 +102,14 @@ export default class Tasks extends View {
     this.query.on("change", (_e, cx) => cx.notify());
     this.query.on("focus", (_e, cx) => { this.searching = true; cx.notify(); });
     this.query.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
+    // The add form (the + in the header): a title and an optional description, saved as a To do task.
+    this.adding = false;
+    this.addBusy = false;
+    this.addTitle = InputState.new({ placeholder: "Task title" });
+    this.addTitle.on("change", (_e, cx) => cx.notify());
+    this.addDesc = TextareaState.new({ placeholder: "Description (optional)" });
+    this.addDesc.set_auto_grow(3, 8);
+    this.addDesc.on("change", (_e, cx) => cx.notify());
     this.listFocus = cx.focus_handle();
     bindSearchKeys(cx, "tasks_search");
     // The Archived view (the "Archived" row at the bottom): this list's archived tasks instead.
@@ -352,7 +361,7 @@ export default class Tasks extends View {
           const ps = tasksOf[s].filter((p) => !isPin(p));
           // A group shows only when it holds something (To do too).
           if (!ps.length) continue;
-          body.push(this.group(s, STATUS[s], ps.map((p) => () => this.row(p, t)), t, { open, done: s === "done" ? ps.length : 0 }));
+          body.push(this.group(s, STATUS[s], ps.map((p) => () => this.row(p, t)), t, { open, done: s === "done" ? ps.length : 0, rule: s === "done" && body.length > 0 }));
         }
       } else {
         const before = body.length;
@@ -360,7 +369,17 @@ export default class Tasks extends View {
         // quiet after its name (Shepherdr's note).
         const spaceGroup = (l, note) => {
           const ps = sorted(rest.filter((p) => p.list === l));
-          return ps.length ? this.group(`folder:${l.machine ?? ""}:${l.folder}`, placeName(l), ps.map((p) => () => this.row(p, t)), t, { open, note,
+          // Each status gets a small label, and a thin line sets the running work apart from To do.
+          const rows = ps.flatMap((p, i) => {
+            const first = i === 0 || ps[i - 1].section !== p.section;
+            const line = first && i > 0 && ((p.section === "todo" && ps[i - 1].section !== "done") || p.section === "done");
+            const out = [];
+            if (line) out.push(() => div().flex_none().h(1).mx(8).my(5).bg(SEPARATOR));
+            if (first) out.push(() => div().flex_none().px(8).pt(i > 0 && !line ? 6 : 2).pb(2).text_size(TEXT.label).text_color(t.dim).child(STATUS[p.section]));
+            out.push(() => this.row(p, t));
+            return out;
+          });
+          return ps.length ? this.group(`folder:${l.machine ?? ""}:${l.folder}`, placeName(l), rows, t, { open, note, count: ps.length,
             hint: l.machine ? `${l.machine}:${l.folder}` : tilde(l.folder, home()), done: ps.filter((p) => p.section === "done").length }) : null;
         };
         const machinesOf = [...new Set(this.lists.map((l) => l.machine ?? null))];
@@ -391,11 +410,17 @@ export default class Tasks extends View {
       .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(6).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Tasks"))
         .child(div().flex_1())
+        .child(h_flex().id("task-add").size(H.sm).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
+          .text_color(this.adding ? t.foreground : t.muted).when(this.adding, (el) => el.bg(t.hover))
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Add a task")
+          .on_click((_e, cx) => { this.adding = !this.adding; if (this.adding) this.addTitle.focus(); cx.notify(); })
+          .child(svg("mods/workspace-chrome/plus.svg").size(14).flex_none()))
         .child(h_flex().id("task-more").size(H.sm).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer().text_color(t.muted)
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Group by")
           // Its menu (mods/tasks-menu): a 28 heading, then 32 rows (ui.js menuRow).
           .on_click(() => openOverlay({ mod: "tasks-menu", kind: "popup", at: "pointer", width: 200, height: 8 + 28 + (multi ? 4 : 2) * 32, props: { menu: "group", machines: multi } }))
           .child(svg("mods/tasks/more.svg").size(14).flex_none())))
+      .when(this.adding, (el) => el.child(this.addForm(t)))
       .child(this.searchField(t))
       .when(!this.archivedOpen && filters, (el) => el.child(this.filterRow(chips, count, filter, t)))
       // A press in the list gives it the keyboard: F then goes to the search field.
@@ -512,6 +537,43 @@ export default class Tasks extends View {
 
   // The search field, as Shepherdr's FilterBox: a magnifier, the box, and at its end F (its key)
   // while empty, or an X that clears it.
+  // The add form: title, description, Cancel and Add. Add makes a To do task in this space's folder and
+  // starts no agent. The description is stored as the task's prompt.
+  addForm(t) {
+    const title = String(this.addTitle.value() ?? "").trim();
+    const field = (child) => div().w_full().px(10).py(6).rounded(RADIUS.control).border_1().border_color(t.input).bg(t.background).child(child);
+    return v_flex().flex_none().gap(6).p(8).border_b(1).border_color(t.border)
+      .child(field(Input.new(this.addTitle).w_full().text_size(13).text_color(t.foreground)))
+      .child(field(Textarea.new(this.addDesc).w_full().text_size(13).text_color(t.foreground)))
+      .child(h_flex().gap(6).justify_end()
+        .child(button("add-cancel", "Cancel", { kind: "plain", size: "xs", onClick: (_e, cx) => this.closeAdd(cx) }))
+        .child(button("add-save", this.addBusy ? "Adding…" : "Add task", { kind: "primary", size: "xs", disabled: !title || this.addBusy, onClick: (_e, cx) => this.submitAdd(cx) })));
+  }
+
+  closeAdd(cx) {
+    this.adding = false;
+    this.addTitle.set_value("");
+    this.addDesc.set_value("");
+    cx.notify();
+  }
+
+  async submitAdd(cx) {
+    const title = String(this.addTitle.value() ?? "").trim();
+    if (!title || this.addBusy) return;
+    const desc = String(this.addDesc.value() ?? "").trim();
+    const list = this.lists.find((l) => inThisSpace(l.folder));
+    const folder = list?.folder ?? spaces().find((s) => s.active)?.folder;
+    if (!folder) { this.error = "Couldn't add the task: no folder for this space."; cx.notify(); return; }
+    const machine = list?.machine ?? null;
+    this.addBusy = true; cx.notify();
+    try {
+      await cli(machine, ["add", "--here", ...(desc ? ["--prompt", desc] : []), title], folder);
+      this.addBusy = false;
+      this.closeAdd(cx);
+    } catch (e) { this.addBusy = false; this.error = `Couldn't add the task: ${e?.message ?? e}`; cx.notify(); }
+    await this.load(cx, machine);
+  }
+
   searchField(t) {
     const q = this.query.value();
     return div().flex_none().px(6).pt(6)
@@ -585,7 +647,7 @@ export default class Tasks extends View {
   // note: quiet after the label (by space across machines, the machine). machine: a machine's
   // heading (by machine, or over its spaces' groups: count, theirs), a step above the others: its
   // name brighter and larger, and a hairline over it but the first (Shepherdr's MachineHeading).
-  group(key, label, rows, t, { hint, done = 0, open = false, note = null, machine = false, first = false, count = rows.length } = {}) {
+  group(key, label, rows, t, { hint, done = 0, open = false, note = null, machine = false, first = false, rule = false, count = rows.length } = {}) {
     const shut = !open && this.shut(key);
     const all = open || this.allDone.has(key);
     let cut = !all && done > DONE_SHOWN ? done - DONE_SHOWN : 0;
@@ -594,6 +656,7 @@ export default class Tasks extends View {
     const shown = (cut ? rows.slice(0, rows.length - cut) : rows).map((r) => (typeof r === "function" ? r() : r));
     return v_flex().flex_none().gap(1)
       .when(machine && !first, (el) => el.mt(4).pt(6).border_t(1).border_color(t.border))
+      .when(rule, (el) => el.mt(4).pt(6).border_t(1).border_color(SEPARATOR))
       // As Shepherdr's: the whole heading is the button; the chevron in the rows' icon column
       // (brighter on hover), the label small and dim, the count at the far right.
       .child(h_flex().id(`head-${key}`).h(30).px(8).gap(10).items_center().rounded(RADIUS.card).text_size(TEXT.label)
@@ -617,6 +680,21 @@ export default class Tasks extends View {
             cx.notify();
           })
           .child(all ? "Show less" : `Show ${cut} more`))));
+  }
+
+  // The circle of a To do row marks the task done (herdr-task done); the press stops here, so the row does not open.
+  doneButton(p, key, glyph) {
+    return div().id(`done-${key}`).w(14).h(14).flex().items_center().justify_center().cursor_pointer()
+      .tooltip("Mark done")
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.complete(p, cx); })
+      .child(glyph);
+  }
+
+  async complete(p, cx) {
+    const machine = p.list.machine ?? null, ref = refOf(p.list, p.task);
+    try { await cli(machine, ["done", ref], p.list.folder); }
+    catch (e) { this.error = `Couldn't complete ${ref}: ${e?.message ?? e}`; cx.notify(); }
+    await this.load(cx, machine);
   }
 
   // A row's status mark: Shepherdr's task dot (dot.js); a Working row's pie shows its % done.
@@ -766,7 +844,7 @@ export default class Tasks extends View {
     const { list, task } = p;
     const m = list.machine ?? null;
     const key = { machine: m, folder: list.folder, slug: list.slug, id: task.id };
-    const open = (terminal, more = {}) => () => openThread({ terminal, task: refOf(list, task), title: task.title, key, ...more });
+    const open = (terminal, more = {}) => () => openThread({ terminal, task: refOf(list, task), title: task.title, key, prompt: String(task.prompt ?? ""), ...more });
     const worker = p.live.find((x) => x.role !== "reviewer" && x.status === "blocked") ?? p.live.find((x) => x.role !== "reviewer") ?? p.live[0];
     if (worker) return open(worker.address);
     const last = task.agents?.[task.agents.length - 1];
@@ -787,7 +865,7 @@ export default class Tasks extends View {
     // Pin / Unpin in its right-click menu (not an archived task's: archived ones drop out of Pinned).
     const key = taskKey(list, task);
     return this.line(`task-${key}`, {
-      go: this.target(p), glyph: this.glyph(p, w), ref: refOf(list, task), title: task.title, sub, left,
+      go: this.target(p), glyph: section === "todo" ? this.doneButton(p, key, this.glyph(p, w)) : this.glyph(p, w), ref: refOf(list, task), title: task.title, sub, left,
       dim: section === "done", selected: focused, where: this.whereOf(list.machine, placeName(list)),
       action: section === "ready" ? this.acceptButton(p, t) : null,
       pin: this.shelved(p) ? null : { key, on: this.pins().has(key), place: section === "todo" ? this.todoPlace(list, task) : null },
@@ -930,15 +1008,15 @@ export default class Tasks extends View {
     const drag = this.drag, canDrag = Boolean(pin?.place) && pin.place.of > 1;
     const sameList = Boolean(drag && canDrag && pin.key.slice(0, pin.key.lastIndexOf("#")) === drag.list);
     const mark = sameList && drag.row === pin.key && drag.key !== pin.key ? drag.side : null;
-    const row = h_flex().id(id).relative().flex_none().px(8).gap(10).rounded(RADIUS.card)
+    const row = h_flex().id(id).relative().flex_none().pl(18).pr(8).gap(10).rounded(RADIUS.card)
       .when(Boolean(selected), (el) => el.bg(t.selected))
       .when(Boolean(drag && drag.key === pin?.key), (el) => el.opacity(0.45))
       .when(sameList, (el) => el.on_mouse_move((e, cx) => this.dragOver(pin, e, cx)))
-      .when(canDrag, (el) => el.child(div().id(`${id}-grip`).absolute().left(0).top(0).bottom(0).w(10).flex().items_center().justify_center().cursor_grab()
+      .when(canDrag, (el) => el.child(div().id(`${id}-grip`).absolute().left(0).top(0).bottom(0).w(14).flex().items_center().justify_center().cursor_grab()
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.dragStart(pin.key, cx); })
         .child(svg("mods/tasks/grip.svg").size(10).flex_none().text_color(t.dim))))
-      .when(mark === "top", (el) => el.child(div().absolute().left(8).right(8).top(-1).h(2).rounded(1).bg(t.foreground)))
-      .when(mark === "bottom", (el) => el.child(div().absolute().left(8).right(8).bottom(-1).h(2).rounded(1).bg(t.foreground)))
+      .when(mark === "top", (el) => el.child(div().absolute().left(18).right(8).top(-1).h(2).rounded(1).bg(t.foreground)))
+      .when(mark === "bottom", (el) => el.child(div().absolute().left(18).right(8).bottom(-1).h(2).rounded(1).bg(t.foreground)))
       .when(Boolean(pin), (el) => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rowMenu(pin); }))
       .when(Boolean(go), (el) => el.cursor_pointer().hover((s) => s.bg(selected ? t.selected : t.hover)).on_click((_e, cx) => { go(); cx.notify(); }));
     if (!two) return row.h(32).items_center()
@@ -1001,8 +1079,8 @@ function agentName(address) {
 // ({ path, kind }: an ended agent's own log), note (why one never started waits), at }.
 const hasThread = (n) => Boolean(n && typeof n === "object") && (n.id === "tasks-thread" || (n.children ?? []).some(hasThread));
 const threads = () => hasThread(layout());
-function openThread({ terminal = null, task = null, title = null, key = null, log = null, note = null }) {
-  setShared("tasks.thread", { terminal, task, title, key, log, note, at: Date.now() });
+function openThread({ terminal = null, task = null, title = null, key = null, log = null, note = null, prompt }) {
+  setShared("tasks.thread", { terminal, task, title, key, log, note, ...(prompt === undefined ? {} : { prompt }), at: Date.now() });
   run("layout.select", { stack: "tasks", child: "tasks-thread" });
 }
 

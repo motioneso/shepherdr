@@ -34,7 +34,7 @@ const EDGE = 12, ID_FONT = "JetBrains Mono";
 
 export const STACK = "tasks", LIST = "tasks-list", THREAD = "tasks-thread";
 export const BODY = "tasks-thread-body", CHAT = "tasks-thread-chat", TERM = "tasks-thread-term";
-export const FILES = "tasks-thread-files", CHANGES = "tasks-thread-changes", PR = "tasks-thread-pr";
+export const DESC = "tasks-thread-desc", FILES = "tasks-thread-files", CHANGES = "tasks-thread-changes", PR = "tasks-thread-pr";
 export const BROWSER = "tasks-thread-browser";
 
 function find(node, id) {
@@ -347,6 +347,7 @@ export class PanelHost {
     // Pull request only once the task has one; shown while it lost it, back to its chat.
     if (shownNow === PR && !hasPr && this.rec) cx.timer.after(0, () => showWorkerChat());
     const segs = [
+      { key: "desc", label: "Description", on: shownNow === DESC, fn: pick(DESC) },
       { key: "chat", label: "Chat", on: shownNow === CHAT, fn: () => showWorkerChat() },
       { key: "term", label: "Terminal", on: shownNow === TERM, dead: !live, tip: live ? null : "Not running", fn: (cx) => this.toTerminal(addr, cx) },
       { key: "files", label: "Files", on: shownNow === FILES, fn: pick(FILES) },

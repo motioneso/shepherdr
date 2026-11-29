@@ -5,6 +5,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 
 PICKER_BIN = os.environ.get("HERDR_LLM_PICK") or shutil.which("llm-pick") or os.path.expanduser("~/llm-usage-panel/bin/llm-pick")
 STARTABLE = {"claude", "agy", "codex", "opencode", "muse"}
@@ -41,6 +42,40 @@ def _entry_to_pick(entry):
     }
 
 
+CACHE_SECS = 60
+CACHE_FILE = os.path.expanduser("~/.herdr/tasks/.picker-cache.json")
+
+
+def _cached_entries(cmd):
+    """llm-pick's entries for cmd, reused for CACHE_SECS so plain reads skip the slow scan."""
+    key = " ".join(cmd[1:])
+    try:
+        with open(CACHE_FILE) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    hit = cache.get(key)
+    if hit and time.time() - hit.get("at", 0) < CACHE_SECS:
+        return hit["entries"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_SECS)
+        if res.returncode != 0 or not res.stdout.strip():
+            return None
+        entries = json.loads(res.stdout).get("entries") or []
+    except Exception:
+        return None
+    cache = {k: v for k, v in cache.items() if time.time() - v.get("at", 0) < CACHE_SECS}
+    cache[key] = {"at": time.time(), "entries": entries}
+    try:
+        tmp = f"{CACHE_FILE}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(cache, f)
+        os.replace(tmp, CACHE_FILE)
+    except OSError:
+        pass
+    return entries
+
+
 def pick_for_task(task_type="build", failed=0, named=None, effort=None):
     """Queries `llm-pick <task_type> --json` and returns the top runnable agent pick, or None."""
     if not _available():
@@ -52,12 +87,8 @@ def pick_for_task(task_type="build", failed=0, named=None, effort=None):
         cmd += ["--model", str(named)]
     if effort:
         cmd += ["--effort", str(effort)]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_SECS)
-        if res.returncode != 0 or not res.stdout.strip():
-            return None
-        entries = json.loads(res.stdout).get("entries") or []
-    except Exception:
+    entries = _cached_entries(cmd)
+    if entries is None:
         return None
     for e in entries:
         p = _entry_to_pick(e)

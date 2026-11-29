@@ -168,6 +168,13 @@
                                   }
                                 },
                                 {
+                                  "id": "tasks-thread-desc",
+                                  "type": "block",
+                                  "content": {
+                                    "mod": "task-description"
+                                  }
+                                },
+                                {
                                   "id": "tasks-thread-files",
                                   "type": "block",
                                   "content": {
@@ -249,7 +256,7 @@
                               "id": "artifacts-view-body",
                               "type": "block",
                               "content": {
-                                "mod": "art-xbmx-1-rust-phase-7-part-8-upda-b6de"
+                                "mod": "artifacts"
                               }
                             }
                           ],

@@ -11,7 +11,31 @@ from .agents import agent_running, detail
 
 # ---- agent sessions -------------------------------------------------------------------------
 
-def kids(pid):
+def _proc_children():
+    """{parent pid: [child pids]} from /proc in one pass, or None where /proc is missing."""
+    if not os.path.isdir("/proc/self"):
+        return None
+    tree = {}
+    for n in os.listdir("/proc"):
+        if not n.isdigit():
+            continue
+        try:
+            with open(f"/proc/{n}/stat") as f:
+                ppid = f.read().rsplit(")", 1)[1].split()[1]
+        except (OSError, IndexError):
+            continue
+        tree.setdefault(ppid, []).append(n)
+    return tree
+
+
+def kids(pid, tree=None):
+    tree = _proc_children() if tree is None else tree
+    if tree is not None:
+        out = []
+        for p in tree.get(str(pid), []):
+            out.append(p)
+            out.extend(kids(p, tree))
+        return out
     r = run(["pgrep", "-P", str(pid)])
     out = []
     for p in r.stdout.split():
