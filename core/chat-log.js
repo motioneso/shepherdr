@@ -3,8 +3,10 @@
 // Finding an agent's own session log and reading it as a conversation.
 // Claude Code: ~/.claude/sessions/<pid>.json names the session its process writes, so the
 // log is ~/.claude/projects/*/<sessionId>.jsonl. Codex keeps its rollout file open, so the
-// file is whatever rollout-*.jsonl its process (or a child) holds. Both are exact: no
-// guessing by folder or time, so two agents in one folder never get mixed up.
+// file is whatever rollout-*.jsonl its process (or a child) holds. OpenCode 2 keeps sessions
+// in ~/.local/share/opencode/opencode.db (session_v2, messages in session_message), found by
+// the process's own session argument or its folder. All are exact: no guessing by time, so
+// two agents in one folder never get mixed up.
 
 // Prints the log's path on the agent's machine, or nothing. Args: kind, pid.
 export const FIND = `
@@ -52,7 +54,7 @@ m = re.search(r"(?:--session|-s)(?:=|\\s+)(ses_[A-Za-z0-9_-]+)", args)
 if m:
     print(m.group(1)); raise SystemExit
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-row = con.execute("SELECT id FROM session WHERE directory = ? ORDER BY time_updated DESC LIMIT 1", (cwd,)).fetchone() if cwd else None
+row = con.execute("SELECT id FROM session_v2 WHERE directory = ? ORDER BY time_updated DESC LIMIT 1", (cwd,)).fetchone() if cwd else None
 if row: print(row[0])
 ' "$db" "$p" "$cwd" 2>/dev/null)
     [ -n "$id" ] && { echo "$db#$id"; exit 0; }
@@ -92,46 +94,74 @@ if not os.path.isfile(db):
     print("missing"); raise SystemExit
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
 con.execute("PRAGMA busy_timeout=1000")
+# OpenCode 2: a session lives in session_v2, its messages in session_message, one row per
+# message with the parts embedded (data.content) and the message's own fields beside them
+# (text for a user row, model/finish/tokens for an assistant one). A record is one part;
+# its offset is rowid*PARTS+index, so results can find that part again.
+PARTS = 1000
 if mode == "results":
     for raw_off in sys.argv[3:]:
         print("\x1e" + raw_off)
-        row = con.execute("SELECT data FROM part WHERE rowid = ?", (int(raw_off),)).fetchone()
+        row = con.execute("SELECT data FROM session_message WHERE rowid = ?", (int(raw_off) // PARTS,)).fetchone()
+        out = ""
         if row:
-            d = json.loads(row[0])
-            st = d.get("state") or {}
-            out = st.get("output") or (st.get("metadata") or {}).get("output") or ""
-            print(json.dumps({"content": str(out)[:65000]}))
+            try:
+                d = json.loads(row[0])
+                item = (d.get("content") or [])[int(raw_off) % PARTS]
+                st = item.get("state") or {}
+                if isinstance(st.get("content"), list):
+                    out = "\n".join(str(x.get("text") or "") for x in st["content"] if isinstance(x, dict))
+                out = out or st.get("output") or (st.get("metadata") or {}).get("output") or ""
+            except Exception:
+                out = ""
+        print(json.dumps({"content": str(out)[:65000]}))
     raise SystemExit
 def emit(rows):
-    for rowid, mid, ptc, ptu, pdata, mdata in rows:
+    for rowid, mid, typ, ptc, ptu, mdata in rows:
         try:
-            p = json.loads(pdata); m = json.loads(mdata)
+            m = json.loads(mdata)
         except Exception:
             continue
-        if p.get("type") not in ("text", "tool", "reasoning", "step-finish"):
-            continue
-        if p.get("type") == "tool" and isinstance(p.get("state"), dict):
-            st = dict(p["state"])
-            st.pop("output", None)
-            if isinstance(st.get("metadata"), dict):
-                st["metadata"] = {k: v for k, v in st["metadata"].items() if k != "output"}
-            p = dict(p, state=st)
-        rec = {"_opencode": True, "pid": p.get("id") or str(rowid), "mid": mid, "role": m.get("role"),
-               "at": ptc or m.get("time", {}).get("created") or 0,
-               "model": (m.get("model") or {}).get("modelID") or m.get("modelID"),
-               "part": p}
-        print(f"{rowid}\tJ\t{json.dumps(rec, separators=(',', ':'))}")
+        model = m.get("model") or {}
+        at = (m.get("time") or {}).get("created") or ptc or 0
+        parts = []
+        if typ == "user":
+            if isinstance(m.get("text"), str) and m["text"]:
+                parts.append({"type": "text", "text": m["text"]})
+        else:
+            for item in (m.get("content") or []):
+                t = item.get("type")
+                if t == "text":
+                    parts.append({"type": "text", "text": item.get("text")})
+                elif t == "reasoning":
+                    parts.append({"type": "reasoning", "text": item.get("text")})
+                elif t == "tool":
+                    st = item.get("state") or {}
+                    parts.append({"type": "tool", "tool": item.get("name"), "callID": item.get("id"),
+                                  "state": {"status": st.get("status"), "input": st.get("input")}})
+            tok = m.get("tokens") or {}
+            cache = tok.get("cache") or {}
+            used = tok.get("total")
+            if used is None:
+                used = (tok.get("input") or 0) + (tok.get("output") or 0) + (tok.get("reasoning") or 0) + (cache.get("read") or 0)
+            if used or m.get("finish"):
+                parts.append({"type": "step-finish", "reason": m.get("finish"),
+                              "tokens": {"total": used, "input": tok.get("input"), "output": tok.get("output"), "cache": {"read": cache.get("read")}}})
+        for idx, p in enumerate(parts):
+            rec = {"_opencode": True, "pid": f"{mid}:{idx}", "mid": mid, "role": typ, "at": at,
+                   "model": model.get("modelID") or model.get("id"), "part": p}
+            print(f"{rowid * PARTS + idx}\tJ\t{json.dumps(rec, separators=(',', ':'))}")
 if mode == "tail":
     since = int(sys.argv[3]) if len(sys.argv) > 3 else 0
-    top = con.execute("SELECT COALESCE(MAX(time_updated), 0) FROM part WHERE session_id = ?", (sid,)).fetchone()[0]
+    top = con.execute("SELECT COALESCE(MAX(time_updated), 0) FROM session_message WHERE session_id = ?", (sid,)).fetchone()[0]
     if top < since:
         since = 0
     print(f"T {top} {since} {top}")
     if top > since:
         rows = con.execute(
-            "SELECT p.rowid, p.message_id, p.time_created, p.time_updated, p.data, m.data "
-            "FROM part p JOIN message m ON m.id = p.message_id "
-            "WHERE p.session_id = ? AND p.time_updated > ? ORDER BY p.time_created ASC, p.rowid ASC",
+            "SELECT rowid, id, type, time_created, time_updated, data FROM session_message "
+            "WHERE session_id = ? AND type IN ('user', 'assistant') AND time_updated > ? "
+            "ORDER BY time_created ASC, rowid ASC",
             (sid, since),
         ).fetchall()
         emit(rows)
@@ -139,15 +169,15 @@ elif mode == "page":
     before = int(sys.argv[3]) if len(sys.argv) > 3 else 9999999999999
     want = int(sys.argv[4]) if len(sys.argv) > 4 else 200
     rows = con.execute(
-        "SELECT p.rowid, p.message_id, p.time_created, p.time_updated, p.data, m.data "
-        "FROM part p JOIN message m ON m.id = p.message_id "
-        "WHERE p.session_id = ? AND p.time_updated <= ? ORDER BY p.time_created DESC, p.rowid DESC LIMIT ?",
-        (sid, before, want * 4),
+        "SELECT rowid, id, type, time_created, time_updated, data FROM session_message "
+        "WHERE session_id = ? AND type IN ('user', 'assistant') AND time_updated <= ? "
+        "ORDER BY time_updated DESC, rowid DESC LIMIT ?",
+        (sid, before, want * 2),
     ).fetchall()
     rows.reverse()
-    top = rows[-1][3] if rows else 0
-    first = rows[0][3] if rows else 0
-    earlier = con.execute("SELECT 1 FROM part WHERE session_id = ? AND time_updated < ? LIMIT 1", (sid, first)).fetchone() if rows else None
+    top = rows[-1][4] if rows else 0
+    first = rows[0][4] if rows else 0
+    earlier = con.execute("SELECT 1 FROM session_message WHERE session_id = ? AND time_updated < ? LIMIT 1", (sid, first)).fetchone() if rows else None
     print(f"P {first if earlier else 0} {top}")
     emit(rows)
 PY
@@ -587,6 +617,33 @@ function opencodeStep(name, input = {}) {
 // `meta` is what the agent runs on, from its newest lines: { model, effort, speed, used, window }
 // (used: tokens in its context window now; window: that window's size when the log says it;
 // at: when the model was last named).
+// The chat's markdown view draws a pipe table as a blank gap (the row below it never paints), so a table
+// becomes one bullet per row: "- **first cell**: Header: cell; Header: cell". Fenced code is left alone.
+function tablesToLists(text) {
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  const isRule = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l) && l.includes("-");
+  const lines = String(text).split("\n"), out = [];
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) fence = !fence;
+    if (!fence && l.includes("|") && i + 1 < lines.length && isRule(lines[i + 1]) && !isRule(l)) {
+      const head = cells(l);
+      i += 2;
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const row = cells(lines[i]);
+        const rest = row.slice(1).map((c, k) => (c ? `${head[k + 1] ?? ""}${head[k + 1] ? ": " : ""}${c}` : "")).filter(Boolean);
+        out.push(`- **${row[0]}**${rest.length ? ": " + rest.join("; ") : ""}`);
+        i++;
+      }
+      i--;
+      continue;
+    }
+    out.push(l);
+  }
+  return out.join("\n");
+}
+
 export class Conversation {
   constructor(kind) {
     this.kind = kind;
@@ -779,7 +836,7 @@ export class Conversation {
       // <no-reply> too (an Assistant's answer to task news it has nothing to add to).
       else if (!(a && "no-reply" in a) && !/^<hc\s+no-reply\s*\/>/.test(line.trim()) && !/^<\/?no-reply\b/.test(line.trim())) out.push(line);
     }
-    return out.join("\n").trim();
+    return tablesToLists(out.join("\n")).trim();
   }
 
   feed(records) {
@@ -1094,6 +1151,8 @@ export function resultText(line, id) {
     }
     const o = l.payload?.output;
     if (text === null && o !== undefined) text = typeof o === "string" ? o : String(o?.output ?? o?.content ?? JSON.stringify(o));
+    // What LOG's `results` sends back for an OpenCode part: {"content": "..."}.
+    if (text === null && typeof l?.content === "string") text = l.content;
   } else {
     // Cut short: take the first string after its content key, up to the cut.
     const m = /"(?:content|text|output)":"((?:[^"\\]|\\.)*)/.exec(line);

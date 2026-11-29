@@ -2671,7 +2671,8 @@ export default class Chat extends View {
       case "fold": return 26;
       case "day": return 18;
       case "user": case "pending": return 30 + lines(x.text, w * 0.8 - 24) * 20 + (x.from ? 17 : 0) + ((x.images || x.files?.length) ? 20 : 0);
-      case "agent": return 30 + (x.clip ?? lines(x.text, w * 0.8 - 24) * 21);
+      // Paragraph gaps, list indents and code chips add height the line count misses: guess a little tall.
+      case "agent": return 30 + (x.clip ?? Math.round(lines(x.text, w * 0.8 - 24) * 21 * 1.12) + 6);
       case "tools": return this.opened.has(x.id)
         ? 26 + x.steps.reduce((n, s) => n + s.line.split("\n").length * 19 + (this.results.get(s.id) ? this.results.get(s.id).split("\n").length * 15 + 3 : 0), 0)
         : 20;
@@ -3858,7 +3859,8 @@ export default class Chat extends View {
           if ((this.scrollTop ?? 0) < top || (this.scrollTop ?? 0) >= top + (sizes[range.start] ?? 0)) this.scrollTop = top;
           return rows.slice(range.start, range.end).map((x, j) => {
             const flash = this.flash && (x.id === this.flash.id || String(x.id).startsWith(`${this.flash.id}:`));
-            return div().relative().w_full().h(sizes[range.start + j]).when(!x.bar || x.kind === "band", (el) => el.overflow_hidden())
+            return div().relative().w_full().h(sizes[range.start + j])// A plain reply is not cut at its measured height: one measured short would slice its last line.
+              .when((!x.bar || x.kind === "band") && !(x.kind === "agent" && !x.clip), (el) => el.overflow_hidden())
               // Find: rows with matches tinted, the current one more.
               .when(lit.has(x.id), (el) => el.child(div().absolute().inset_0().rounded(10).bg(t.accent + (current?.id === x.id ? "38" : "14"))))
               // Ids carry the width's generation, as the measurer's do: a reply's words keep the
