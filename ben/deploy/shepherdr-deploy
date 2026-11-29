@@ -14,6 +14,10 @@ State ~/.config/shepherdr-deploy/state.json. Each commit is exported (git archiv
 ~/.local/share/shepherdr-src/<commit>/ and sent there on each device as one tar in one ssh call, then
 installed with bin/ben-install --replace-changed. Layouts changed by the app on any machine are
 committed back first. Problems go to the Inbox.
+
+The deployer itself runs from the last deployed commit (~/.local/bin/shepherdr-deploy links to
+~/.local/share/shepherdr-src/current/). A commit that breaks it: run the checkout's copy by hand.
+Moving devices.json to another branch: merge into it first, or every machine goes back to its tip.
 """
 import base64
 import fcntl
