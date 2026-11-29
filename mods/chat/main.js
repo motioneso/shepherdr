@@ -60,7 +60,9 @@ const PAGE = 200;
 const KEEP = 2000;
 // The conversation's width at most, in px: lines stay readable in a wide pane.
 const COLUMN = 760;
-const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex" };
+// Agents the model picker offers, in menu order.
+const PICK_KINDS = ["claude", "agy", "codex", "opencode", "muse"];
+const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex", antigravity: "agy", agy: "agy", opencode: "opencode" };
 const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 // The role templates' folder on the machine a command runs on (sh -c prefix: $dir).
 const TEMPLATE = 'dir="$HOME/.config/herdr-core/templates"; ';
@@ -960,7 +962,18 @@ export default class Chat extends View {
       && panes().some((p) => p.pane === pane && p.mod === "chat")) await hc(["label", this.addr, `herdr.chat=${pane}`]);
     const kind = KINDS[t.status?.app] ?? KINDS[t.foreground?.name];
     // Back at its shell because the session it resumed is gone: a new agent starts there.
-    if (!kind) { if (!(await this.checkLost(this.addr, cx, t))) this.set("unsupported", cx); return; }
+    if (!kind) {
+      if (!(await this.checkLost(this.addr, cx, t))) {
+        this.set("unsupported", cx);
+        const fg = String(t.foreground?.name ?? "");
+        const shell = /^(ba|z|da|k|c|tc)?sh$|^(fish|nu|xonsh|pwsh|powershell|elvish)$/.test(fg);
+        if (!shell && !this.autoTerminaled && (this.thread || this.myPane())) {
+          this.autoTerminaled = true;
+          this.toTerminal();
+        }
+      }
+      return;
+    }
     this.t = t;
     this.argv = t.foreground?.argv ?? t.argv ?? null;
     const pid = t.foreground?.pid;
@@ -2214,15 +2227,15 @@ export default class Chat extends View {
             knownAgents({ on: this.machine }).catch(() => [])]);
           const prog = (key) => known.find((a) => a.key === key || (a.run ?? [])[0] === key);
           this.pickCache = { at: Date.now(), machine: this.machine, dflts: { claude, codex },
-            icons: Object.fromEntries(["claude", "codex"].map((k) => [k, { icon: prog(k)?.icon ?? null, tint: Boolean(prog(k)?.tint) }])),
-            installed: Object.fromEntries(["claude", "codex"].map((k) => [k, prog(k) ? prog(k).installed !== false : true])) };
+            icons: Object.fromEntries(PICK_KINDS.map((k) => [k, { icon: prog(k)?.icon ?? null, tint: Boolean(prog(k)?.tint) }])),
+            installed: Object.fromEntries(PICK_KINDS.map((k) => [k, prog(k) ? prog(k).installed !== false : ["claude", "agy", "opencode"].includes(k)])) };
         }
         const { dflts, icons, installed } = this.pickCache;
         if (this.kind) dflts[this.kind] = this.dflt ?? dflts[this.kind];
-        const remote = this.machine && !this.t?.labels?.["herdr.task"] ? "This computer only" : null;
+        const remote = null;
         const currentRow = agent.rowFor(c.agent, c);
         // Installed agents only (and always the one running).
-        const menus = Object.fromEntries(["claude", "codex"].filter((k) => k === c.agent || installed[k])
+        const menus = Object.fromEntries(PICK_KINDS.filter((k) => k === c.agent || installed[k])
           .map((k) => [k, agent.menuFor(k, dflts[k], k === c.agent ? currentRow : null)]));
         // As tall as the menu can get (chat-models' sizes): border and padding, Model header and
         // rows, separator, Reasoning header and levels, Fast, Permissions, Restart.
@@ -2232,7 +2245,7 @@ export default class Chat extends View {
           at: at ? { x: Math.max(8, at.x - W + 90), y: Math.max(8, at.y - H - 10) } : "pointer",
           props: { pane: this.pickKey(), remote, height: H, select: name ? findModel(menus, name) : null,
             current: { agent: c.agent, model: currentRow, effort: c.effort ?? null, fast: c.fast, perm: c.perm ?? null },
-            menus, icons, permDefault: { claude: dflts.claude?.mode ?? "manual", codex: "auto" } } });
+            menus, icons, permDefault: { claude: dflts.claude?.mode ?? "manual", codex: "auto", agy: null, opencode: null, muse: null } } });
       } finally {
         this.picking = false;
         cx.notify();
@@ -2276,7 +2289,7 @@ export default class Chat extends View {
         const t = JSON.parse((await hc(["get", this.addr, "--json"])).stdout);
         const built = agent.argvFor(pick, { agent: this.kind, argv: t.foreground?.argv ?? [], session: agent.sessionOf(this.kind, this.path) });
         this.swapping = true;
-        const next = await agent.restart(t, built, mine);
+        const next = await agent.restart(t, built, mine, this.machine);
         this.follow_to(next);
         this.note = { id: `note-${Date.now()}`, text: built.resume ? "Restarted. The conversation continues." : `Started ${agent.NAMES[pick.agent]} with a handoff.` };
         cx.timer.after(6000, (cx) => { this.note = null; cx.notify(); });
@@ -2492,6 +2505,8 @@ export default class Chat extends View {
           }
         });
         if (fold) out.push({ kind: "fold", id: `fold:${x.id}`, of: x.id, open: fold.open });
+        const imgs = this.agentImages(ps);
+        if (imgs.length) out.push({ kind: "imgs", id: `i:${x.id}`, paths: imgs, side: "agent" });
         // Every message of the agent's gets its own actions and reactions, also while it works;
         // only the one it may still be writing (the newest, while working) waits. The actions go
         // under its last row.
@@ -2609,7 +2624,7 @@ export default class Chat extends View {
 
   // Whose ask a card shows: the CLI's short name ("Claude asks").
   cli() {
-    return this.kind === "codex" ? "Codex" : "Claude";
+    return this.kind === "codex" ? "Codex" : this.kind === "agy" ? "Antigravity" : this.kind === "opencode" ? "OpenCode" : "Claude";
   }
 
   // The empty box's words: whom it writes to.
@@ -2657,7 +2672,9 @@ export default class Chat extends View {
       case "day": return 18;
       case "user": case "pending": return 30 + lines(x.text, w * 0.8 - 24) * 20 + (x.from ? 17 : 0) + ((x.images || x.files?.length) ? 20 : 0);
       case "agent": return 30 + (x.clip ?? lines(x.text, w * 0.8 - 24) * 21);
-      case "tools": return this.opened.has(x.id) ? 26 + x.steps.length * 19 : 20;
+      case "tools": return this.opened.has(x.id)
+        ? 26 + x.steps.reduce((n, s) => n + s.line.split("\n").length * 19 + (this.results.get(s.id) ? this.results.get(s.id).split("\n").length * 15 + 3 : 0), 0)
+        : 20;
       case "artifact": return x.pending || x.line ? 20 : 62;
       case "tasknews": return x.accept ? 26 : 20;
       case "cardstrip": {
@@ -2725,12 +2742,18 @@ export default class Chat extends View {
       div().max_w(most).px(12).py(8).rounded(12).bg(t.accent + "33").border_1().border_color(t.accent + "4d")
         .text_color(t.foreground).when(faded, (el) => el.opacity(0.55))
         .child(TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(typed(text)) || " ").selectable(true)));
+    // A folded reply lays out only its first lines (a whole long reply under a short clip was slow
+    // enough to make the list draw blank); the fold height comes from the estimate (foldOf()).
+    const head = (s) => {
+      const w = most - 24, out = [];
+      let n = 0;
+      for (const l of String(s).split("\n")) { out.push(l); n += wrapLines(l, w); if (n > FOLD + 8) break; }
+      return out.join("\n");
+    };
     const theirs = (text) => h_flex().w_full().justify_start().child(
       div().max_w(most).px(12).py(8).rounded(12).bg(t.raised).text_color(t.foreground)
         .child(x.clip ? this.clipped(t.raised, x.clip, div().id(`${pre}fold-in-${x.id}`).flex_none()
-          // Its words' drawn height: a reply shorter than it looked isn't folded (foldOf()).
-          .on_size_change((size, cx) => { const was = this.natural.get(x.id); if (!was || Math.abs(was - size.height) > 1) { this.natural.set(x.id, size.height); cx.notify(); } })
-          .child(TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(text) || " ").selectable(true)))
+          .child(TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(head(text)) || " ").selectable(true)))
           : TextView.markdown(`${pre}chat-md-${x.id}`, this.findMark(text) || " ").selectable(true)));
     const fileLine = (label) => h_flex().gap(5).items_center().text_size(12).text_color(t.dim)
       .child(svg("mods/chat/paperclip.svg").size(12).flex_none()).child(div().truncate().child(label));
@@ -2780,7 +2803,9 @@ export default class Chat extends View {
             .child(TextView.markdown(`${pre}chat-brief-${x.id}`, x.text || " ").selectable(true)))), 12, 0);
       }
       case "imgs":
-        return col(h_flex().w_full().gap(THUMB_GAP).items_start().justify_end().when(Boolean(x.faded), (el) => el.opacity(0.55))
+        return col(h_flex().w_full().gap(THUMB_GAP).items_start()
+          .when(x.side === "agent", (el) => el.justify_start(), (el) => el.justify_end())
+          .when(Boolean(x.faded), (el) => el.opacity(0.55))
           .children(this.fitThumbs(x.paths).boxes.map((b) => this.shot(t, b).cursor_pointer())), 18, 4);
       case "agent":
         return pad(theirs(x.text));
@@ -2933,12 +2958,18 @@ export default class Chat extends View {
       if (off >= 0 && off % (TASK + TASK_GAP) <= TASK && k) this.openTask(k.id);
     }
     else if (row.kind === "imgs") {
-      // Right-aligned thumbnails: which one the press was on (rows take no handlers of their own).
+      // Right-aligned (user) or left-aligned (agent) thumbnails: which one the press was on.
       const x = this.press?.x;
-      const off = x === undefined ? -1 : this.edges().right - x;
       const boxes = this.fitThumbs(row.paths).boxes;
-      for (let i = boxes.length - 1, edge = 0; i >= 0 && off >= 0; edge += boxes[i].w + THUMB_GAP, i--)
-        if (off >= edge && off <= edge + boxes[i].w) { this.openImages(row.paths, i); break; }
+      if (row.side === "agent") {
+        const off = x === undefined ? -1 : x - this.edges().left;
+        for (let i = 0, edge = 0; i < boxes.length && off >= 0; edge += boxes[i].w + THUMB_GAP, i++)
+          if (off >= edge && off <= edge + boxes[i].w) { this.openImages(row.paths, i); break; }
+      } else {
+        const off = x === undefined ? -1 : this.edges().right - x;
+        for (let i = boxes.length - 1, edge = 0; i >= 0 && off >= 0; edge += boxes[i].w + THUMB_GAP, i--)
+          if (off >= edge && off <= edge + boxes[i].w) { this.openImages(row.paths, i); break; }
+      }
     }
     cx.notify();
   }
@@ -3231,14 +3262,44 @@ export default class Chat extends View {
       .child(div().absolute().inset_0().rounded(8).border_1().border_color(t.foreground + "1a"));
   }
 
-  // The images the chat shows, linked where image() can load them, with their sizes. Asked once each.
+  // Extract local/remote image paths referenced via Markdown `![alt](path)` in agent messages
+  // (ignoring fenced code blocks and inline backtick code spans).
+  agentImages(ps) {
+    const out = [], seen = new Set();
+    const base = (this.folder ?? "").replace(/\/+$/, "");
+    for (const p of ps) {
+      if (p.type !== "md" || !p.text) continue;
+      const text = p.text.replace(/`[^`\n]+`/g, "");
+      for (const m of text.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)) {
+        let raw = m[1].replace(/^<|>$/g, "");
+        if (/^(?:https?|data):/i.test(raw)) continue;
+        if (raw.startsWith("file://")) { try { raw = decodeURIComponent(raw.slice(7)); } catch { raw = raw.slice(7); } }
+        const path = (raw.startsWith("/") || raw.startsWith("~/")) ? raw : (base ? `${base}/${raw}` : raw);
+        if (!attach.isImage(path) || seen.has(path)) continue;
+        seen.add(path);
+        out.push(path);
+      }
+    }
+    return out;
+  }
+
+  // The images the chat shows, linked where image() can load them, with their sizes. Asked once each
+  // (with one retry after 5 s if a remote fetch failed transiently).
   needViews(paths, cx) {
     const want = [...new Set(paths)].filter((p) => p && !this.views[p] && !this.viewAsked.has(p));
     if (!want.length) return;
     for (const p of want) this.viewAsked.add(p);
     // Asked from render: start it right after.
     cx.timer.after(0, (cx) => cx.spawn(async (cx) => {
-      Object.assign(this.views, await attach.viewable(want));
+      const got = await attach.viewable(want, this.machine);
+      Object.assign(this.views, got);
+      const missed = want.filter((p) => !got[p]);
+      if (missed.length && this.machine) {
+        this.viewRetried ??= new Set();
+        const retry = missed.filter((p) => !this.viewRetried.has(p));
+        for (const p of retry) this.viewRetried.add(p);
+        if (retry.length) cx.timer.after(5000, (cx) => { for (const p of retry) this.viewAsked.delete(p); cx.notify(); });
+      }
       cx.notify();
     }));
   }
@@ -3609,13 +3670,9 @@ export default class Chat extends View {
     const showsBox = Boolean(this.addr) && this.phase === "ready";
     // Focus moves only outside render: from a timer callback right after it.
     if (paneFocused && showsBox && (!this.wasFocused || !this.hadBox)) { cx.timer.after(0, () => this.box.focus()); cx.timer.after(600, () => this.box.focus()); }
-    // The pane focused again (a command, a click on its header) can leave the box without the
-    // keyboard: give it back, unless the person just pressed something inside the chat.
-    else if (paneFocused && showsBox && !this.call && this.focused === false && Date.now() - (this.press?.at ?? 0) > 1500
-      && Date.now() - (this.refocusAt ?? 0) > 1000) {
-      this.refocusAt = Date.now();
-      cx.timer.after(0, () => this.box.focus());
-    }
+    // Do not steal keyboard focus back while the pane stays focused: side panels (Inbox, Tasks,
+    // Files), overlays, and in-chat inputs (Find, secret/question cards) blur this.box without
+    // changing focused()?.pane.
     this.wasFocused = paneFocused;
     this.hadBox = showsBox;
     this.paneFocused = paneFocused;
