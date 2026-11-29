@@ -56,7 +56,9 @@ def put(src, dest, dry, log):
     if dry:
         return
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.copy2(src, dest)
+    tmp = dest + ".tmp"
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dest)
 
 
 _installer = []
@@ -96,34 +98,7 @@ def put_layout(src, dest, app, stamp, replace, dry, log):
     if dry:
         return
     if cur is not None:
-        try:
-            live = {}
-
-            def grab(n):
-                if isinstance(n, dict):
-                    if n.get("id") in installer().LIVE_BLOCKS:
-                        live[n["id"]] = n.get("content")
-                    for v in n.values():
-                        grab(v)
-                elif isinstance(n, list):
-                    for v in n:
-                        grab(v)
-
-            def put(n):
-                if isinstance(n, dict):
-                    if n.get("id") in live:
-                        n["content"] = live[n["id"]]
-                    for v in n.values():
-                        put(v)
-                elif isinstance(n, list):
-                    for v in n:
-                        put(v)
-            grab(json.loads(cur))
-            tree = json.loads(want)
-            put(tree)
-            want = json.dumps(tree, indent=2).encode()
-        except ValueError:
-            pass
+        want = installer().keep_live(want, cur)
         keep = os.path.join(app, ".shepherdr-backup", stamp + "-ben", "layouts", os.path.basename(dest))
         os.makedirs(os.path.dirname(keep), exist_ok=True)
         shutil.copy2(dest, keep)

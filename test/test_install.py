@@ -354,6 +354,42 @@ class Install(unittest.TestCase):
             shutil.rmtree(clone, ignore_errors=True)
             shutil.rmtree(root, ignore_errors=True)
 
+    def test_layout_update_keeps_live_blocks(self):
+        """A changed layout is written over the old one, but the machine's shown terminal and opened
+        artifact (tasks-thread-term, artifacts-view-body) stay."""
+        run("install", "--root", self.root, "--yes")
+        lay = self.p(APP, "layouts", "shepherdr.json")
+        tree = json.load(open(lay))
+
+        def nodes(n):
+            if isinstance(n, dict):
+                yield n
+                for v in n.values():
+                    yield from nodes(v)
+            elif isinstance(n, list):
+                for v in n:
+                    yield from nodes(v)
+        for n in nodes(tree):
+            if n.get("id") == "artifacts-view-body":
+                n["content"] = {"mod": "art-mine"}
+        with open(lay, "w") as f:
+            json.dump(tree, f)
+        src = tempfile.mkdtemp(prefix="shepherdr-src-")
+        try:
+            s = os.path.join(src, "s")
+            shutil.copytree(ROOT, s, ignore=shutil.ignore_patterns(".git", "node_modules"))
+            new = json.load(open(os.path.join(s, "layouts", "shepherdr.json")))
+            new["release_marker"] = 1
+            with open(os.path.join(s, "layouts", "shepherdr.json"), "w") as f:
+                json.dump(new, f)
+            run("update", "--root", self.root, "--source", s)
+        finally:
+            shutil.rmtree(src, ignore_errors=True)
+        got = json.load(open(lay))
+        self.assertEqual(got.get("release_marker"), 1, "the layout wasn't updated")
+        body = [n for n in nodes(got) if n.get("id") == "artifacts-view-body"]
+        self.assertEqual(body[0]["content"], {"mod": "art-mine"}, "the opened artifact was reset")
+
     def test_doctor_ignores_copies_in_mods_the_repo_does_not_ship(self):
         """ben-install's extra mods (tasks-here, task-description) carry lib copies lib/COPIES can't list."""
         run("install", "--root", self.root, "--yes")

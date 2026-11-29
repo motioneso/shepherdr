@@ -107,6 +107,32 @@ def read(path):
         return None
 
 
+def keep_live(want, cur):
+    """Layout bytes want with cur's live blocks (see LIVE_BLOCKS) in place: an update keeps the
+    machine's shown terminal and opened artifact. Either not JSON: want as it is."""
+    try:
+        tree, have = json.loads(want), json.loads(cur)
+    except (TypeError, ValueError):
+        return want
+    live = {}
+
+    def walk(n, grab):
+        if isinstance(n, dict):
+            if n.get("id") in LIVE_BLOCKS:
+                if grab:
+                    live[n["id"]] = n.get("content")
+                elif n["id"] in live:
+                    n["content"] = live[n["id"]]
+            for v in n.values():
+                walk(v, grab)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v, grab)
+    walk(have, True)
+    walk(tree, False)
+    return json.dumps(tree, indent=2).encode()
+
+
 def layout_bytes(b):
     """A layout as compared: its live blocks blanked (see LIVE_BLOCKS)."""
     try:
@@ -777,6 +803,8 @@ def cmd_install(a, update=False):
             atomic_write(r.p(rel) + ".new", data, mode)
             r.notes.append(f"kept your {rel}; Shepherdr's is beside it as {os.path.basename(rel)}.new")
         elif how in ("new", "update", "adopt"):
+            if g == "layout" and how != "new":
+                data = keep_live(data, read(r.p(rel)))
             atomic_write(r.p(rel), data, mode)
     for rel in gone:
         if not rel.startswith(f"{APP}/mods/") and not r.dry:

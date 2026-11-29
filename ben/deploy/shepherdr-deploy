@@ -37,6 +37,7 @@ SRC = os.path.join(HOME, ".local", "share", "shepherdr-src")
 APP = ".config/herdr-app"
 QUIET = 20
 KEEP = 3
+LOOP_MAX = 3  # layout commits per layout per hour
 
 # Layouts kept in sync: name under layouts/ -> path in the fork.
 LAYOUTS = {"shepherdr.json": "layouts/shepherdr.json",
@@ -201,25 +202,7 @@ def norm(src, b):
 
 def with_live(src, text, live_from):
     """text with the live blocks (shown terminal, opened artifact) taken from live_from."""
-    blocks = installer(src).LIVE_BLOCKS
-    live = {}
-
-    def walk(n, grab):
-        if isinstance(n, dict):
-            if n.get("id") in blocks:
-                if grab:
-                    live[n["id"]] = n.get("content")
-                elif n["id"] in live:
-                    n["content"] = live[n["id"]]
-            for v in n.values():
-                walk(v, grab)
-        elif isinstance(n, list):
-            for v in n:
-                walk(v, grab)
-    walk(json.loads(live_from), True)
-    tree = json.loads(text)
-    walk(tree, False)
-    return json.dumps(tree, indent=2).encode()
+    return installer(src).keep_live(text, live_from)
 
 
 def worktree_of(repo, branch):
@@ -232,74 +215,102 @@ def worktree_of(repo, branch):
     return None
 
 
-def commit_file(c, path, data, message):
-    """Commits one file on the branch: in its checkout when it has one, else without one."""
+def commit_file(c, head, path, data, message):
+    """Commits one file on the branch, on top of head: in its checkout when it has one, else
+    without one. The branch moved since head: Fail, and the next run looks again."""
     repo, branch = c["repo"], c["branch"]
     wt = worktree_of(repo, branch)
     if wt:
         if git(wt, "status", "--porcelain", "--", path):
             raise Fail(f"{path} has uncommitted changes in {wt}")
+        if git(wt, "rev-parse", "HEAD") != head:
+            raise Fail(f"{branch} moved while {path} was being read; the next run looks again")
         with open(os.path.join(wt, path), "wb") as f:
             f.write(data)
         git(wt, "add", "--", path)
         git(wt, "commit", "-q", "-m", message, "--only", "--", path)
         return
-    old = tip(c)
     blob = git(repo, "hash-object", "-w", "--stdin", input=data)
     with tempfile.NamedTemporaryFile() as idx:
         env = {**os.environ, "GIT_INDEX_FILE": idx.name}
-        git(repo, "read-tree", old, env=env)
+        git(repo, "read-tree", head, env=env)
         git(repo, "update-index", "--cacheinfo", f"100644,{blob},{path}", env=env)
         tree = git(repo, "write-tree", env=env)
-    new = git(repo, "commit-tree", tree, "-p", old, "-m", message)
-    git(repo, "update-ref", f"refs/heads/{branch}", new, old)
+    new = git(repo, "commit-tree", tree, "-p", head, "-m", message)
+    git(repo, "update-ref", f"refs/heads/{branch}", new, head)
 
 
 def layouts_back(c, st, looks, src):
-    """A layout changed on a machine since it was last seen or sent goes into the fork. Two machines
-    that changed one layout differently: the newer file wins, the other is kept under conflicts/.
-    A layout never seen before on a machine is its starting point, so the fork wins the first deploy."""
-    made = []
+    """A layout changed on a machine since it was last seen goes into the fork. -> (made, stuck).
+
+    - Never seen on a machine before: its starting point, so the fork wins the first deploy.
+    - Sides: each machine that changed it, and the fork when it changed since those machines got
+      it. The newest wins; each other side is saved under conflicts/ with one card.
+    - Committed LOOP_MAX times within an hour: it keeps changing (the app rewriting it its own way
+      on each machine), so it is saved under conflicts/ and left out until the hour passes.
+    - stuck: a layout whose change couldn't go into the fork. It stays unseen, so the next run
+      tries again, and nothing installs meanwhile (an install would overwrite it)."""
+    made, stuck = [], []
     head = tip(c)
+    ms = st.setdefault("machines", {})
+    now = time.time()
     for name, path in LAYOUTS.items():
         fork = subprocess.run(["git", "-C", c["repo"], "show", f"{head}:{path}"], capture_output=True).stdout or None
         if fork is None:
             continue
         want = norm(src, fork)
-        movers = []
+        sides = []
         for m, look in looks.items():
             got = look["layouts"].get(name)
             if not got:
                 continue
             text = base64.b64decode(got["text"])
             n = norm(src, text)
-            seen = st.setdefault("machines", {}).setdefault(m, {}).setdefault("layouts", {}).get(name)
+            seen = ms.setdefault(m, {}).setdefault("layouts", {}).get(name)
             if seen is not None and n != want and n != seen:
-                movers.append((got["mtime"], m, text, n))
-        if not movers:
+                sides.append((got["mtime"], m, text, n))
+        if not sides:
             continue
-        movers.sort()
-        _, winner, text, n = movers[-1]
-        lost = [x for x in movers[:-1] if x[3] != n]
+        if any(ms[m].get("sent", {}).get(name) not in (None, want) for _, m, _, _ in sides):
+            at = float(git(c["repo"], "log", "-1", "--format=%ct", head, "--", path) or 0)
+            sides.append((at, "fork", fork, want))
+        sides.sort(key=lambda x: x[0])
+        _, winner, text, n = sides[-1]
+        recent = [t for t in st.setdefault("layout_commits", {}).get(name, []) if now - t < 3600]
+        st["layout_commits"][name] = recent
+        looping = winner != "fork" and len(recent) >= LOOP_MAX
+        lost = sides if looping else [x for x in sides[:-1] if x[3] != n]
         if lost:
             keep = os.path.join(CONF, "conflicts", time.strftime("%Y%m%d-%H%M%S"))
             os.makedirs(keep, exist_ok=True)
             for _, m, t, _ in lost:
                 with open(os.path.join(keep, f"{m}-{name}"), "wb") as f:
                     f.write(t)
-            card(st, f"conflict:{name}", f"Layout {name} changed on two machines",
-                 f"{winner}'s newer copy went into the fork. The other ({', '.join(m for _, m, _, _ in lost)}) is saved in {keep}.")
-        try:
-            commit_file(c, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
-        except Fail as e:
-            card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", str(e))
+            others = ", ".join(m for _, m, _, _ in lost)
+            if looping:
+                card(st, f"loop:{name}", f"Layout {name} keeps changing",
+                     f"It went into the fork {len(recent)} times in the last hour, so the fork's copy stays for now. "
+                     f"The changed copies ({others}) are saved in {keep}.")
+            else:
+                card(st, f"conflict:{name}", f"Layout {name} changed in two places",
+                     f"{winner}'s newer copy won. The other ({others}) is saved in {keep}.")
+        if looping or winner == "fork":
             continue
+        try:
+            commit_file(c, head, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
+        except (Fail, ValueError) as e:
+            card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", f"{e}\nNothing installs until it can.")
+            stuck.append(name)
+            continue
+        head = tip(c)
+        recent.append(now)
         clear(st, f"layout:{name}")
         made.append(f"{name} from {winner}")
     for m, look in looks.items():
         for name, got in look["layouts"].items():
-            st["machines"].setdefault(m, {}).setdefault("layouts", {})[name] = norm(src, base64.b64decode(got["text"]))
-    return made
+            if name not in stuck:
+                ms.setdefault(m, {}).setdefault("layouts", {})[name] = norm(src, base64.b64decode(got["text"]))
+    return made, stuck
 
 
 # ---- one commit, ready to send -----------------------------------------------------------------
@@ -391,7 +402,10 @@ def call(ssh, payload, data=b"", timeout=600):
         raise Fail("timed out")
     if p.returncode != 0:
         raise Fail((p.stderr or p.stdout).decode().strip()[-400:] or f"exit {p.returncode}")
-    return json.loads(p.stdout.decode().strip().splitlines()[-1])
+    try:
+        return json.loads(p.stdout.decode().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise Fail("no answer from the remote step: " + (p.stdout + p.stderr).decode(errors="replace").strip()[-300:])
 
 
 def online(ssh):
@@ -425,6 +439,12 @@ def install_on(name, ssh, commit, d, want, st, blob):
     me.update({"commit": commit, "at": int(time.time()), "source": res.get("source"), "marks": want})
     for n, got in res["layouts"].items():
         me.setdefault("layouts", {})[n] = norm(d, base64.b64decode(got["text"]))
+    for n, path in LAYOUTS.items():
+        try:
+            with open(os.path.join(d, path), "rb") as f:
+                me.setdefault("sent", {})[n] = norm(d, f.read())
+        except OSError:
+            pass
     return res
 
 
@@ -457,12 +477,15 @@ def run(c, st, wait):
             me["online"] = True
             try:
                 looks[name] = call(ssh, {"op": "look", "layouts": list(LAYOUTS)}, timeout=60)
+                clear(st, f"look:{name}")
             except Fail as e:
                 card(st, f"look:{name}", f"Couldn't read {name}", str(e))
         src = os.path.join(SRC, "current") if os.path.isdir(os.path.join(SRC, "current")) else c["repo"]
-        made = layouts_back(c, st, looks, src)
+        made, stuck = layouts_back(c, st, looks, src)
         for m in made:
             say(f"layout into the fork: {m}")
+        if stuck:
+            return 1
         head = tip(c)
         behind = [(n, s) for n, s in machines(c) if n in looks and st["machines"][n].get("commit") != head]
         if not behind:
@@ -606,9 +629,12 @@ def main(argv):
             return 0
         st = load(path, {})
         try:
-            return run(c, st, cmd == "run")
-        except Fail as e:
-            card(st, "run", "shepherdr-deploy stopped", str(e))
+            code = run(c, st, cmd == "run")
+            if code == 0:
+                clear(st, "run")
+            return code
+        except (Fail, OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as e:
+            card(st, "run", "shepherdr-deploy stopped", f"{type(e).__name__}: {e}")
             return 1
         finally:
             save(path, st)

@@ -78,7 +78,7 @@ class Layouts(unittest.TestCase):
 
     def test_first_look_is_a_starting_point(self):
         st = {}
-        made = deploy.layouts_back(self.c, st, {"abl10": look(layout("old"))}, ROOT)
+        made, _ = deploy.layouts_back(self.c, st, {"abl10": look(layout("old"))}, ROOT)
         self.assertEqual(made, [])
         self.assertEqual(self.commits(), 1, "a never-seen layout went into the fork")
         self.assertIsNotNone(st["machines"]["abl10"]["layouts"]["shepherdr-here.json"])
@@ -86,26 +86,26 @@ class Layouts(unittest.TestCase):
     def test_changed_after_seen_goes_into_the_fork_keeping_fork_live_blocks(self):
         st = {}
         deploy.layouts_back(self.c, st, {"abl10": look(layout("tasks", {"agent": "x"}))}, ROOT)
-        made = deploy.layouts_back(self.c, st, {"abl10": look(layout("inbox", {"agent": "other"}))}, ROOT)
+        made, _ = deploy.layouts_back(self.c, st, {"abl10": look(layout("inbox", {"agent": "other"}))}, ROOT)
         self.assertEqual(made, ["shepherdr-here.json from abl10"])
         tree = self.fork()
         self.assertEqual(tree["children"][1]["content"], {"mod": "inbox"})
         self.assertEqual(tree["children"][0]["content"], {"agent": "focused"}, "a machine's view state went into the fork")
-        again = deploy.layouts_back(self.c, st, {"abl10": look(layout("inbox", {"agent": "third"}))}, ROOT)
+        again, _ = deploy.layouts_back(self.c, st, {"abl10": look(layout("inbox", {"agent": "third"}))}, ROOT)
         self.assertEqual(again, [], "the same layout bounced back a second time")
         self.assertEqual(self.commits(), 2)
 
     def test_view_state_only_is_no_change(self):
         st = {}
         deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
-        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(layout("tasks", {"agent": "y"}))}, ROOT), [])
+        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(layout("tasks", {"agent": "y"}))}, ROOT), ([], []))
         self.assertEqual(self.commits(), 1)
 
     def test_two_machines_newest_wins_other_kept(self):
         st = {}
         deploy.layouts_back(self.c, st, {"a": look(layout("tasks")), "b": look(layout("tasks"))}, ROOT)
         now = time.time()
-        made = deploy.layouts_back(self.c, st, {"a": look(layout("older"), now - 60), "b": look(layout("newer"), now)}, ROOT)
+        made, _ = deploy.layouts_back(self.c, st, {"a": look(layout("older"), now - 60), "b": look(layout("newer"), now)}, ROOT)
         self.assertEqual(made, ["shepherdr-here.json from b"])
         self.assertEqual(self.fork()["children"][1]["content"], {"mod": "newer"})
         self.assertEqual(self.cards, ["conflict:shepherdr-here.json"])
@@ -113,14 +113,58 @@ class Layouts(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         self.assertEqual(os.listdir(os.path.join(deploy.CONF, "conflicts", kept[0])), ["a-shepherdr-here.json"])
 
-    def test_dirty_checkout_refuses_and_posts(self):
+    def test_dirty_checkout_refuses_keeps_it_unseen_and_stops_the_install(self):
         st = {}
         deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
         with open(os.path.join(self.repo, PATH), "ab") as f:
             f.write(b"\n")
-        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT), [])
+        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT), ([], ["shepherdr-here.json"]))
         self.assertEqual(self.cards, ["layout:shepherdr-here.json"])
         self.assertEqual(self.commits(), 1)
+        sh("git", "checkout", "--", PATH, cwd=self.repo)
+        made, stuck = deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT)
+        self.assertEqual((made, stuck), (["shepherdr-here.json from m"], []), "the change was dropped after a failed commit")
+
+    def sent(self, st, *machines):
+        """As install_on records: each machine got the fork's layout as it is now."""
+        for m in machines:
+            st["machines"][m]["sent"] = {"shepherdr-here.json": deploy.norm(ROOT, layout("tasks"))}
+
+    def agent_commit(self, panel):
+        with open(os.path.join(self.repo, PATH), "wb") as f:
+            f.write(layout(panel, {"agent": "focused"}))
+        sh("git", "commit", "-q", "-am", "agent edit", cwd=self.repo)
+
+    def test_fork_changed_since_sent_and_newer_wins_over_a_machine(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
+        self.sent(st, "m")
+        self.agent_commit("agent")
+        made, _ = deploy.layouts_back(self.c, st, {"m": look(layout("machine"), time.time() - 3600)}, ROOT)
+        self.assertEqual(made, [])
+        self.assertEqual(self.fork()["children"][1]["content"], {"mod": "agent"}, "a stale machine copy beat the agent's commit")
+        self.assertEqual(self.cards, ["conflict:shepherdr-here.json"])
+
+    def test_machine_newer_than_the_forks_change_wins_and_the_fork_copy_is_kept(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
+        self.sent(st, "m")
+        self.agent_commit("agent")
+        made, _ = deploy.layouts_back(self.c, st, {"m": look(layout("machine"), time.time() + 60)}, ROOT)
+        self.assertEqual(made, ["shepherdr-here.json from m"])
+        keep = os.path.join(deploy.CONF, "conflicts")
+        self.assertEqual(os.listdir(os.path.join(keep, os.listdir(keep)[0])), ["fork-shepherdr-here.json"])
+
+    def test_a_layout_that_keeps_changing_stops_going_into_the_fork(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
+        for i in range(deploy.LOOP_MAX):
+            made, _ = deploy.layouts_back(self.c, st, {"m": look(layout(f"v{i}"))}, ROOT)
+            self.assertEqual(len(made), 1)
+        made, stuck = deploy.layouts_back(self.c, st, {"m": look(layout("again"))}, ROOT)
+        self.assertEqual((made, stuck), ([], []))
+        self.assertEqual(self.commits(), 1 + deploy.LOOP_MAX)
+        self.assertIn("loop:shepherdr-here.json", self.cards)
 
     def test_commit_without_a_checkout(self):
         bare = os.path.join(self.dir, "bare.git")
@@ -128,9 +172,18 @@ class Layouts(unittest.TestCase):
         c = {"repo": bare, "branch": "main"}
         st = {}
         deploy.layouts_back(c, st, {"m": look(layout("tasks"))}, ROOT)
-        self.assertEqual(deploy.layouts_back(c, st, {"m": look(layout("inbox"))}, ROOT), ["shepherdr-here.json from m"])
+        self.assertEqual(deploy.layouts_back(c, st, {"m": look(layout("inbox"))}, ROOT), (["shepherdr-here.json from m"], []))
         self.assertEqual(json.loads(sh("git", "show", f"main:{PATH}", cwd=bare))["children"][1]["content"], {"mod": "inbox"})
         self.assertEqual(sh("git", "status", "--porcelain", cwd=self.repo), "")
+
+
+class Call(unittest.TestCase):
+    def test_a_garbled_answer_is_a_fail(self):
+        for out in (b"", b"not json\n"):
+            done = subprocess.CompletedProcess([], 0, stdout=out, stderr=b"")
+            with mock.patch.object(deploy.subprocess, "run", lambda *a, **k: done):
+                with self.assertRaises(deploy.Fail):
+                    deploy.call(None, {"op": "look", "layouts": []})
 
 
 class Drift(unittest.TestCase):
