@@ -185,10 +185,12 @@ export default class Pane extends View {
 
   // A chat pane's ✕ does what an agent pane's does: ends the agent, and the pane goes. It asks
   // first, in the header itself ("End Claude Code?" End agent / Cancel): this.ending.
+  // The core's kill keeps sub-agents started with --outlive-parent (task agents) running;
+  // the window's terminal.kill would end them too.
   closeChat(chat) {
     this.ending = false;
     const terminal = agentOf(chat);
-    if (terminal) run("terminal.kill", { terminal });
+    if (terminal) hc(["kill", terminal]).catch(() => {});
     run("pane.close", { pane: chat });
   }
 
