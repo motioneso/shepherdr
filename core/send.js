@@ -24,13 +24,36 @@ export function taskTag(x, ref) {
 
 // The tasks a message mentions: HAT-1 as written (or #HAT-1); a task without a prefix only as #4, never a bare number.
 // tasks: [{ ref, id, ... }] (the chat's folder's).
+// One pass over the text against a lookup built once per task list, so a long chat stays cheap to draw.
+const lookups = new WeakMap();
+function lookupFor(tasks) {
+  let m = lookups.get(tasks);
+  if (!m) {
+    m = { byRef: new Map(), byId: new Map() };
+    for (const x of tasks) {
+      const map = x.ref ? m.byRef : m.byId, key = String(x.ref ? x.ref : x.id).toLowerCase();
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key).add(x);
+    }
+    lookups.set(tasks, m);
+  }
+  return m;
+}
+
 export function mentionedIn(text, tasks) {
-  const t = String(text ?? ""), low = t.toLowerCase();
-  return (tasks ?? []).filter((x) => {
-    if (!low.includes(String(x.ref ? x.ref : `#${x.id}`).toLowerCase())) return false;
-    const ref = x.ref ? `#?${String(x.ref).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` : `#${x.id}`;
-    return new RegExp(`(^|[\\s(])${ref}\\b`, "i").test(t);
-  });
+  if (!tasks?.length) return [];
+  const { byRef, byId } = lookupFor(tasks), hit = new Set();
+  for (const m of String(text ?? "").matchAll(/(?:^|[\s(])(#?)([^\s()]+)/g)) {
+    const hash = m[1] === "#", token = m[2].toLowerCase();
+    // A reference ends at a non-word character or at the token's end (the old \b).
+    for (let i = 1; i <= token.length; i++) {
+      if (i < token.length && /\w/.test(token[i])) continue;
+      const head = token.slice(0, i);
+      for (const x of byRef.get(head) ?? []) hit.add(x);
+      if (hash) for (const x of byId.get(head) ?? []) hit.add(x);
+    }
+  }
+  return hit.size ? tasks.filter((x) => hit.has(x)) : [];
 }
 
 // The words as the agent gets them: the reply tag, the task tags, then the person's text.
