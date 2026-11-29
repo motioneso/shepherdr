@@ -6,7 +6,8 @@ what that installer does not know about.
 
   - mods/tasks is also installed as mods/tasks-here (the layout uses both names)
   - ben/mods/*      extra mods (inbox)
-  - ben/layouts/*   layouts, written only when absent, or with --layouts
+  - ben/layouts/*   layouts, written when absent; one that differs beyond its live blocks only
+                    with --layouts or --replace-changed (backed up, its live blocks kept)
   - ben/bin/*       helper commands for ~/.local/bin, only with --helpers
   - --task-zip      mods/tasks/bin/herdr-task becomes one zipapp (#!/usr/bin/env python3 first line)
 
@@ -21,6 +22,7 @@ import argparse
 import datetime
 import importlib.machinery
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -57,13 +59,79 @@ def put(src, dest, dry, log):
     shutil.copy2(src, dest)
 
 
+_installer = []
+
+
+def installer():
+    """bin/shepherdr as a module (its folder swap and layout rules)."""
+    if not _installer:
+        loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(HERE, "bin", "shepherdr"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _installer.append(mod)
+    return _installer[0]
+
+
 def exchange(a, b):
-    """The repo installer's one-step folder swap (bin/shepherdr exchange)."""
-    loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(HERE, "bin", "shepherdr"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    mod.exchange(a, b)
+    installer().exchange(a, b)
+
+
+def put_layout(src, dest, app, stamp, replace, dry, log):
+    """A layout: written when absent. One that differs beyond its live blocks (the shown terminal,
+    the opened artifact) is replaced only with replace, after a backup, keeping its live blocks."""
+    with open(src, "rb") as f:
+        want = f.read()
+    try:
+        with open(dest, "rb") as f:
+            cur = f.read()
+    except OSError:
+        cur = None
+    if cur is not None and installer().layout_bytes(cur) == installer().layout_bytes(want):
+        return
+    if cur is not None and not replace:
+        log.append(("kept", dest + "  (differs; --layouts replaces it)"))
+        return
+    log.append(("update" if cur is not None else "new", dest))
+    if dry:
+        return
+    if cur is not None:
+        try:
+            live = {}
+
+            def grab(n):
+                if isinstance(n, dict):
+                    if n.get("id") in installer().LIVE_BLOCKS:
+                        live[n["id"]] = n.get("content")
+                    for v in n.values():
+                        grab(v)
+                elif isinstance(n, list):
+                    for v in n:
+                        grab(v)
+
+            def put(n):
+                if isinstance(n, dict):
+                    if n.get("id") in live:
+                        n["content"] = live[n["id"]]
+                    for v in n.values():
+                        put(v)
+                elif isinstance(n, list):
+                    for v in n:
+                        put(v)
+            grab(json.loads(cur))
+            tree = json.loads(want)
+            put(tree)
+            want = json.dumps(tree, indent=2).encode()
+        except ValueError:
+            pass
+        keep = os.path.join(app, ".shepherdr-backup", stamp + "-ben", "layouts", os.path.basename(dest))
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        shutil.copy2(dest, keep)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(want)
+    os.replace(tmp, dest)
 
 
 def put_mod(want, dest, app, stamp, dry, log):
@@ -155,12 +223,8 @@ def main():
 
     lay = os.path.join(HERE, "ben", "layouts")
     for n in sorted(os.listdir(lay)) if os.path.isdir(lay) else []:
-        dest = os.path.join(app, "layouts", n)
-        if os.path.exists(dest) and not a.layouts:
-            if not same(os.path.join(lay, n), dest):
-                log.append(("kept", dest + "  (differs; --layouts replaces it)"))
-            continue
-        put(os.path.join(lay, n), dest, a.dry_run, log)
+        put_layout(os.path.join(lay, n), os.path.join(app, "layouts", n), app, stamp, a.layouts or a.replace_changed,
+                   a.dry_run, log)
 
     if a.helpers:
         hb = os.path.join(HERE, "ben", "bin")

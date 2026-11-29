@@ -399,6 +399,44 @@ class Install(unittest.TestCase):
         self.assertTrue(open(kept[0]).read().endswith("// drift\n"))
         self.assertIn("0 extra change(s)", go(), "a second run changes nothing")
 
+    def test_ben_install_layouts_keep_live_blocks(self):
+        ben = os.path.join(ROOT, "bin", "ben-install")
+        def go(*extra):
+            p = subprocess.run([sys.executable, ben, "--root", self.root, "--no-build", *extra], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            return p.stdout
+        go()
+        dest = self.p(APP, "layouts/shepherdr-here.json")
+        def edit(fn):
+            with open(dest) as f:
+                tree = json.load(f)
+            fn(tree)
+            with open(dest, "w") as f:
+                json.dump(tree, f)
+        def node(tree, nid):
+            todo = [tree]
+            while todo:
+                n = todo.pop()
+                if isinstance(n, dict):
+                    if n.get("id") == nid:
+                        return n
+                    todo.extend(n.values())
+                elif isinstance(n, list):
+                    todo.extend(n)
+        edit(lambda t: node(t, "tasks-thread-term").update(content={"terminal": "m/t1"}))
+        self.assertIn("0 extra change(s)", go("--replace-changed"), "a shown terminal is not a change")
+        edit(lambda t: node(t, "tasks-thread-desc").update(content={"mod": "drifted"}))
+        self.assertIn("kept: " + dest, go())
+        self.assertIn("update: " + dest, go("--replace-changed"))
+        with open(dest) as f:
+            tree = json.load(f)
+        self.assertEqual(node(tree, "tasks-thread-desc")["content"], {"mod": "task-description"})
+        self.assertEqual(node(tree, "tasks-thread-term")["content"], {"terminal": "m/t1"})
+        kept = [os.path.join(d, f) for d, _, fs in os.walk(self.p(APP, ".shepherdr-backup")) for f in fs
+                if os.path.join(d, f).endswith("-ben/layouts/shepherdr-here.json")]
+        self.assertEqual(len(kept), 1, kept)
+
     def test_clash_refuses_then_adopt(self):
         own = self.p(APP, "mods/jump")
         os.makedirs(own)
