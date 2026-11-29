@@ -61,10 +61,13 @@ async function cli(machine, [command, ...args], folder) {
 
 // A space can list extra folders whose tasks it shows besides its own, by space name, in the shared
 // setting "tasks.extraFolders" (shared.json), e.g. { "Ranger": ["/path/to/ranger-game"] }.
+// Used when the setting is absent (the app rewrites shared.json, so a hand edit does not last).
+const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
+
 function inThisSpace(folder) {
   const a = spaces().find((s) => s.active);
   if (!a) return true;
-  const extra = shared("tasks.extraFolders");
+  const extra = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
   return folder === a.folder || (extra && Array.isArray(extra[a.name]) ? extra[a.name] : []).includes(folder);
 }
 
