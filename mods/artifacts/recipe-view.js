@@ -13,6 +13,9 @@ import { chartShapes, choiceReply, formReply, withIds } from "./recipe.js";
 
 const TONE = { info: "surface", good: "done", warn: "working", bad: "blocked" };
 
+// Blocks drawn across the whole width of the view.
+const WIDE = new Set(["image", "pair", "chart"]);
+
 export default class RecipeView extends View {
   init() {
     this.recipe = null;
@@ -157,8 +160,10 @@ export default class RecipeView extends View {
   render(cx) {
     const t = theme();
     const body = this.error ? [div().text_size(13).text_color(t.muted).child(this.error)]
-      : !this.recipe ? [] : this.recipe.blocks.map((b) => v_flex().id(`blk-${b.id}`).w_full().min_w(0).child(this.block(b, t, cx)));
+      : !this.recipe ? [] : this.recipe.blocks.map((b) => v_flex().id(`blk-${b.id}`).w_full().min_w(0)
+        // Text keeps a readable line; pictures and charts use the whole width.
+        .when(!WIDE.has(b.type), (e) => e.max_w(860)).child(this.block(b, t, cx)));
     return v_flex().id("recipe").size_full().overflow_y_scrollbar().bg(t.background).text_color(t.foreground)
-      .child(v_flex().p(16).gap(14).max_w(860).children(body));
+      .child(v_flex().p(16).gap(14).children(body));
   }
 }
