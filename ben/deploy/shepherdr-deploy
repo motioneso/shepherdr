@@ -254,7 +254,8 @@ def commit_file(c, path, data, message):
 
 def layouts_back(c, st, looks, src):
     """A layout changed on a machine since it was last seen or sent goes into the fork. Two machines
-    that changed one layout differently: the newer file wins, the other is kept under conflicts/."""
+    that changed one layout differently: the newer file wins, the other is kept under conflicts/.
+    A layout never seen before on a machine is its starting point, so the fork wins the first deploy."""
     made = []
     head = tip(c)
     for name, path in LAYOUTS.items():
@@ -270,7 +271,7 @@ def layouts_back(c, st, looks, src):
             text = base64.b64decode(got["text"])
             n = norm(src, text)
             seen = st.setdefault("machines", {}).setdefault(m, {}).setdefault("layouts", {}).get(name)
-            if n != want and n != seen:
+            if seen is not None and n != want and n != seen:
                 movers.append((got["mtime"], m, text, n))
         if not movers:
             continue
