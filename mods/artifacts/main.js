@@ -342,7 +342,12 @@ export default class Artifacts extends View {
         .hover((s) => s.bg(marking ? t.selected : t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); setShared("artifacts.markup", marking ? null : { mod: v.mod, where: "panel", at: Date.now() }); cx.notify(); })
         .child(svg("mods/artifacts/markup.svg").size(14).flex_none())
-        .child(marking ? "Done" : "Mark up")));
+        .child(marking ? "Done" : "Mark up")))
+      // Full window: the same viewer a chat card opens, with its zoom.
+      .when(Boolean(v), (el) => el.child(div().id("art-full").size(24).flex_none().flex().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
+        .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Full screen")
+        .on_click((_e, cx) => { cx.stop_propagation(); showViewer({ mod: v.mod, base, id: v.id, title: v.title, version: shown, latest, machine: v.machine }); })
+        .child(svg("mods/chat-image/zoom-in.svg").size(14))));
   }
 
   blankView() {
