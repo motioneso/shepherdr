@@ -260,7 +260,7 @@ export default class Tasks extends View {
     this.prunePins(placed, cx);
     // Needs you: asks, stuck agents, problems, failed automations (a task ready to merge is in Ready).
     // A layout with an Inbox panel (mods/inbox) shows these there, so Needs you stays empty.
-    let inbox = JSON.stringify(layout() ?? {}).includes('"mod":"inbox"') ? [] : needs();
+    let inbox = JSON.stringify(layout() ?? {}).includes('"mod":"inbox"') ? [] : needs().filter((x) => inThisSpace(x.folder));
     this.readAsks(inbox, cx);
     this.readPrefixes(inbox, cx);
     // What the search field holds: only what matches it shows, in its group, every Done one too.
