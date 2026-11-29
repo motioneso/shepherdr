@@ -1,0 +1,618 @@
+#!/usr/bin/env python3
+"""shepherdr-deploy: ships the fork's installed branch to this server and every listed device.
+
+  shepherdr-deploy run      layouts back into the fork, then install the branch tip wherever it is
+                            behind (what the service runs; waits until the branch is 20 s quiet)
+  shepherdr-deploy now      the same, without the wait
+  shepherdr-deploy status   each machine's commit, and whether it is behind
+  shepherdr-deploy check    compare every machine with the tip; change nothing
+  shepherdr-deploy setup    install the systemd units here (the server only)
+
+Config ~/.config/shepherdr-deploy/devices.json:
+  {"repo": "~/code/shepherdr-fork", "branch": "ben-installed", "devices": [{"name": "abl10", "ssh": "user@host"}]}
+State ~/.config/shepherdr-deploy/state.json. Each commit is exported (git archive, web app built) to
+~/.local/share/shepherdr-src/<commit>/ and sent there on each device as one tar in one ssh call, then
+installed with bin/ben-install --replace-changed. Layouts changed by the app on any machine are
+committed back first. Problems go to the Inbox.
+"""
+import base64
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+HOME = os.path.expanduser("~")
+CONF = os.path.join(HOME, ".config", "shepherdr-deploy")
+SRC = os.path.join(HOME, ".local", "share", "shepherdr-src")
+APP = ".config/herdr-app"
+QUIET = 20
+KEEP = 3
+
+# Layouts kept in sync: name under layouts/ -> path in the fork.
+LAYOUTS = {"shepherdr.json": "layouts/shepherdr.json",
+           "shepherdr-here.json": "ben/layouts/shepherdr-here.json",
+           "ranger-board.json": "ben/layouts/ranger-board.json"}
+
+# Installed paths never compared: per machine, per platform, or written by the app.
+SKIP = (f"{APP}/data/", f"{APP}/.shepherdr-backup/", f"{APP}/.shepherdr-stage/", f"{APP}/keys.json",
+        f"{APP}/layouts/", ".config/systemd/", "Library/", ".herdr/", ".claude/", ".codex/")
+
+# Never run as a check: its init() pushes settings to other machines.
+NO_CHECK = {"shepherdr-settings"}
+
+# Runs on each machine (python3 -c), given one JSON line on stdin, then for "install" a tar.gz.
+REMOTE = r'''
+import base64, hashlib, json, os, shutil, subprocess, sys, tarfile, time
+H = os.path.expanduser("~")
+SRC = os.path.join(H, ".local", "share", "shepherdr-src")
+APP = os.path.join(H, ".config", "herdr-app")
+x = json.loads(sys.stdin.buffer.readline())
+out = {}
+
+def mark(p):
+    if os.path.islink(p):
+        return "link:" + os.readlink(p).replace(H, "~", 1)
+    try:
+        with open(p, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+def tail(p):
+    return ((p.stdout or "") + (p.stderr or "")).strip().splitlines()[-12:]
+
+if x["op"] == "install":
+    d = os.path.join(SRC, x["commit"])
+    if not x.get("here"):
+        part = d + ".part"
+        shutil.rmtree(part, ignore_errors=True)
+        os.makedirs(part)
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as t:
+            t.extractall(part)
+        shutil.rmtree(d, ignore_errors=True)
+        os.rename(part, d)
+    p = subprocess.run([sys.executable, os.path.join(d, "bin", "ben-install"), "--replace-changed", "--no-build", "--helpers"],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    out["install"] = {"code": p.returncode, "tail": tail(p)}
+    if p.returncode == 0:
+        p = subprocess.run([sys.executable, os.path.join(APP, "bin", "shepherdr"), "doctor"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL)
+        out["doctor"] = {"code": p.returncode, "tail": tail(p)}
+        cur = os.path.join(SRC, "current")
+        tmp = cur + ".new"
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+        os.symlink(d, tmp)
+        os.replace(tmp, cur)
+    olds = sorted((e for e in os.listdir(SRC) if len(e) == 40 and os.path.isdir(os.path.join(SRC, e)) and e != x["commit"]),
+                  key=lambda e: os.path.getmtime(os.path.join(SRC, e)), reverse=True)
+    for e in olds[x["keep"] - 1:]:
+        shutil.rmtree(os.path.join(SRC, e), ignore_errors=True)
+lay = {}
+for n in x["layouts"]:
+    p = os.path.join(APP, "layouts", n)
+    try:
+        with open(p, "rb") as f:
+            lay[n] = {"text": base64.b64encode(f.read()).decode(), "mtime": os.path.getmtime(p)}
+    except OSError:
+        pass
+out["layouts"] = lay
+out["marks"] = {rel: mark(os.path.join(H, rel)) for rel in x.get("paths", [])}
+try:
+    with open(os.path.join(APP, "data", "shepherdr", "installed.json")) as f:
+        out["source"] = json.load(f).get("source")
+except (OSError, ValueError):
+    out["source"] = None
+print(json.dumps(out))
+'''
+
+
+class Fail(Exception):
+    pass
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def config():
+    c = load(os.path.join(CONF, "devices.json"), None)
+    if c is None:
+        raise Fail(f"no {CONF}/devices.json")
+    c["repo"] = os.path.expanduser(c.get("repo", "~/code/shepherdr-fork"))
+    c.setdefault("branch", "ben-installed")
+    c.setdefault("devices", [])
+    return c
+
+
+def git(repo, *args, input=None, env=None, check=True):
+    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, input=input, env=env)
+    if check and p.returncode != 0:
+        raise Fail(f"git {' '.join(args[:3])} failed: {p.stderr.decode().strip()[-300:]}")
+    return p.stdout.decode().strip()
+
+
+def tip(c):
+    return git(c["repo"], "rev-parse", f"refs/heads/{c['branch']}")
+
+
+def card(st, key, title, body):
+    """One Inbox card per problem (key), until it clears."""
+    if st.setdefault("cards", {}).get(key) == body:
+        return
+    st["cards"][key] = body
+    say(f"card: {title}\n{body}")
+    subprocess.run(["herdr-inbox", "post", "--kind", "answer", "--title", title, "--body", body],
+                   capture_output=True, stdin=subprocess.DEVNULL)
+
+
+def clear(st, key):
+    st.setdefault("cards", {}).pop(key, None)
+
+
+# ---- layouts -----------------------------------------------------------------------------------
+
+_inst = []
+
+
+def installer(src):
+    """bin/shepherdr from a checkout, as a module (its layout rules)."""
+    if not _inst:
+        loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(src, "bin", "shepherdr"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _inst.append(mod)
+    return _inst[0]
+
+
+def norm(src, b):
+    return hashlib.sha256(installer(src).layout_bytes(b)).hexdigest() if b is not None else None
+
+
+def with_live(src, text, live_from):
+    """text with the live blocks (shown terminal, opened artifact) taken from live_from."""
+    blocks = installer(src).LIVE_BLOCKS
+    live = {}
+
+    def walk(n, grab):
+        if isinstance(n, dict):
+            if n.get("id") in blocks:
+                if grab:
+                    live[n["id"]] = n.get("content")
+                elif n["id"] in live:
+                    n["content"] = live[n["id"]]
+            for v in n.values():
+                walk(v, grab)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v, grab)
+    walk(json.loads(live_from), True)
+    tree = json.loads(text)
+    walk(tree, False)
+    return json.dumps(tree, indent=2).encode()
+
+
+def worktree_of(repo, branch):
+    cur = None
+    for line in git(repo, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            cur = line[9:]
+        elif line == f"branch refs/heads/{branch}":
+            return cur
+    return None
+
+
+def commit_file(c, path, data, message):
+    """Commits one file on the branch: in its checkout when it has one, else without one."""
+    repo, branch = c["repo"], c["branch"]
+    wt = worktree_of(repo, branch)
+    if wt:
+        if git(wt, "status", "--porcelain", "--", path):
+            raise Fail(f"{path} has uncommitted changes in {wt}")
+        with open(os.path.join(wt, path), "wb") as f:
+            f.write(data)
+        git(wt, "add", "--", path)
+        git(wt, "commit", "-q", "-m", message, "--only", "--", path)
+        return
+    old = tip(c)
+    blob = git(repo, "hash-object", "-w", "--stdin", input=data)
+    with tempfile.NamedTemporaryFile() as idx:
+        env = {**os.environ, "GIT_INDEX_FILE": idx.name}
+        git(repo, "read-tree", old, env=env)
+        git(repo, "update-index", "--cacheinfo", f"100644,{blob},{path}", env=env)
+        tree = git(repo, "write-tree", env=env)
+    new = git(repo, "commit-tree", tree, "-p", old, "-m", message)
+    git(repo, "update-ref", f"refs/heads/{branch}", new, old)
+
+
+def layouts_back(c, st, looks, src):
+    """A layout changed on a machine since it was last seen or sent goes into the fork. Two machines
+    that changed one layout differently: the newer file wins, the other is kept under conflicts/."""
+    made = []
+    head = tip(c)
+    for name, path in LAYOUTS.items():
+        fork = subprocess.run(["git", "-C", c["repo"], "show", f"{head}:{path}"], capture_output=True).stdout or None
+        if fork is None:
+            continue
+        want = norm(src, fork)
+        movers = []
+        for m, look in looks.items():
+            got = look["layouts"].get(name)
+            if not got:
+                continue
+            text = base64.b64decode(got["text"])
+            n = norm(src, text)
+            seen = st.setdefault("machines", {}).setdefault(m, {}).setdefault("layouts", {}).get(name)
+            if n != want and n != seen:
+                movers.append((got["mtime"], m, text, n))
+        if not movers:
+            continue
+        movers.sort()
+        _, winner, text, n = movers[-1]
+        lost = [x for x in movers[:-1] if x[3] != n]
+        if lost:
+            keep = os.path.join(CONF, "conflicts", time.strftime("%Y%m%d-%H%M%S"))
+            os.makedirs(keep, exist_ok=True)
+            for _, m, t, _ in lost:
+                with open(os.path.join(keep, f"{m}-{name}"), "wb") as f:
+                    f.write(t)
+            card(st, f"conflict:{name}", f"Layout {name} changed on two machines",
+                 f"{winner}'s newer copy went into the fork. The other ({', '.join(m for _, m, _, _ in lost)}) is saved in {keep}.")
+        try:
+            commit_file(c, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
+        except Fail as e:
+            card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", str(e))
+            continue
+        clear(st, f"layout:{name}")
+        made.append(f"{name} from {winner}")
+    for m, look in looks.items():
+        for name, got in look["layouts"].items():
+            st["machines"].setdefault(m, {}).setdefault("layouts", {})[name] = norm(src, base64.b64decode(got["text"]))
+    return made
+
+
+# ---- one commit, ready to send -----------------------------------------------------------------
+
+def mark(p, root):
+    if os.path.islink(p):
+        return "link:" + os.readlink(p).replace(root, "~", 1)
+    with open(p, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def bun():
+    for p in (shutil.which("bun"), os.path.join(HOME, ".bun", "bin", "bun")):
+        if p and os.path.isfile(p):
+            return p
+    raise Fail("Bun isn't installed here, so the web app can't be built")
+
+
+def prepare(c, commit):
+    """Exports the commit, builds its web app, installs it into a scratch root and checks the
+    changed mods load. -> (source folder, {installed path: mark})."""
+    d = os.path.join(SRC, commit)
+    if not os.path.isfile(os.path.join(d, ".shepherdr-ready")):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        arc = subprocess.run(["git", "-C", c["repo"], "archive", "--format=tar", commit], capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(arc)) as t:
+            t.extractall(d)
+        for argv in ([bun(), "install", "--frozen-lockfile"], [bun(), "run", "build"]):
+            p = subprocess.run(argv, cwd=d, capture_output=True, text=True)
+            if p.returncode != 0:
+                raise Fail(f"`bun {' '.join(argv[1:])}` failed for {commit[:8]}:\n" + "\n".join((p.stderr or p.stdout).strip().splitlines()[-6:]))
+        shutil.rmtree(os.path.join(d, "node_modules"), ignore_errors=True)
+        open(os.path.join(d, ".shepherdr-ready"), "w").close()
+    root = tempfile.mkdtemp(prefix="shepherdr-deploy-")
+    try:
+        os.makedirs(os.path.join(root, APP))
+        p = subprocess.run([sys.executable, os.path.join(d, "bin", "ben-install"), "--root", root, "--no-build", "--helpers"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if p.returncode != 0:
+            raise Fail(f"a scratch install of {commit[:8]} failed:\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
+        want = {}
+        for top, dirs, files in os.walk(root):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
+            for n in files + [x for x in dirs if os.path.islink(os.path.join(top, x))]:
+                p = os.path.join(top, n)
+                rel = os.path.relpath(p, root)
+                if not rel.startswith(SKIP) and not n.endswith(".pyc"):
+                    want[rel] = mark(p, root)
+        mods = sorted({rel.split("/")[3] for rel in want if rel.startswith(f"{APP}/mods/")})
+        changed = [m for m in mods if m not in NO_CHECK and any(
+            live_mark(rel) != want[rel] for rel in want if rel.startswith(f"{APP}/mods/{m}/"))]
+        for m in changed:
+            p = subprocess.run(["herdr-app", "check", os.path.join(root, APP, "mods", m)], capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL, timeout=120)
+            if p.returncode != 0:
+                raise Fail(f"mod {m} at {commit[:8]} fails `herdr-app check`:\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
+        return d, want
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def live_mark(rel):
+    p = os.path.join(HOME, rel)
+    if not os.path.lexists(p):
+        return None
+    return mark(p, HOME)
+
+
+def pack(d):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        t.add(d, arcname=".", filter=lambda i: None if "/node_modules" in i.name or i.name.endswith("/.shepherdr-ready") else i)
+    return buf.getvalue()
+
+
+# ---- machines ----------------------------------------------------------------------------------
+
+def call(ssh, payload, data=b"", timeout=600):
+    """REMOTE on a machine (ssh None: here). -> its JSON answer."""
+    body = json.dumps(payload).encode() + b"\n" + data
+    if ssh:
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", ssh, "python3 -c " + shlex.quote(REMOTE)]
+    else:
+        argv = [sys.executable, "-c", REMOTE]
+    try:
+        p = subprocess.run(argv, input=body, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Fail("timed out")
+    if p.returncode != 0:
+        raise Fail((p.stderr or p.stdout).decode().strip()[-400:] or f"exit {p.returncode}")
+    return json.loads(p.stdout.decode().strip().splitlines()[-1])
+
+
+def online(ssh):
+    if not ssh:
+        return True
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh, "true"],
+                          capture_output=True, stdin=subprocess.DEVNULL).returncode == 0
+
+
+def machines(c):
+    return [("server", None)] + [(d["name"], d["ssh"]) for d in c["devices"]]
+
+
+def differ(want, marks):
+    return sorted(rel for rel, m in want.items() if marks.get(rel) != m)
+
+
+def install_on(name, ssh, commit, d, want, st, blob):
+    payload = {"op": "install", "commit": commit, "keep": KEEP, "layouts": list(LAYOUTS), "paths": sorted(want),
+               "here": ssh is None}
+    res = call(ssh, payload, blob if ssh else b"")
+    me = st["machines"].setdefault(name, {})
+    if res["install"]["code"] != 0:
+        raise Fail("install failed:\n" + "\n".join(res["install"]["tail"]))
+    bad = differ(want, res["marks"])
+    doctor = res.get("doctor", {})
+    if doctor.get("code"):
+        raise Fail("installed, but `shepherdr doctor` failed:\n" + "\n".join(doctor["tail"]))
+    if bad:
+        raise Fail(f"installed, but {len(bad)} file(s) differ from the server's:\n" + "\n".join(bad[:30]))
+    me.update({"commit": commit, "at": int(time.time()), "source": res.get("source"), "marks": want})
+    for n, got in res["layouts"].items():
+        me.setdefault("layouts", {})[n] = norm(d, base64.b64decode(got["text"]))
+    return res
+
+
+def drift_here(want, st):
+    """Server files changed in the live folder, not through the fork: different from both what was
+    last installed here (or, before the first deploy, the install record) and this commit."""
+    sent = st["machines"].get("server", {}).get("marks")
+    if sent is None:
+        rec = load(os.path.join(HOME, APP, "data", "shepherdr", "installed.json"), {}).get("files", {})
+        sent = {rel: rec[rel] for rel in want if rel in rec}
+    out = []
+    for rel, m in want.items():
+        now = live_mark(rel)
+        if now is not None and now != m and rel in sent and now != sent[rel]:
+            out.append(rel)
+    return sorted(out)
+
+
+def run(c, st, wait):
+    if wait:
+        quiet(c)
+    for _ in range(3):
+        head = tip(c)
+        looks = {}
+        for name, ssh in machines(c):
+            me = st.setdefault("machines", {}).setdefault(name, {})
+            if not online(ssh):
+                me["online"] = False
+                continue
+            me["online"] = True
+            try:
+                looks[name] = call(ssh, {"op": "look", "layouts": list(LAYOUTS)}, timeout=60)
+            except Fail as e:
+                card(st, f"look:{name}", f"Couldn't read {name}", str(e))
+        src = os.path.join(SRC, "current") if os.path.isdir(os.path.join(SRC, "current")) else c["repo"]
+        made = layouts_back(c, st, looks, src)
+        for m in made:
+            say(f"layout into the fork: {m}")
+        head = tip(c)
+        behind = [(n, s) for n, s in machines(c) if n in looks and st["machines"][n].get("commit") != head]
+        if not behind:
+            return 0
+        try:
+            d, want = prepare(c, head)
+            clear(st, "prepare")
+        except (Fail, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            card(st, "prepare", f"Shepherdr {head[:8]} wasn't deployed", str(e))
+            return 1
+        if any(n == "server" for n, _ in behind):
+            drift = drift_here(want, st)
+            if drift:
+                card(st, "drift", "Server app has changes that aren't in the fork",
+                     "Nothing was deployed. These live files differ from both the last deploy and the fork:\n"
+                     + "\n".join(drift[:40]) + "\nCommit them to the fork (or delete them), then run `shepherdr-deploy now`.")
+                return 1
+            clear(st, "drift")
+        blob = None
+        for name, ssh in behind:
+            if ssh and blob is None:
+                blob = pack(d)
+            try:
+                install_on(name, ssh, head, d, want, st, blob)
+                clear(st, f"install:{name}")
+                say(f"{name}: {head[:8]} installed and checked")
+            except Fail as e:
+                card(st, f"install:{name}", f"Shepherdr {head[:8]} on {name} needs a look", str(e))
+                if name == "server":
+                    return 1
+            save(os.path.join(CONF, "state.json"), st)
+        if tip(c) == head:
+            return 0
+    return 0
+
+
+def quiet(c):
+    """Waits until the branch has been still for QUIET seconds, so a burst of commits ships once."""
+    common = git(c["repo"], "rev-parse", "--path-format=absolute", "--git-common-dir")
+    refs = [os.path.join(common, "refs", "heads", c["branch"]), os.path.join(common, "packed-refs")]
+    while True:
+        age = time.time() - max((os.path.getmtime(p) for p in refs if os.path.exists(p)), default=0)
+        if age >= QUIET:
+            return
+        time.sleep(QUIET - age + 0.5)
+
+
+def status(c, st, check):
+    head = tip(c)
+    say(f"branch {c['branch']} at {head[:8]}")
+    want = None
+    if check:
+        _, want = prepare(c, head)
+    bad = 0
+    for name, ssh in machines(c):
+        me = st.get("machines", {}).get(name, {})
+        at = me.get("commit")
+        line = f"  {name:8} {at[:8] if at else 'never':9} {'current' if at == head else 'behind'}"
+        if check:
+            if not online(ssh):
+                line += ", offline"
+            else:
+                res = call(ssh, {"op": "look", "layouts": list(LAYOUTS), "paths": sorted(want)}, timeout=120)
+                diff = differ(want, res["marks"])
+                bad += len(diff)
+                line += f", {len(diff)} file(s) differ from {head[:8]}" + "".join(f"\n      {r}" for r in diff[:20])
+        elif me.get("online") is False:
+            line += ", offline at the last try"
+        say(line)
+    return 1 if bad else 0
+
+
+UNITS = {
+    "shepherdr-deploy.service": """[Unit]
+Description=Ship the Shepherdr fork to this server and every listed device
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/shepherdr-deploy run
+""",
+    "shepherdr-deploy.path": """[Unit]
+Description=Deploy when the Shepherdr fork's installed branch moves
+
+[Path]
+PathChanged={refs}
+PathChanged={packed}
+Unit=shepherdr-deploy.service
+
+[Install]
+WantedBy=default.target
+""",
+    "shepherdr-deploy.timer": """[Unit]
+Description=Catch up devices that were offline
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+Unit=shepherdr-deploy.service
+
+[Install]
+WantedBy=timers.target
+""",
+}
+
+
+def setup(c):
+    common = git(c["repo"], "rev-parse", "--path-format=absolute", "--git-common-dir")
+    d = os.path.join(HOME, ".config", "systemd", "user")
+    os.makedirs(d, exist_ok=True)
+    for n, text in UNITS.items():
+        with open(os.path.join(d, n), "w") as f:
+            f.write(text.format(refs=os.path.join(common, "refs", "heads", c["branch"]), packed=os.path.join(common, "packed-refs")))
+    link = os.path.join(HOME, ".local", "bin", "shepherdr-deploy")
+    if os.path.lexists(link):
+        os.remove(link)
+    os.symlink(os.path.join(SRC, "current", "ben", "deploy", "shepherdr-deploy"), link)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "shepherdr-deploy.path", "shepherdr-deploy.timer"], check=True)
+    say(f"units in {d}; {link} runs the installed copy")
+    return 0
+
+
+def main(argv):
+    cmd = argv[0] if argv else "status"
+    if cmd in ("-h", "--help", "help") or cmd not in ("run", "now", "status", "check", "setup"):
+        say(__doc__)
+        return 0 if cmd in ("-h", "--help", "help") else 2
+    c = config()
+    if cmd == "setup":
+        return setup(c)
+    path = os.path.join(CONF, "state.json")
+    if cmd in ("status", "check"):
+        return status(c, load(path, {}), cmd == "check")
+    os.makedirs(CONF, exist_ok=True)
+    with open(os.path.join(CONF, "lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            say("another run is going; it ships the newest commit")
+            return 0
+        st = load(path, {})
+        try:
+            return run(c, st, cmd == "run")
+        except Fail as e:
+            card(st, "run", "shepherdr-deploy stopped", str(e))
+            return 1
+        finally:
+            save(path, st)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Fail as e:
+        print(f"shepherdr-deploy: {e}", file=sys.stderr)
+        sys.exit(1)
