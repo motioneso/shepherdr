@@ -166,6 +166,41 @@ class Layouts(unittest.TestCase):
         self.assertEqual(self.commits(), 1 + deploy.LOOP_MAX)
         self.assertIn("loop:shepherdr-here.json", self.cards)
 
+    def test_a_half_written_copy_is_skipped_and_holds_the_install(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
+        half = layout("inbox")[:40]
+        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(half, time.time())}, ROOT), ([], ["shepherdr-here.json"]))
+        self.assertEqual(self.commits(), 1, "a half-written layout went into the fork")
+        self.assertEqual(self.cards, [])
+        made, stuck = deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT)
+        self.assertEqual((made, stuck), (["shepherdr-here.json from m"], []))
+
+    def test_a_stuck_conflict_saves_its_copies_once(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks")), "b": look(layout("tasks"))}, ROOT)
+        with open(os.path.join(self.repo, PATH), "ab") as f:
+            f.write(b"\n")
+        now = time.time()
+        both = {"a": look(layout("older"), now - 60), "b": look(layout("newer"), now)}
+        for _ in range(2):
+            self.assertEqual(deploy.layouts_back(self.c, st, both, ROOT), ([], ["shepherdr-here.json"]))
+        self.assertFalse(os.path.exists(os.path.join(deploy.CONF, "conflicts")), "a retry saved the copies again")
+        self.assertEqual(self.cards, ["layout:shepherdr-here.json"] * 2)
+
+    def test_a_failed_commit_leaves_the_checkout_clean(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"))}, ROOT)
+        hook = os.path.join(self.repo, ".git", "hooks", "pre-commit")
+        with open(hook, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(hook, 0o755)
+        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT), ([], ["shepherdr-here.json"]))
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=self.repo), "", "a failed commit left the layout changed")
+        os.remove(hook)
+        made, _ = deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT)
+        self.assertEqual(made, ["shepherdr-here.json from m"])
+
     def test_commit_without_a_checkout(self):
         bare = os.path.join(self.dir, "bare.git")
         sh("git", "clone", "-q", "--bare", self.repo, bare, cwd=self.dir)

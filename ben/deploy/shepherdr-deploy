@@ -231,8 +231,15 @@ def commit_file(c, head, path, data, message):
             raise Fail(f"{branch} moved while {path} was being read; the next run looks again")
         with open(os.path.join(wt, path), "wb") as f:
             f.write(data)
-        git(wt, "add", "--", path)
-        git(wt, "commit", "-q", "-m", message, "--only", "--", path)
+        try:
+            git(wt, "add", "--", path)
+            git(wt, "commit", "-q", "-m", message, "--only", "--", path)
+        except (Fail, subprocess.SubprocessError):
+
+            # A dirty path would block every later run.
+            git(wt, "reset", "-q", "HEAD", "--", path)
+            git(wt, "checkout", "--", path)
+            raise
         return
     blob = git(repo, "hash-object", "-w", "--stdin", input=data)
     with tempfile.NamedTemporaryFile() as idx:
@@ -251,10 +258,13 @@ def layouts_back(c, st, looks, src):
     - Sides: each machine that changed it, and the fork when it changed since those machines got
       it. The newest wins; each other side is saved under conflicts/ with one card.
     - Committed LOOP_MAX times within an hour: it keeps changing (the app rewriting it its own way
-      on each machine), so it is saved under conflicts/ and left out until the hour passes.
+      on each machine), so the change is saved under conflicts/ and dropped; the next install puts
+      the fork's copy back. Changes go in again once the hour passes.
+    - A copy that isn't JSON (read mid-write) is skipped, stays unseen and holds this run's install.
     - stuck: a layout whose change couldn't go into the fork. It stays unseen, so the next run
-      tries again, and nothing installs meanwhile (an install would overwrite it)."""
-    made, stuck = [], []
+      tries again, and nothing installs meanwhile (an install would overwrite it). Conflict copies
+      and cards wait for the commit, so a retry makes no new ones."""
+    made, stuck, bad = [], [], set()
     head = tip(c)
     ms = st.setdefault("machines", {})
     now = time.time()
@@ -269,6 +279,13 @@ def layouts_back(c, st, looks, src):
             if not got:
                 continue
             text = base64.b64decode(got["text"])
+            try:
+                json.loads(text)
+            except ValueError:
+                bad.add((m, name))
+                if name not in stuck:
+                    stuck.append(name)
+                continue
             n = norm(src, text)
             seen = ms.setdefault(m, {}).setdefault("layouts", {}).get(name)
             if seen is not None and n != want and n != seen:
@@ -284,6 +301,17 @@ def layouts_back(c, st, looks, src):
         st["layout_commits"][name] = recent
         looping = winner != "fork" and len(recent) >= LOOP_MAX
         lost = sides if looping else [x for x in sides[:-1] if x[3] != n]
+        if not looping and winner != "fork":
+            try:
+                commit_file(c, head, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
+            except (Fail, ValueError) as e:
+                card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", f"{e}\nNothing installs until it can.")
+                stuck.append(name)
+                continue
+            head = tip(c)
+            recent.append(now)
+            clear(st, f"layout:{name}")
+            made.append(f"{name} from {winner}")
         if lost:
             keep = os.path.join(CONF, "conflicts", time.strftime("%Y%m%d-%H%M%S"))
             os.makedirs(keep, exist_ok=True)
@@ -293,26 +321,14 @@ def layouts_back(c, st, looks, src):
             others = ", ".join(m for _, m, _, _ in lost)
             if looping:
                 card(st, f"loop:{name}", f"Layout {name} keeps changing",
-                     f"It went into the fork {len(recent)} times in the last hour, so the fork's copy stays for now. "
-                     f"The changed copies ({others}) are saved in {keep}.")
+                     f"It went into the fork {len(recent)} times in the last hour, so these changes were dropped and "
+                     f"the fork's copy goes back out. The changed copies ({others}) are saved in {keep}.")
             else:
                 card(st, f"conflict:{name}", f"Layout {name} changed in two places",
                      f"{winner}'s newer copy won. The other ({others}) is saved in {keep}.")
-        if looping or winner == "fork":
-            continue
-        try:
-            commit_file(c, head, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
-        except (Fail, ValueError) as e:
-            card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", f"{e}\nNothing installs until it can.")
-            stuck.append(name)
-            continue
-        head = tip(c)
-        recent.append(now)
-        clear(st, f"layout:{name}")
-        made.append(f"{name} from {winner}")
     for m, look in looks.items():
         for name, got in look["layouts"].items():
-            if name not in stuck:
+            if name not in stuck and (m, name) not in bad:
                 ms.setdefault(m, {}).setdefault("layouts", {})[name] = norm(src, base64.b64decode(got["text"]))
     return made, stuck
 
@@ -637,7 +653,7 @@ def main(argv):
             if code == 0:
                 clear(st, "run")
             return code
-        except (Fail, OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as e:
+        except (Fail, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError) as e:
             card(st, "run", "shepherdr-deploy stopped", f"{type(e).__name__}: {e}")
             return 1
         finally:
