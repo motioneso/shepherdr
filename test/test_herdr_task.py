@@ -1523,6 +1523,28 @@ class OldRecords(unittest.TestCase):
         self.assertEqual(d["everywhere"]["events"], ["needs-you"])
 
 
+class GeminiStartMessage(unittest.TestCase):
+    def setUp(self):
+        import herdr_task.launch as launch
+        self.launch = launch
+
+    def test_agy_brief_follows_dash_i(self):
+        cmd = self.launch.with_message(["agy", "--model", "m", "--effort", "high"], "do it")
+        self.assertEqual(cmd[-2:], ["-i", "do it"])
+        self.assertEqual(cmd.count("-i"), 1)
+
+    def test_saved_command_with_dash_i_is_not_doubled(self):
+        cmd = self.launch.with_message(["agy", "--model", "m", "-i"], "do it")
+        self.assertEqual(cmd, ["agy", "--model", "m", "-i", "do it"])
+
+    def test_other_agents_keep_bare_brief(self):
+        self.assertEqual(self.launch.with_message(["claude", "--model", "m"], "do it"),
+                         ["claude", "--model", "m", "do it"])
+
+    def test_agy_has_no_resume_so_it_restarts_with_dash_i(self):
+        self.assertIsNone(self.launch.resume_argv(["agy"], "sess"))
+
+
 class AssistantPane(unittest.TestCase):
     """coordinator_in() counts a Coordinator only while its agent runs in the pane."""
 

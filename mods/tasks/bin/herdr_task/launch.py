@@ -158,6 +158,14 @@ def resume_argv(argv, session):
     return None
 
 
+def with_message(cmd, message):
+    """cmd with the starting message added. agy reads one only after -i; a saved command that
+    already ends in -i keeps its single flag."""
+    if agent_key(cmd) == "agy" and cmd[-1] not in ("-i", "--prompt-interactive"):
+        return cmd + ["-i", message]
+    return cmd + [message]
+
+
 def in_shell(argv):
     """Runs the agent in the person's interactive shell, as Herdr does: their functions and
     aliases apply (claude() adding flags), and the shell stays when the agent exits."""
@@ -433,7 +441,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     if not role:
         cmd = own_argv(cmd)
     if message:
-        cmd = cmd + [message]
+        cmd = with_message(cmd, message)
     labels = ["--label", f"herdr.task={key}", "--label", f"herdr.task.space={bare(space)}",
               "--label", f"herdr.agent={agent_key(argv)}"]
     ctab = coordinator_tab(parent)
