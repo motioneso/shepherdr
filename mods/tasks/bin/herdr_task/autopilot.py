@@ -266,7 +266,8 @@ def message(space, a, reasons):
     why = reasons[0] + (f" (also: {', '.join(reasons[1:])})" if len(reasons) > 1 else "")
     body = (f"Autopilot wake: {why}, {when(now())}.\n"
             "You are on Autopilot in this space. Read the heartbeat and your saved progress below, look at the tasks "
-            "(herdr-task list --json), choose the most useful work the heartbeat permits, act (start tasks, follow up "
+            "(herdr-task list --json; To do tasks are listed in the order the person set, so start them in that order "
+            "unless the heartbeat says otherwise), choose the most useful work the heartbeat permits, act (start tasks, follow up "
             "on them), evaluate what the evidence shows, then save progress and your next step with "
             "herdr-task progress \"...\". When the heartbeat's stopping goal is met and proven: "
             "herdr-task complete \"evidence\" (this turns Autopilot off). Nothing useful to do: save progress saying so, "
