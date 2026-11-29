@@ -237,8 +237,8 @@ def commit_file(c, head, path, data, message):
         except (Fail, subprocess.SubprocessError):
 
             # A dirty path would block every later run.
-            git(wt, "reset", "-q", "HEAD", "--", path)
-            git(wt, "checkout", "--", path)
+            git(wt, "reset", "-q", "HEAD", "--", path, check=False)
+            git(wt, "checkout", "--", path, check=False)
             raise
         return
     blob = git(repo, "hash-object", "-w", "--stdin", input=data)
@@ -261,6 +261,7 @@ def layouts_back(c, st, looks, src):
       on each machine), so the change is saved under conflicts/ and dropped; the next install puts
       the fork's copy back. Changes go in again once the hour passes.
     - A copy that isn't JSON (read mid-write) is skipped, stays unseen and holds this run's install.
+      Still not JSON on the next run: a card.
     - stuck: a layout whose change couldn't go into the fork. It stays unseen, so the next run
       tries again, and nothing installs meanwhile (an install would overwrite it). Conflict copies
       and cards wait for the commit, so a retry makes no new ones."""
@@ -279,13 +280,20 @@ def layouts_back(c, st, looks, src):
             if not got:
                 continue
             text = base64.b64decode(got["text"])
+            runs = st.setdefault("bad_layouts", {})
             try:
                 json.loads(text)
             except ValueError:
                 bad.add((m, name))
                 if name not in stuck:
                     stuck.append(name)
+                runs[f"{m}:{name}"] = runs.get(f"{m}:{name}", 0) + 1
+                if runs[f"{m}:{name}"] >= 2:
+                    card(st, f"bad:{m}:{name}", f"Layout {name} on {m} isn't valid",
+                         "It wasn't valid JSON on two runs in a row. Nothing installs until it's fixed or removed.")
                 continue
+            if runs.pop(f"{m}:{name}", None):
+                clear(st, f"bad:{m}:{name}")
             n = norm(src, text)
             seen = ms.setdefault(m, {}).setdefault("layouts", {}).get(name)
             if seen is not None and n != want and n != seen:

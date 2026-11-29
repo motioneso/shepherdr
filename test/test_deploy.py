@@ -172,9 +172,12 @@ class Layouts(unittest.TestCase):
         half = layout("inbox")[:40]
         self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(half, time.time())}, ROOT), ([], ["shepherdr-here.json"]))
         self.assertEqual(self.commits(), 1, "a half-written layout went into the fork")
-        self.assertEqual(self.cards, [])
+        self.assertEqual(self.cards, [], "one half-written read is no problem yet")
+        deploy.layouts_back(self.c, st, {"m": look(half, time.time())}, ROOT)
+        self.assertEqual(self.cards, ["bad:m:shepherdr-here.json"])
         made, stuck = deploy.layouts_back(self.c, st, {"m": look(layout("inbox"))}, ROOT)
         self.assertEqual((made, stuck), (["shepherdr-here.json from m"], []))
+        self.assertNotIn("bad:m:shepherdr-here.json", st["cards"])
 
     def test_a_stuck_conflict_saves_its_copies_once(self):
         st = {}
