@@ -207,6 +207,7 @@ export default class Chat extends View {
     this.heights = new Map();
     // When each row's height was first measured: kept measuring a few seconds after (measurer).
     this.measuredAt = new Map();
+    this.fullH = new Map();
     this.heightsFor = 0;
     // Bumped whenever the heights are forgotten: the measuring boxes get new ids with it, so
     // each reports its size again. A box that kept its id reports only a change, and a row
@@ -2710,7 +2711,7 @@ export default class Chat extends View {
     if (!x.bar) return el;
     // The message's last row: the same actions drawn just below it, in the band row's place,
     // while the pointer is on the message (its row isn't clipped: see the list).
-    return div().relative().w_full().child(el)
+    return div().relative().w_full().when(pre !== "m-" && this.fullH.has(x.id), (d) => d.h(this.fullH.get(x.id))).child(el)
       .child(div().absolute().inset_0().opacity(keep ? 1 : 0).hover((s) => s.opacity(1)).child(this.bar(x.bar, t, -box.top - box.h, true)));
   }
 
@@ -3824,7 +3825,11 @@ export default class Chat extends View {
     const keys = rows.map((x) => this.key(x));
     // Every size a real number of pixels: one NaN, zero or runaway height leaves the list blank.
     const sizes = rows.map((x, i) => {
-      const h = this.heights.get(keys[i]) ?? this.guess(x);
+      let h = this.heights.get(keys[i]) ?? this.guess(x);
+      // Plain replies are measured a little short: they get room for it.
+      if (x.kind === "agent" && !x.clip) h += 18 + (h > 250 ? Math.round((h - 250) * 0.12) : 0);
+      // The row's drawn height: its hover actions sit at this row's foot, over the band row's.
+      if (Number.isFinite(h) && h > 0) this.fullH.set(x.id, Math.min(h, 40000));
       return Number.isFinite(h) && h > 0 ? Math.min(h, 40000) : 60;
     });
     this.follow_bottom(rows);
