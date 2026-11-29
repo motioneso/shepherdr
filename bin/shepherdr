@@ -27,7 +27,8 @@ What goes where (each under --root, default your home):
 
 Never overwritten: a mod, layout or lib file that isn't ours (it refuses, naming each; --adopt backs
 them up and takes them over), a key you set (unless you say yes), a file you changed since the last
-install (the new copy goes beside it as <file>.new). Everything it replaces goes to
+install (the new copy goes beside it as <file>.new; --replace-changed backs it up and replaces
+it). Everything it replaces goes to
 .config/herdr-app/.shepherdr-backup/<time>/ first; uninstall puts it back. What it installed is
 recorded in .config/herdr-app/data/shepherdr/installed.json (a sha256 per file), so running it again
 changes only what changed. While it replaces a helper or template, .herdr/sync-hold keeps
@@ -489,9 +490,10 @@ class Run:
         return dest
 
 
-def plan_files(r, rec, items, adopt):
+def plan_files(r, rec, items, adopt, replace=False):
     """For each source file: what to do. -> (actions, clashes). An action: (rel, how, data, mode)
-    with how one of new, update, same, adopt, keep (the person's; .new beside it)."""
+    with how one of new, update, same, adopt, keep (the person's; .new beside it). replace: a file
+    changed since the last install is adopted instead of kept (backed up, then replaced)."""
     files = (rec or {}).get("files", {})
     actions, clashes = [], []
     for group, rel, srcpath in items:
@@ -507,7 +509,7 @@ def plan_files(r, rec, items, adopt):
         elif rel in files and files[rel] == have:
             how = "update"
         elif rel in files or group == "template":
-            how = "keep"
+            how = "adopt" if replace else "keep"
         elif adopt:
             how = "adopt"
         else:
@@ -727,7 +729,7 @@ def cmd_install(a, update=False):
         r.notes.append(f"{r.p(APP)} didn't exist: made (a scratch root)")
     build_web(r, src, home, a)
     manifest, mods, items = source_items(src)
-    actions, clashes = plan_files(r, rec, items, a.adopt)
+    actions, clashes = plan_files(r, rec, items, a.adopt, getattr(a, "replace_changed", False))
     if clashes:
         shown = "\n  ".join(clashes[:40]) + (f"\n  ... and {len(clashes) - 40} more" if len(clashes) > 40 else "")
         raise Stop(f"these are someone else's (not installed by Shepherdr, and different):\n  {shown}\n"
@@ -1337,6 +1339,7 @@ def main(argv):
             c.add_argument("--dry-run", action="store_true", help="say what would change, change nothing")
         if name in ("install", "update"):
             c.add_argument("--adopt", action="store_true", help="files by these names that aren't Shepherdr's: back them up and take them over")
+            c.add_argument("--replace-changed", action="store_true", help="files changed since the last install: back them up and replace them (no <file>.new)")
             c.add_argument("--guard", action="store_true", help="also put the herdr-app guard on the PATH (refuses a window with another home)")
             c.add_argument("--keys", choices=["ask", "keep", "ours"], default="ask", help="a key you already use: ask (default; keep without a terminal), keep yours, or take ours")
             c.add_argument("--no-hooks", action="store_true", help="leave Claude Code's and Codex's settings alone")

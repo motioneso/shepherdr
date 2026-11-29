@@ -354,6 +354,51 @@ class Install(unittest.TestCase):
             shutil.rmtree(clone, ignore_errors=True)
             shutil.rmtree(root, ignore_errors=True)
 
+    def test_replace_changed_backs_up_and_replaces(self):
+        run("install", "--root", self.root, "--yes")
+        mine = self.p(APP, "mods/toasts/main.js")
+        shipped = open(mine).read()
+        with open(mine, "a") as f:
+            f.write("// drift\n")
+        up = run("install", "--root", self.root, "--yes", "--replace-changed").stdout
+        self.assertNotIn("keep", up)
+        self.assertEqual(open(mine).read(), shipped)
+        self.assertFalse(os.path.exists(mine + ".new"))
+        backups = [os.path.join(d, f) for d, _, fs in os.walk(self.p(APP, ".shepherdr-backup")) for f in fs
+                   if os.path.join(d, f).endswith("mods/toasts/main.js")]
+        self.assertTrue(any(open(b).read().endswith("// drift\n") for b in backups), backups)
+        rec = json.load(open(self.p(APP, "data/shepherdr/installed.json")))
+        self.assertIn(f"{APP}/mods/toasts/main.js", rec["files"])
+        again = run("install", "--root", self.root, "--yes").stdout
+        self.assertNotIn("keep", again, "the replaced file is recorded as Shepherdr's")
+
+    def test_ben_install_swaps_each_extra_mod_once(self):
+        ben = os.path.join(ROOT, "bin", "ben-install")
+        def go(*extra):
+            p = subprocess.run([sys.executable, ben, "--root", self.root, "--no-build", *extra], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            return p.stdout
+        go()
+        here = self.p(APP, "mods/tasks-here")
+        a = os.path.join(here, "main.js")
+        with open(a, "a") as f:
+            f.write("// drift\n")
+        with open(os.path.join(here, "mine.txt"), "w") as f:
+            f.write("left alone\n")
+        before = os.stat(here).st_ino
+        out = go()
+        self.assertIn(f"update: {a}", out)
+        self.assertNotEqual(os.stat(here).st_ino, before, "the folder was swapped, not edited in place")
+        self.assertEqual(open(a, "rb").read(), open(os.path.join(ROOT, "mods/tasks/main.js"), "rb").read())
+        self.assertEqual(open(os.path.join(here, "mine.txt")).read(), "left alone\n")
+        self.assertFalse(os.path.exists(self.p(APP, ".shepherdr-stage/ben-tasks-here")))
+        kept = [os.path.join(d, f) for d, _, fs in os.walk(self.p(APP, ".shepherdr-backup")) for f in fs
+                if os.path.join(d, f).endswith("-ben/mods/tasks-here/main.js")]
+        self.assertEqual(len(kept), 1, kept)
+        self.assertTrue(open(kept[0]).read().endswith("// drift\n"))
+        self.assertIn("0 extra change(s)", go(), "a second run changes nothing")
+
     def test_clash_refuses_then_adopt(self):
         own = self.p(APP, "mods/jump")
         os.makedirs(own)

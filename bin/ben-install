@@ -10,11 +10,17 @@ what that installer does not know about.
   - ben/bin/*       helper commands for ~/.local/bin, only with --helpers
   - --task-zip      mods/tasks/bin/herdr-task becomes one zipapp (#!/usr/bin/env python3 first line)
 
+Each extra mod changes in one folder swap (one reload), as the repo installer does; a file it
+replaces is backed up to .config/herdr-app/.shepherdr-backup/<time>-ben/ first.
+
   bin/ben-install --dry-run              show the plan, change nothing
   bin/ben-install --root DIR --dry-run   the same against a scratch folder
   bin/ben-install                        install under $HOME
 """
 import argparse
+import datetime
+import importlib.machinery
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -51,6 +57,64 @@ def put(src, dest, dry, log):
     shutil.copy2(src, dest)
 
 
+def exchange(a, b):
+    """The repo installer's one-step folder swap (bin/shepherdr exchange)."""
+    loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(HERE, "bin", "shepherdr"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    mod.exchange(a, b)
+
+
+def put_mod(want, dest, app, stamp, dry, log):
+    """Puts one mod's files (rel -> source path, or bytes) in place in one swap."""
+    def data(v):
+        if isinstance(v, bytes):
+            return v
+        with open(v, "rb") as f:
+            return f.read()
+    changed = []
+    for rel, v in sorted(want.items()):
+        d = os.path.join(dest, rel)
+        try:
+            with open(d, "rb") as f:
+                cur = f.read()
+        except OSError:
+            cur = None
+        if cur != data(v):
+            changed.append((rel, v, cur is not None))
+    for rel, _, had in changed:
+        log.append(("update" if had else "new", os.path.join(dest, rel)))
+    if dry or not changed:
+        return
+    name = os.path.basename(dest)
+    stage = os.path.join(app, ".shepherdr-stage", "ben-" + name)
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(os.path.dirname(stage), exist_ok=True)
+    if os.path.isdir(dest):
+        shutil.copytree(dest, stage, symlinks=True)
+    else:
+        os.makedirs(stage)
+    for rel, v, had in changed:
+        if had:
+            keep = os.path.join(app, ".shepherdr-backup", stamp + "-ben", "mods", name, rel)
+            os.makedirs(os.path.dirname(keep), exist_ok=True)
+            shutil.copy2(os.path.join(dest, rel), keep)
+        out = os.path.join(stage, rel)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        if isinstance(v, bytes):
+            with open(out, "wb") as f:
+                f.write(v)
+        else:
+            shutil.copy2(v, out)
+    if os.path.isdir(dest):
+        exchange(stage, dest)
+        shutil.rmtree(stage)
+    else:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        os.rename(stage, dest)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", help="install under this folder instead of $HOME")
@@ -59,6 +123,9 @@ def main():
     ap.add_argument("--helpers", action="store_true", help="install ben/bin/* into .local/bin")
     ap.add_argument("--task-zip", action="store_true", help="make herdr-task one zipapp file")
     ap.add_argument("--no-repo-install", action="store_true", help="skip the repo's own installer (extras only)")
+    ap.add_argument("--no-build", action="store_true", help="install the web app as it is in the checkout (passed on)")
+    ap.add_argument("--replace-changed", action="store_true",
+                    help="files changed since the last install: back up and replace (passed to the repo installer)")
     a = ap.parse_args()
     root = os.path.abspath(a.root) if a.root else os.path.expanduser("~")
     app = os.path.join(root, APP)
@@ -67,28 +134,24 @@ def main():
         cmd = [sys.executable, os.path.join(HERE, "bin", "shepherdr"), "install", "--yes", "--adopt", "--no-hooks", "--root", root]
         if a.dry_run:
             cmd.append("--dry-run")
+        for flag in ("replace_changed", "no_build"):
+            if getattr(a, flag):
+                cmd.append("--" + flag.replace("_", "-"))
         if subprocess.run(cmd).returncode:
             sys.exit("the repo installer failed; nothing else was done")
 
     log = []
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     # tasks-here: a second copy of the tasks mod, with its own mod.json (no panel of its own).
     src = os.path.join(HERE, "mods", "tasks")
-    for f in files(src):
-        rel = os.path.relpath(f, src)
-        if rel != "mod.json":
-            put(f, os.path.join(app, "mods", "tasks-here", rel), a.dry_run, log)
-    mj = os.path.join(app, "mods", "tasks-here", "mod.json")
-    want = b'{ "place": "none" }\n'
-    if not os.path.exists(mj) or open(mj, "rb").read() != want:
-        log.append(("update" if os.path.exists(mj) else "new", mj))
-        if not a.dry_run:
-            os.makedirs(os.path.dirname(mj), exist_ok=True)
-            open(mj, "wb").write(want)
+    want = {os.path.relpath(f, src): f for f in files(src)}
+    want["mod.json"] = b'{ "place": "none" }\n'
+    put_mod(want, os.path.join(app, "mods", "tasks-here"), app, stamp, a.dry_run, log)
 
     extra = os.path.join(HERE, "ben", "mods")
     for m in sorted(os.listdir(extra)) if os.path.isdir(extra) else []:
-        for f in files(os.path.join(extra, m)):
-            put(f, os.path.join(app, "mods", m, os.path.relpath(f, os.path.join(extra, m))), a.dry_run, log)
+        top = os.path.join(extra, m)
+        put_mod({os.path.relpath(f, top): f for f in files(top)}, os.path.join(app, "mods", m), app, stamp, a.dry_run, log)
 
     lay = os.path.join(HERE, "ben", "layouts")
     for n in sorted(os.listdir(lay)) if os.path.isdir(lay) else []:
