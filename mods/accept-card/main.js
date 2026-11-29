@@ -11,10 +11,10 @@
 // calmly, with only Close.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { openViewer } from "./artview.js";
 import { appHome, closeOverlay, exec, notify, openOverlay, props, shared, setShared, theme } from "herdr";
-import { dialogFooter, green, red, amber, H, RADIUS, TEXT } from "./ui.js";
+import { button, dialogFooter, green, red, amber, H, RADIUS, TEXT } from "./ui.js";
 // The card's words, the summary cut and the details as bullets: core/accept.js, shared with the web app's card.
 import { ACCEPT, words, readable, commitsLine, filesLine, moreLine, proofTitle, whereNow } from "./core/accept.js";
 
@@ -124,9 +124,16 @@ export default class AcceptCard extends View {
     this.handle.focus();
     this.t = null;        // the task, with its evidence
     this.error = null;    // why it couldn't be read, or accepted
-    this.busy = false;    // accepting
+    this.busy = null;     // "accept" | "reject" | "comment" | null
     this.opening = false; // pulling the proof
     this.details = false; // Details unfolded
+    this.sentNote = null; // brief confirmation after sending a comment
+    this.commentFocus = false;
+    this.commentBox = TextareaState.new({ placeholder: ACCEPT.commentPlaceholder });
+    this.commentBox.set_auto_grow(2, 6);
+    this.commentBox.on("change", (_e, cx) => { this.sentNote = null; cx.notify(); });
+    this.commentBox.on("focus", (_e, cx) => { this.commentFocus = true; cx.notify(); });
+    this.commentBox.on("blur", (_e, cx) => { this.commentFocus = false; cx.notify(); });
     const p = props() ?? {};
     // Opened without a task (the palette's mod.open, say): nothing to approve, so it goes.
     if (!p.ref || !p.folder) {
@@ -142,15 +149,67 @@ export default class AcceptCard extends View {
   }
 
   close() {
+    this.commentBox?.release();
+    this.commentBox = null;
     const o = props()?.overlay;
     if (o) closeOverlay(o);
+  }
+
+  commentText() {
+    return String(this.commentBox?.value() ?? "").trim();
+  }
+
+  sendComment(cx) {
+    const text = this.commentText();
+    if (this.busy || !this.t || this.t.state !== "ready" || !text) return;
+    const p = props() ?? {};
+    this.busy = "comment";
+    this.error = null;
+    this.sentNote = null;
+    cx.spawn(async (cx) => {
+      try {
+        await task(p, ["comment", p.ref, text]);
+        this.commentBox?.set_value("");
+        this.sentNote = ACCEPT.commentSent;
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+      }
+      this.busy = null;
+      cx.notify();
+    });
+  }
+
+  reject(cx) {
+    if (this.busy || !this.t || this.t.state !== "ready") return;
+    const p = props() ?? {};
+    const reason = this.commentText();
+    this.busy = "reject";
+    this.error = null;
+    this.sentNote = null;
+    cx.spawn(async (cx) => {
+      try {
+        await task(p, reason ? ["reject", p.ref, reason] : ["reject", p.ref]);
+        this.close();
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        const now = await task(p, ["show", p.ref]).catch(() => null);
+        if (now && now.state !== "ready") {
+          this.t = { ...now, evidence: this.t.evidence };
+          this.error = null;
+        }
+        this.busy = null;
+      }
+      cx.notify();
+    });
   }
 
   accept(cx) {
     if (this.busy || !this.t || this.t.state !== "ready") return;
     const p = props() ?? {};
-    this.busy = true;
+    const comment = this.commentText();
+    this.busy = "accept";
     this.error = null;
+    this.sentNote = null;
     // The task's row in the Tasks list says "Accepting…" meanwhile (shared "tasks.accepting").
     const key = `${p.machine ?? ""}:${p.folder}:${p.ref}`;
     const mark = (on) => {
@@ -162,7 +221,7 @@ export default class AcceptCard extends View {
     cx.spawn(async (cx) => {
       // Before close(): closing the card ends its tasks.
       try {
-        await task(p, ["accept", p.ref]);
+        await task(p, comment ? ["accept", p.ref, "--comment", comment] : ["accept", p.ref]);
         mark(false);
         this.close();
       } catch (e) {
@@ -174,7 +233,7 @@ export default class AcceptCard extends View {
           this.t = { ...now, evidence: this.t.evidence };
           this.error = null;
         }
-        this.busy = false;
+        this.busy = null;
       }
       cx.notify();
     });
@@ -266,6 +325,38 @@ export default class AcceptCard extends View {
       .child(div().text_color(t.foreground).child(text));
   }
 
+  // Comment box for the space's Assistant, pinned above the footer while Ready.
+  commentSection(t, ready) {
+    const hasText = Boolean(this.commentText());
+    const disabled = !ready || Boolean(this.busy);
+    return v_flex().w_full().gap(6).pt(12).border_t(1).border_color(t.border)
+      .child(h_flex().w_full().items_center().justify_between().gap(8)
+        .child(h_flex().items_center().gap(8)
+          .child(div().text_size(TEXT.label).font_medium().text_color(t.muted).child(ACCEPT.commentLabel))
+          .when(Boolean(this.sentNote), (el) => el.child(div().text_size(TEXT.label).text_color(green()).child(this.sentNote))))
+        .child(button("accept-send-comment", this.busy === "comment" ? ACCEPT.sendingComment : ACCEPT.sendComment,
+          { kind: "secondary", size: "sm", disabled: disabled || !hasText, onClick: (_e, cx) => this.sendComment(cx) })))
+      .child(Textarea.new(this.commentBox).w_full().px(10).py(8).rounded(RADIUS.control).border_1()
+        .border_color(this.commentFocus ? t.accent : t.input).bg(t.background).text_size(TEXT.body).text_color(t.foreground));
+  }
+
+  // Footer with Cancel, Reject (requests changes), and Accept.
+  actionFooter(t, ready) {
+    const busy = Boolean(this.busy);
+    const live = ready && !busy;
+    return h_flex().h(H.lg).w_full().flex_none().gap(8).items_center()
+      .child(div().flex_1().min_w(0))
+      .child(button("dialog-cancel", ACCEPT.cancel, { kind: "plain", size: "lg", onClick: () => this.close() }))
+      .child(h_flex().id("accept-reject").h(H.lg).flex_none().px(12).items_center().rounded(RADIUS.control).whitespace_nowrap()
+        .text_size(TEXT.body).font_medium().border_1().border_color(red()).bg(t.background).text_color(red())
+        .when(!live, (el) => el.opacity(0.5))
+        .when(live, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.reject(cx); cx.notify(); }))
+        .child(this.busy === "reject" ? ACCEPT.rejecting : ACCEPT.reject))
+      .child(button("accept", this.busy === "accept" ? ACCEPT.accepting : ACCEPT.accept,
+        { kind: "primary", size: "lg", disabled: !live, onClick: (_e, cx) => this.accept(cx) }));
+  }
+
   // The top-right X: closes like Cancel and Esc.
   closeButton(t) {
     return div().id("accept-close").size(H.sm).flex_none().flex().items_center().justify_center()
@@ -307,12 +398,10 @@ export default class AcceptCard extends View {
         .child(div().mt(-2).mr(-6).child(this.closeButton(t))))
       .child(div().id("accept-body").flex_1().min_h(0).overflow_y_scrollbar().pr(6).child(body))
       .child(v_flex().flex_none().gap(10)
+        .when(Boolean(ready && this.commentBox), (el) => el.child(this.commentSection(t, ready)))
         .when(Boolean(x && this.error), (el) => el.child(div().text_color(red()).child(this.error)))
         .when(settled, (el) => el.child(this.where(t, x)))
-        // The dialog's one footer (ui.js): Cancel, then Accept; only Close once there's nothing
-        // to accept.
         .child(settled ? dialogFooter({ onCancel: () => this.close(), cancelLabel: ACCEPT.close })
-          : dialogFooter({ onCancel: () => this.close(), cancelLabel: ACCEPT.cancel,
-            primary: { id: "accept", label: this.busy ? ACCEPT.accepting : ACCEPT.accept, disabled: !(ready && !this.busy), onClick: (_e, cx) => this.accept(cx) } })));
+          : this.actionFooter(t, ready)));
   }
 }

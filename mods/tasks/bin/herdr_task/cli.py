@@ -13,9 +13,9 @@ from . import restart
 from .agents import LINE_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
 from .commands import (
-    cmd_accept, cmd_add, cmd_alert, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_order, cmd_ready,
-    cmd_ask, cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state, cmd_status,
-    cmd_switch, cmd_unarchive, cmd_where,
+    cmd_accept, cmd_add, cmd_alert, cmd_ask, cmd_comment, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_order,
+    cmd_ready, cmd_reject, cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state,
+    cmd_status, cmd_switch, cmd_unarchive, cmd_where,
 )
 from .tick import cmd_tick
 from .backups import cmd_backup, cmd_restore_spaces
@@ -185,7 +185,8 @@ def main():
         c.add_argument("--finish-notes", help="this task's own \"When a task finishes\" notes, replacing the folder's (\"\": the folder's)")
 
     def task_opts(c):
-        c.add_argument("--agent", help="the CLI its agent runs (claude, codex, ...; default: Settings' Workers)")
+        c.add_argument("--type", dest="task_type", help="llm-pick task type (build, build-quick, build-hard, debug, plan, review, review-final, cad, 3d, research, image, ui, long-run, bulk)")
+        c.add_argument("--agent", help="the CLI its agent runs (claude, agy, codex, opencode, muse, auto; default: Settings' Workers)")
         c.add_argument("--model", help="its agent's model, an id or alias (default: Settings'; \"default\": the CLI's own)")
         c.add_argument("--effort", help="its agent's effort: low, medium, high, xhigh, max... (default: Settings')")
         c.add_argument("--reviewer", help="the CLI its agent's review uses (default: Settings' Reviewer, else the other CLI)")
@@ -256,6 +257,11 @@ def main():
     c = cmd("accept", cmd_accept, "the person's Accept on a Ready task: merges first when there is something to merge, then done")
     agent_opts(c)
     c.add_argument("--space")
+    c.add_argument("--comment", help="optional comment sent to the space's Assistant after accepting")
+    c = cmd("comment", cmd_comment, "send the person's comment on a Ready task to the space's Assistant (keeps the task Ready)")
+    c.add_argument("text", help="the comment to send to the Assistant")
+    c = cmd("reject", cmd_reject, "reject a Ready task: moves it back to Working and tells the space's Assistant changes are required")
+    c.add_argument("reason", nargs="?", help="optional comment explaining what changes are required")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued task goes back to to do")
     cmd("unarchive", cmd_unarchive, "bring an archived task back into its list (only when the person asks; writing to it does too)")
     c = cmd("edit", cmd_edit, "change a task")

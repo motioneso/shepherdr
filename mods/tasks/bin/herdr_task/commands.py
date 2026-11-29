@@ -21,8 +21,8 @@ from .agents import (
 from .sessions import refresh_sessions
 from .github import finish, gh, github, merged_here, own_work, pr_adopt, pr_open, pr_pending, pr_problem, pr_view, update_main, watch_main
 from .launch import (
-    base_ref, brief, caller_labels, caller_space, current_base, default_space, folder_for, handoff, launch, name_tabs,
-    own_path, parent_for, resume_argv, retag_tabs, tab_title, task_tabs,
+    base_ref, brief, caller_labels, caller_space, coordinator_in, current_base, default_space, folder_for, handoff,
+    launch, live_parent, name_tabs, own_path, parent_for, resume_argv, retag_tabs, tab_title, task_tabs,
 )
 from .store import is_task_list, locate, open_store, prefixes_in_use, read_list, Store, store_files
 from .queues import after_refs, listed, move_todo, parse_after, queue_reason, set_after
@@ -335,6 +335,11 @@ def cmd_ready(args):
             say(args, v, f"{s.ref(t)}: nothing to merge (no commits beyond its base); done.")
             return
         msg = finalize(s, t)
+        pk = t.get("picker") or {}
+        if pk.get("model"):
+            from . import picker
+            picker.report_outcome(t.get("task_type") or "build", pk["model"], result="ok",
+                                  attempts=max(1, len(t.get("agents") or [])))
         if proof:
             msg += f" Proof: {proof['title']}."
         elif asked:
@@ -1006,12 +1011,69 @@ def cmd_accept(args):
     if error:
         say(args, {**v, "error": error}, None) if args.json else print(f"herdr-task: {error}", file=sys.stderr)
         sys.exit(1)
+    comment = str(getattr(args, "comment", None) or "").strip()[:4000]
+    to, delivery = (None, None)
+    if comment:
+        to, delivery = tell_coordinator(s, t, f'Accepted {s.ref(t)} ("{t["title"]}") with comment:\n{comment}')
     text = {"done": f"{s.ref(t)} accepted: done.",
             "merged": f"{s.ref(t)} accepted: merged into {t.get('base') or 'main'}; done.",
             "github": f"{s.ref(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} merged; done.",
             "checks": f"{s.ref(t)} accepted: it merges once its checks pass.",
             "agent": f"{s.ref(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]
-    say(args, {**v, "accepted": how, "terminal": sent, "new_agent": started}, text)
+    extra = {"coordinator": to, "delivery": delivery} if comment else {}
+    say(args, {**v, "accepted": how, "terminal": sent, "new_agent": started, **extra}, text)
+
+
+def tell_coordinator(s, t, text):
+    """Sends a message from the person to the space's Assistant (coordinator), or the task's
+    live parent if no space coordinator is found. Returns (address, delivery) where delivery is
+    'sent', 'held', or None."""
+    addr = coordinator_in(t.get("space"))
+    if not addr:
+        prev = last_agent(t)
+        addr = live_parent((prev or {}).get("parent"))
+    if not addr:
+        return None, None
+    from .news import send_or_hold
+    return addr, send_or_hold(addr, text, how="news")
+
+
+def cmd_comment(args):
+    """Sends the person's comment on a Ready task to its space's Assistant (coordinator),
+    leaving the task in Ready so they can review or discuss before accepting."""
+    text = str(args.text or "").strip()[:4000]
+    if not text:
+        raise Fail("Write a comment to send to the Assistant.")
+    with open_store(args, write=False) as s:
+        t = s.find(args.id)
+        if t["state"] != "ready":
+            raise Fail(f"{s.ref(t)} isn't ready ({t['state']}); only a Ready task can be commented on here.")
+        ref, title = s.ref(t), t["title"]
+        to, delivery = tell_coordinator(s, t, f'Comment on Ready task {ref} ("{title}"):\n{text}')
+        if not delivery:
+            raise Fail("No Assistant is running in this space to receive the comment.")
+        v = view(s, t)
+    say(args, {**v, "commented": True, "coordinator": to, "delivery": delivery}, f"{ref}: comment {delivery} to {to}.")
+
+
+def cmd_reject(args):
+    """Rejects a Ready task: moves it out of Ready back to Working ('Changes requested') and
+    notifies the space's Assistant (coordinator) that changes are required."""
+    reason = str(args.reason or "").strip()[:4000]
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if t["state"] != "ready":
+            raise Fail(f"{s.ref(t)} isn't ready ({t['state']}); only a Ready task can be rejected.")
+        ref, title = s.ref(t), t["title"]
+        t.pop("auto_merge", None)
+        why = f"changes requested: {reason}" if reason else "changes requested"
+        back_to_work(s, t, why, "Changes requested")
+        msg = (f'Rejected Ready task {ref} ("{title}") — changes required:\n{reason}'
+               if reason else f'Rejected Ready task {ref} ("{title}") — changes required. Please follow up with the worker.')
+        to, delivery = tell_coordinator(s, t, msg)
+        v = view(s, t)
+    note = f"; told {to}" if delivery else "; no Assistant is running in this space"
+    say(args, {**v, "rejected": True, "coordinator": to, "delivery": delivery}, f"{ref} rejected (changes requested){note}.")
 
 
 def cmd_fix(args):
