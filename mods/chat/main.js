@@ -103,7 +103,7 @@ const QUIET_PY = 1, QUIET_IN = { top: 5, bottom: 6 };
 // A long reply folds (Show more) when it would run past FOLD_TALL lines, to its first FOLD
 // lines; LINE_H is a reply's line in px. Its words are measured as they draw, so one that
 // turns out shorter than it looked isn't folded after all.
-const FOLD = 20, FOLD_TALL = 28, LINE_H = 21;
+const FOLD = 40, FOLD_TALL = 50, LINE_H = 21;
 // A session that is gone (LOST), what the new agent hears (lostMessage) and the chat's note: core/chat-view.js, as
 // the service restarts one for the web app.
 // The picker's row a typed name means (/model sonnet, /model claude-opus-5-5, /model gpt-5):
