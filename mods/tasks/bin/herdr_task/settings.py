@@ -7,10 +7,17 @@ import re
 import shutil
 
 from .base import Fail, HOME, MAX_RUNNING
+from . import picker
 
 
 # What each agent key starts by default. Unknown keys run as themselves; --argv overrides.
-AGENTS = {"claude": ["claude"], "codex": ["codex", "--no-daemon"]}
+AGENTS = {
+    "claude": ["claude"],
+    "codex": ["codex", "--no-daemon"],
+    "agy": ["agy"],
+    "opencode": ["opencode"],
+    "muse": ["muse"],
+}
 
 
 # ---- the person's settings ------------------------------------------------------------------
@@ -128,19 +135,58 @@ def argv_for(pick):
         elif perm:
             a += ["-s", "workspace-write", "-a", "on-request"]
         return a
+    if agent == "agy":
+        a = ["agy"]
+        if pick.get("model"):
+            a += ["--model", pick["model"]]
+        if pick.get("effort"):
+            a += ["--effort", pick["effort"]]
+        return a
+    if agent == "muse":
+        a = ["muse"]
+        if pick.get("model"):
+            a += ["--model", pick["model"]]
+        return a
+    if agent == "opencode":
+        return ["opencode"]
     return [agent] if agent else None
 
 
 def worker_pick(s, task, space=None, agent=None):
     """What a task's agent runs on, {agent, model, effort, fast, perm}: Settings' worker, then the
-    task's own --agent / --model / --effort, then `agent` (start --agent). Another CLI than
-    Settings' starts from its own defaults (models and permissions differ per CLI)."""
-    pick = dict(settings_for(s, space)["worker"] or {})
+    task's own --agent / --model / --effort, then `agent` (start --agent). When Settings' worker is
+    unset or set to `auto`, queries `llm-pick` with the task's type, failed count, and effort."""
+    cfg_worker = dict(settings_for(s, space)["worker"] or {})
+    pick = dict(cfg_worker)
+    explicit_agent = agent or task.get("agent")
+    use_picker = (not explicit_agent) and (not pick.get("agent") or pick.get("agent") == "auto") and not pick.get("argv")
+    if use_picker:
+        failed = sum(1 for a in (task.get("agents") or []) if a.get("result") in ("failed", "stopped"))
+        eff = task.get("effort") or pick.get("effort")
+        picked = picker.pick_for_task(
+            task_type=task.get("task_type") or "build",
+            failed=failed,
+            named=task.get("model"),
+            effort=eff,
+        )
+        if picked:
+            pick = dict(picked)
+            if pick["agent"] == "claude" and cfg_worker.get("perm"):
+                pick["perm"] = cfg_worker["perm"]
+            if task is not None:
+                task["picker"] = {
+                    "model": picked.get("picker_model") or picked.get("model"),
+                    "plan": picked.get("picker_plan"),
+                    "effort": picked.get("effort"),
+                    "reason": picked.get("picker_reason"),
+                }
+            return pick
     for key in (task.get("agent"), agent):
         if key and key != pick.get("agent"):
             pick = {"agent": key}
-    if not pick.get("agent") and not pick.get("argv"):
-        pick["agent"] = "claude"
+    if not pick.get("agent") or pick.get("agent") == "auto":
+        if not pick.get("argv"):
+            pick["agent"] = "claude"
     for k in ("model", "effort"):
         if task.get(k):
             pick[k] = task[k]
@@ -189,6 +235,7 @@ SET_KEYS = {"review": "review", "brief.review": "review", "merge": "merge", "bri
             "rounds": "review_rounds", "review.rounds": "review_rounds", "review-rounds": "review_rounds", "review_rounds": "review_rounds",
             "mustfix": "must_fix", "must-fix": "must_fix", "must_fix": "must_fix", "review.mustfix": "must_fix",
             "agent": "agent", "task.agent": "agent", "model": "model", "task.model": "model", "effort": "effort", "task.effort": "effort",
+            "type": "task_type", "task.type": "task_type", "task_type": "task_type",
             "reviewer": "reviewer", "reviewer.agent": "reviewer", "reviewer.model": "reviewer_model", "reviewer.effort": "reviewer_effort",
             "proof": "proof", "brief.proof": "proof"}
 # The Proof line (as Shepherdr's skill asks of its task agents), on and off.
@@ -248,7 +295,7 @@ def set_task(t, key, value):
 def set_opts(t, args):
     """add/edit's --set pairs and --agent, --model, --effort, --reviewer, --reviewer-model,
     --reviewer-effort, in that order (a --set pair wins over its flag)."""
-    for flag in ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort"):
+    for flag in ("agent", "model", "effort", "task_type", "reviewer", "reviewer_model", "reviewer_effort"):
         v = getattr(args, flag, None)
         if v is not None:
             set_task(t, flag, v)
@@ -307,6 +354,12 @@ def task_settings(s, t, space=None, argv=None):
         for f in ("model", "effort"):
             if t.get(f"reviewer_{f}"):
                 rv[f] = t[f"reviewer_{f}"]
+        if not rv.get("agent") or rv.get("agent") == "auto":
+            picked_rv = picker.pick_for_task(task_type="review", effort=rv.get("effort"))
+            if picked_rv:
+                rv["agent"] = picked_rv["agent"]
+                rv["model"] = rv.get("model") or picked_rv.get("model")
+                rv["effort"] = rv.get("effort") or picked_rv.get("effort")
         who = rv.get("agent") or other_cli(agent)
         text = who + (f", model {rv['model']}" if rv.get("model") else "") + (f", effort {rv['effort']}" if rv.get("effort") else "")
         if not rv.get("agent"):

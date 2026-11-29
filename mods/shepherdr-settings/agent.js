@@ -7,7 +7,7 @@
 // Shared: the source is lib/agent.js; bin/sync-shared copies it into each mod in lib/COPIES.
 // Edit lib/agent.js, never a mod's copy, then run bin/sync-shared.
 
-import { exec, hc, appHome } from "herdr";
+import { exec, hc, appHome, readTextFile } from "herdr";
 // The rules (names, menus, argv) are core/agents.js, shared with the web app.
 import { DEFAULTS, parseDefaults } from "./core/agents.js";
 export * from "./core/agents.js";
@@ -19,7 +19,10 @@ export async function defaults(kind, machine) {
 
 // Restarts the agent `t` (hc get's record) with `argv`, parked behind chat pane `pane`.
 // Resolves with the new agent's address.
-export async function restart(t, built, pane) {
+// `machine`: where the agent runs when that is not this computer. restart.sh then runs there
+// (sent as text, since the other machine has no copy it can rely on), and the new agent comes
+// back with that machine's name in front of its address.
+export async function restart(t, built, pane, machine = null) {
   const task = t.labels?.["herdr.task"];
   if (task) {
     // herdr-task resumes its own session when the agent stays the same.
@@ -32,6 +35,18 @@ export async function restart(t, built, pane) {
     // It started in the tab: park it behind this chat, as the Chat switch does.
     await exec("herdr-app", ["do", "terminal.park", "--terminal", out.terminal]);
     return out.terminal;
+  }
+  if (machine) {
+    const script = await readTextFile(`${appHome()}/mods/coordinator/restart.sh`);
+    if (!script) throw new Error("restart.sh was not found.");
+    const here = String(t.address ?? "").replace(/^[^/]+\//, "");
+    // Parked behind a chat only when the old agent already is; else it takes the old one's tab.
+    const chat = t.labels?.["herdr.chat"] ? pane : "";
+    const flags = `${chat ? 'HERDR_RESTART_CHAT="$1" ' : ""}${built.resume ? "HERDR_RESTART_RESUME=1 " : ""}`;
+    const r = await exec("sh", ["-c", `PATH="$HOME/.local/bin:$PATH"; export PATH; ${flags}bash -c "$2" restart "$3" "$4"`, "x", chat, script, here, JSON.stringify(built.argv)], { on: machine, timeout: 120000 });
+    const out = r.stdout.trim().split("\n").pop();
+    if (r.code !== 0 || !out) throw new Error(r.stderr.trim() || "The agent didn't restart.");
+    return out.includes("/") ? out : `${machine}/${out}`;
   }
   const env = `HERDR_RESTART_CHAT="$1"${built.resume ? " HERDR_RESTART_RESUME=1" : ""}`;
   const r = await exec("sh", ["-c", `${env} bash "$2" "$3" "$4"`, "x", pane, `${appHome()}/mods/coordinator/restart.sh`, t.address, JSON.stringify(built.argv)]);

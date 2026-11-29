@@ -2,18 +2,47 @@
 // rules both the window's model menu (lib/agent.js, mods/chat-models) and the web app's use. Reading an agent's own
 // settings and restarting it run where each side runs commands (lib/agent.js, service/agents.ts).
 // Shared core: the source is core/agents.js; bin/sync-shared copies it into the mods in lib/COPIES.
-export const NAMES = { claude: "Claude Code", codex: "Codex" };
+export const NAMES = {
+  auto: "Auto (llm-pick)",
+  claude: "Claude Code",
+  agy: "Antigravity (Gemini 4)",
+  codex: "Codex",
+  opencode: "OpenCode Go",
+  muse: "Meta Muse",
+};
 
 // Claude Code's current models, as its /model menu offers them. `id` is what --model gets;
 // `match` the names a running agent may report for it.
 const CLAUDE_MODELS = [
   { id: "opus", name: "Opus 5.5", match: ["opus", "claude-opus-5-5"] },
   { id: "opus[1m]", name: "Opus 5.5 · 1M", match: ["opus[1m]", "claude-opus-5-5[1m]"] },
-  { id: "claude-fable-5-1", name: "Fable 5.1", match: ["fable", "claude-fable-5-1"] },
+  { id: "claude-fable-5-2", name: "Fable 5.2", match: ["fable", "claude-fable-5-2"] },
+  { id: "claude-fable-5-1", name: "Fable 5.1", match: ["claude-fable-5-1"] },
   { id: "sonnet", name: "Sonnet 5.5", match: ["sonnet", "claude-sonnet-5-5"] },
   { id: "haiku", name: "Haiku 5.5", match: ["haiku", "claude-haiku-5-5"] },
 ];
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const AUTO_MODELS = [
+  { id: "llm-pick", name: "Auto (llm-pick)", efforts: CLAUDE_EFFORTS, defaultEffort: null, fast: false },
+];
+const AGY_MODELS = [
+  { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", fast: false },
+  { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false },
+  { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", fast: false },
+  { id: "gemini-4-argon", name: "Gemini 4 Argon", efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false },
+];
+const OPENCODE_MODELS = [
+  { id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro (Go)", efforts: [], defaultEffort: null, fast: false },
+  { id: "kimi-k3", name: "Kimi K3 (Go)", efforts: [], defaultEffort: null, fast: false },
+  { id: "glm-5.3", name: "GLM-5.3 (Go)", efforts: [], defaultEffort: null, fast: false },
+  { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro (Go)", efforts: [], defaultEffort: null, fast: false },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash (Go)", efforts: [], defaultEffort: null, fast: false },
+  { id: "qwen4-max", name: "Qwen4 Max (Go)", efforts: [], defaultEffort: null, fast: false },
+];
+const MUSE_MODELS = [
+  { id: "muse-wonder-1.0", name: "Muse Wonder", efforts: [], defaultEffort: null, fast: false },
+  { id: "muse-wonder-full-1.0", name: "Muse Wonder Full", efforts: [], defaultEffort: null, fast: false },
+];
 // Permission modes as each CLI has them (Claude: --permission-mode, or
 // --dangerously-skip-permissions for full access; Codex: its sandbox and approvals).
 const PERMS = {
@@ -148,10 +177,22 @@ export function contextWords(c) {
 // { name, models: [{ id, name, efforts, defaultEffort, fast }], perms, fastLocked }.
 // `dflt` is that agent's settings (defaults()); `current` its running model, kept in the list.
 export function menuFor(agent, dflt, current = null) {
+  if (agent === "auto") {
+    return { name: NAMES.auto, perms: [], fastLocked: false, models: AUTO_MODELS };
+  }
+  if (agent === "agy") {
+    return { name: NAMES.agy, perms: [], fastLocked: false, models: AGY_MODELS };
+  }
+  if (agent === "opencode") {
+    return { name: NAMES.opencode, perms: [], fastLocked: false, models: OPENCODE_MODELS };
+  }
+  if (agent === "muse") {
+    return { name: NAMES.muse, perms: [], fastLocked: false, models: MUSE_MODELS };
+  }
   if (agent === "claude") {
     return { name: NAMES.claude, perms: PERMS.claude, fastLocked: false,
       models: CLAUDE_MODELS.map((m) => ({ id: m.id, name: m.name, efforts: CLAUDE_EFFORTS,
-        defaultEffort: dflt?.per?.[m.match[1].replace(/\[1m\]$/, "")] ?? dflt?.effort ?? null, fast: m.id.startsWith("opus") })) };
+        defaultEffort: dflt?.per?.[(m.match[1] ?? m.match[0]).replace(/\[1m\]$/, "")] ?? dflt?.effort ?? null, fast: m.id.startsWith("opus") })) };
   }
   // Codex lists many: its first few (the cache's order), and the one running now.
   const all = dflt?.models ?? [];
@@ -240,6 +281,21 @@ export function freshArgv(kind, argv) {
 export function argvFor(pick, old) {
   const same = pick.agent === old.agent;
   const flags = same ? kept(pick.agent, old.argv ?? []) : [];
+  if (pick.agent === "agy") {
+    const a = ["agy"];
+    if (pick.model) a.push("--model", pick.model);
+    if (pick.effort) a.push("--effort", pick.effort);
+    return { argv: a, resume: false, base: a };
+  }
+  if (pick.agent === "opencode") {
+    const a = ["opencode"];
+    return { argv: a, resume: false, base: a };
+  }
+  if (pick.agent === "muse") {
+    const a = ["muse"];
+    if (pick.model) a.push("--model", pick.model);
+    return { argv: a, resume: false, base: a };
+  }
   if (pick.agent === "claude") {
     const a = ["claude", ...flags];
     if (pick.model) a.push("--model", pick.model);

@@ -19,7 +19,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, props, setShared, closeOverlay } from "herdr";
 
-const AGENTS = ["claude", "codex"];
+const AGENTS = ["auto", "claude", "agy", "codex", "opencode", "muse"];
 const LEVEL = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", none: "None" };
 const LONG = { xhigh: "Extra high" };
 // Sizes, as the chat counts them for the overlay's height (mods/chat openPicker).

@@ -54,6 +54,14 @@ def session_of(pid):
             m = re.search(r"/rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$", f)
             if m:
                 return m.group(1), f
+            m = re.search(r"/\.gemini/antigravity-cli/(?:conversations/([0-9a-fA-F-]+)\.db|presence/([0-9a-fA-F-]+)\.lock$)", f)
+            if m:
+                sid = m.group(1) or m.group(2)
+                for name in ("transcript_full.jsonl", "transcript.jsonl"):
+                    log = os.path.join(HOME, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs", name)
+                    if os.path.isfile(log):
+                        return sid, log
+                return sid, None
     return None, None
 
 
