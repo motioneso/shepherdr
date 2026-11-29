@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, readTextFile, appHome, home } from "herdr";
+import { panes, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, readTextFile, appHome, home, spaces as hostSpaces, exec } from "herdr";
 import { spacesWithChats as spaces, sweep } from "./parked.js";
 import { agentIn, isCoordinatorTab, closeTab, watchNewSpaces, newSpace, openCoordinator, renameTab, renameSpace } from "./coordinator.js";
 import { startTick, tickOnChange } from "./tick.js";
@@ -23,11 +23,31 @@ function find(node, id) {
   return null;
 }
 
+// Whether the running layout has an Inbox panel (the optional mods/inbox).
+const hasInboxPanel = () => JSON.stringify(layout() ?? {}).includes('"mod":"inbox"');
+
 export default class Tabs extends View {
   init(_props, cx) {
     // Agents parked behind a chat whose tab or space closed end, as their pane would have (the
     // Agents list did this; the layout has none now).
     cx.timer.every(5000, () => sweep());
+    // A layout with an Inbox panel (mods/inbox) shows its count on the Inbox tab; it is read here, so it
+    // is right while that panel is closed.
+    let counting = false;
+    cx.timer.every(4000, (cx) => counting || !hasInboxPanel() ? null : cx.spawn(async () => {
+      counting = true;
+      try {
+      const machines = [...new Set(hostSpaces().map((x) => x.machine).filter(Boolean))];
+      let n = 0;
+      await Promise.all(machines.map(async (m) => {
+        try {
+          const r = await exec("sh", ["-c", 'exec "$HOME/.local/bin/herdr-inbox" "$@"', "x", "list", "--json"], { on: m });
+          n += (JSON.parse(r.stdout).cards ?? []).length;
+        } catch {}
+      }));
+      if (Number(shared("inbox.open") ?? 0) !== n) setShared("inbox.open", n);
+      } finally { counting = false; }
+    }));
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     // Shepherdr's service, which does the background work while it runs (lib/service.js).
@@ -99,8 +119,8 @@ export default class Tabs extends View {
       const first = this.space === undefined;
       this.space = space.id; this.pending = null;
       if (!(first && !(space.id in this.panels))) {
-        // The Inbox panel is gone: a space that had it open shows Tasks, where its items are.
-        const stored = this.panels[space.id] === "inbox" ? "tasks" : this.panels[space.id] ?? null, want = enabled.includes(stored) ? stored : null;
+        // Without an Inbox panel in the layout, a space that had it open shows Tasks, where its items are.
+        const stored = this.panels[space.id] === "inbox" && !hasInboxPanel() ? "tasks" : this.panels[space.id] ?? null, want = enabled.includes(stored) ? stored : null;
         if (want !== now) {
           this.pending = { want, until: Date.now() + 1000 };
           if (want) { run("layout.select", { stack: "panel-body", child: want }); run("layout.show", { id: "panel" }); }
@@ -175,7 +195,7 @@ export default class Tabs extends View {
     const panel = find(root, "panel"), body = find(root, "panel-body");
     // Tasks and Artifacts are offered (Artifacts unless its add-on is off), beside whichever of
     // Files and Changes are on.
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "tasks", ...(addonOn("artifacts") ? ["artifacts"] : [])];
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "tasks", ...(addonOn("artifacts") ? ["artifacts"] : []), ...(hasInboxPanel() ? ["inbox"] : [])];
     this.syncPanel(space, panel, body, enabled);
     // The side panels' buttons, one style for all: icon first; the label when the bar has room
     // (the open one keeps its label); a count after the icon (Tasks': what needs the person, red,
@@ -204,8 +224,9 @@ export default class Tabs extends View {
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu-tasks", kind: "popup", width: 250, height: 543, props: { right: this.right } })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts ? inboxCount() : 0, greens ? readyCount() : 0]))
+      .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts && !hasInboxPanel() ? inboxCount() : 0, greens ? readyCount() : 0]))
       .when(enabled.includes("artifacts"), el => el.child(panelButton("artifacts", "Artifacts", "mods/artifacts/artifacts.svg")))
+      .when(hasInboxPanel(), el => el.child(panelButton("inbox", "Inbox", "mods/inbox/inbox.svg", [Number(shared("inbox.open") ?? 0), 0])))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-tasks/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-tasks/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs-tasks/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
