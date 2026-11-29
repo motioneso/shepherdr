@@ -25,7 +25,7 @@ from .launch import (
     own_path, parent_for, resume_argv, retag_tabs, tab_title, task_tabs,
 )
 from .store import is_task_list, locate, open_store, prefixes_in_use, read_list, Store, store_files
-from .queues import after_refs, parse_after, queue_reason, set_after
+from .queues import after_refs, listed, move_todo, parse_after, queue_reason, set_after
 from .archive import unarchive
 from .output import line, minutes, say, view
 from .scheduler import ensure_scheduler
@@ -54,7 +54,7 @@ def cmd_list(args):
         with Store(locate(folder)) as s:
             out = []
             archived = sum(1 for t in s.data["tasks"] if t.get("archived"))
-            for t in s.data["tasks"]:
+            for t in listed(s.data["tasks"]):
                 if bool(t.get("archived")) != args.archived:
                     continue
                 mine = live_agents(s.key(t)) if t["state"] in ("running", "ready") else []
@@ -105,6 +105,8 @@ def cmd_add(args):
         set_notes(t, args)
         if args.after:
             set_after(s, t, *parse_after(s, args.after))
+        if args.order is not None:
+            move_todo(s, t, position=args.order)
         say(args, view(s, t), s.ref(t))
 
 
@@ -692,6 +694,8 @@ def cmd_edit(args):
         set_notes(t, args)
         if args.after is not None:
             set_after(s, t, *parse_after(s, args.after))
+        if args.order is not None:
+            move_todo(s, t, position=args.order)
         if args.here or args.worktree:
             if t["state"] not in ("todo", "queued"):
                 raise Fail("Where a task works can only change before it starts.")
@@ -703,6 +707,23 @@ def cmd_edit(args):
         v = view(s, t)
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     say(args, {**v, "rename": left}, f"{s.ref(t)} saved.")
+
+
+def cmd_order(args):
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if args.clear:
+            if args.position is not None or args.first or args.last or args.before or args.after:
+                raise Fail("--clear takes no position.")
+            if t.pop("order", None) is not None:
+                s.dirty = True
+            at = None
+        else:
+            if sum([args.position is not None, args.first, args.last, bool(args.before), bool(args.after)]) != 1:
+                raise Fail("Give exactly one of a position, --first, --last, --before ID or --after ID.")
+            at = move_todo(s, t, args.position, args.first, args.last, args.before, args.after)
+        v = view(s, t)
+    say(args, v, f"{s.ref(t)} is no longer ordered; it comes after the ordered tasks." if at is None else f"{s.ref(t)} is now number {at} in To do.")
 
 
 def cmd_config(args):

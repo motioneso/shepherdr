@@ -19,6 +19,10 @@ test("the sidebar's other menus and a task row's", () => {
   expect(words(sectionMenu())).toEqual(["Rename…", "Delete"]);
   expect(words(taskMenu())).toEqual(["Pin"]);
   expect(words(taskMenu({ pinned: true }))).toEqual(["Unpin"]);
+  expect(words(taskMenu({ place: { at: 1, of: 1 } }))).toEqual(["Pin"]);
+  expect(words(taskMenu({ place: { at: 1, of: 3 } }))).toEqual(["Pin", "Move down", "Move to bottom"]);
+  expect(words(taskMenu({ place: { at: 2, of: 3 } }))).toEqual(["Pin", "Move to top", "Move up", "Move down", "Move to bottom"]);
+  expect(words(taskMenu({ place: { at: 3, of: 3 } }))).toEqual(["Pin", "Move to top", "Move up"]);
   expect(machineLabel(null)).toBe("This computer");
   expect(machineLabel("vm", "Build box")).toBe("Build box");
 });

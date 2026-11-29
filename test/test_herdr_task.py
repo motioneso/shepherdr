@@ -35,6 +35,17 @@ class HerdrTask(unittest.TestCase):
         os.unlink(f.name)
         self.assertEqual(out.stdout.split(), ["True", "False"], out.stderr)
 
+    def test_codex_worker_permissions(self):
+        code = ("import sys, json; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
+                "from herdr_task.settings import argv_for;"
+                "print(json.dumps([argv_for({'agent': 'codex'}), argv_for({'agent': 'codex', 'perm': 'auto'}),"
+                " argv_for({'agent': 'codex', 'perm': 'read-only'})]))")
+        out = subprocess.run([sys.executable, "-c", code, BIN], capture_output=True, text=True)
+        bare, auto, ro = json.loads(out.stdout)
+        self.assertIn("--dangerously-bypass-approvals-and-sandbox", bare)
+        self.assertEqual(auto[-4:], ["-s", "workspace-write", "-a", "on-request"])
+        self.assertEqual(ro[-4:], ["-s", "read-only", "-a", "on-request"])
+
     @unittest.skipUnless(CI, "runs only on CI: herdr-task never runs with a changed HOME on a person's machine")
     def test_commands_start(self):
         home = tempfile.mkdtemp()
@@ -1369,6 +1380,78 @@ class AskCommand(unittest.TestCase):
         self.live = [{"address": "t1", "status": {"state": "working"}, "turn": 5}]
         self.tick.tick_store(self.store, {"done": [], "started": []})
         self.assertNotIn("question", t)
+
+
+class TodoOrder(unittest.TestCase):
+    """The To do order: move_todo and listed (herdr_task/queues.py), and the order command in a throwaway store."""
+
+    def pure(self, code):
+        out = subprocess.run([sys.executable, "-c", "import sys, json; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]);"
+                              "from herdr_task.queues import listed, move_todo\n" + code, BIN], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_unordered_keep_list_order_and_sit_after_ordered(self):
+        got = self.pure("ts = [{'id': i, 'state': 'todo'} for i in (1, 2, 3, 4)]; ts[2]['order'] = 1;"
+                        "print(json.dumps([t['id'] for t in listed(ts)]))")
+        self.assertEqual(got, [3, 1, 2, 4])
+
+    def test_other_states_keep_their_slots(self):
+        got = self.pure("ts = [{'id': 1, 'state': 'todo'}, {'id': 2, 'state': 'running'}, {'id': 3, 'state': 'todo', 'order': 1},"
+                        "{'id': 4, 'state': 'done'}, {'id': 5, 'state': 'todo', 'archived': 1, 'order': 1}];"
+                        "print(json.dumps([t['id'] for t in listed(ts)]))")
+        self.assertEqual(got, [3, 2, 1, 4, 5])
+
+    def moved(self, **how):
+        return self.pure("ts = [{'id': i, 'state': 'todo'} for i in (1, 2, 3, 4)]\n"
+                         "class S:\n    data = {'tasks': ts}; dirty = False\n    def ref(self, t): return 'X-%d' % t['id']\n"
+                         "    def find(self, r): return next(t for t in ts if t['id'] == int(r))\n"
+                         f"at = move_todo(S(), ts[3], **{how!r})\n"
+                         "print(json.dumps([at, [t['id'] for t in listed(ts)], [t['order'] for t in ts]]))")
+
+    def test_moves(self):
+        self.assertEqual(self.moved(first=True)[:2], [1, [4, 1, 2, 3]])
+        self.assertEqual(self.moved(position=2)[:2], [2, [1, 4, 2, 3]])
+        self.assertEqual(self.moved(position=99)[:2], [4, [1, 2, 3, 4]])
+        self.assertEqual(self.moved(before="2")[:2], [2, [1, 4, 2, 3]])
+        self.assertEqual(self.moved(after="1")[:2], [2, [1, 4, 2, 3]])
+        self.assertEqual(sorted(self.moved(first=True)[2]), [1, 2, 3, 4])
+
+    def test_command_in_a_throwaway_store(self):
+        root = tempfile.mkdtemp()
+        os.mkdir(os.path.join(root, "f"))
+        env = {**os.environ, "HERDR_TASK_STORE": os.path.join(root, "store")}
+        folder = os.path.join(root, "f")
+
+        def herdr(*args, ok=True):
+            p = subprocess.run([sys.executable, os.path.join(BIN, "herdr-task"), *args, "--folder", folder], capture_output=True, text=True, env=env)
+            self.assertEqual(p.returncode == 0, ok, p.stderr + p.stdout)
+            return p.stdout
+
+        def ids():
+            return [t["id"] for t in json.loads(herdr("list", "--json"))["tasks"]]
+
+        for n in "abc":
+            herdr("add", n, "--here")
+        self.assertEqual(ids(), [1, 2, 3])
+        herdr("order", "3", "1")
+        self.assertEqual(ids(), [3, 1, 2])
+        herdr("order", "3", "--last")
+        herdr("order", "1", "--after", "2")
+        self.assertEqual(ids(), [2, 1, 3])
+        herdr("add", "d", "--here", "--order", "1")
+        self.assertEqual(ids(), [4, 2, 1, 3])
+        herdr("edit", "3", "--order", "2")
+        self.assertEqual(ids(), [4, 3, 2, 1])
+        tasks = json.loads(herdr("list", "--json"))["tasks"]
+        self.assertEqual([t["order"] for t in tasks], [1, 2, 3, 4])
+        herdr("order", "3", "--clear")
+        self.assertEqual(ids(), [4, 2, 1, 3])
+        herdr("order", "1", "--first", "--last", ok=False)
+        herdr("order", "1", ok=False)
+        herdr("order", "1", "--before", "1", ok=False)
+        herdr("done", "2")
+        herdr("order", "2", "1", ok=False)
 
 
 class Store:

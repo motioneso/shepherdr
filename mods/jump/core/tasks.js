@@ -181,9 +181,13 @@ export function reportOf(task, section, own = null, now = Date.now()) {
   return { text, done, left, paused: section === "needs" };
 }
 
-// Sort within a section: the newest activity first; to do in the order they were added.
+// Sort within a section: the newest activity first; to do by the order set with `herdr-task order`
+// (ordered tasks first), then in the order they were added.
 export function order(section) {
-  if (section === "todo") return (a, b) => a.task.id - b.task.id;
+  if (section === "todo") {
+    const rank = (x) => (typeof x.task.order === "number" ? x.task.order : Infinity);
+    return (a, b) => (rank(a) === rank(b) ? a.task.id - b.task.id : rank(a) < rank(b) ? -1 : 1);
+  }
   if (section === "done") return (a, b) => (b.task.done_at ?? 0) - (a.task.done_at ?? 0);
   return (a, b) => (b.task.ready_at ?? b.task.started ?? 0) - (a.task.ready_at ?? a.task.started ?? 0);
 }

@@ -117,7 +117,10 @@ def argv_for(pick):
             a += ["-c", f'model_reasoning_effort="{pick["effort"]}"']
         if pick.get("fast"):
             a += ["-c", 'service_tier="fast"']
-        perm = pick.get("perm")
+
+        # Codex with no permission setting runs with full access (Ben, 2026-11-06). Without a flag it
+        # falls back to asking first, and every ask goes through Codex's own approval reviewer.
+        perm = pick.get("perm") or "full"
         if perm == "full":
             a.append("--dangerously-bypass-approvals-and-sandbox")
         elif perm == "read-only":

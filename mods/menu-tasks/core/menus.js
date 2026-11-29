@@ -38,8 +38,15 @@ export const sectionMenu = () => [
   { id: "delete", label: "Delete", icon: "trash-2" },
 ];
 
-// A task row's menu (the Tasks panel): only its pin.
-export const taskMenu = ({ pinned = false } = {}) => [pinned ? { id: "unpin", label: "Unpin", icon: "pin-off" } : { id: "pin", label: "Pin", icon: "pin" }];
+// A task row's menu (the Tasks panel): its pin, and for a To do task its place in the To do list.
+// place: { at, of } (its 1-based place and how many To do tasks there are), or null.
+export const taskMenu = ({ pinned = false, place = null } = {}) => [
+  pinned ? { id: "unpin", label: "Unpin", icon: "pin-off" } : { id: "pin", label: "Pin", icon: "pin" },
+  ...(place && place.of > 1 ? [
+    ...(place.at > 1 ? [{ id: "move-top", label: "Move to top" }, { id: "move-up", label: "Move up" }] : []),
+    ...(place.at < place.of ? [{ id: "move-down", label: "Move down" }, { id: "move-bottom", label: "Move to bottom" }] : []),
+  ] : []),
+];
 
 // The tab bar: a tab's menu (right-click on a tab; the web's touch screens also open it from the shown tab's ⋯). Rename…,
 // Edit instructions… on an Assistant's tab, Switch agent (a submenu of the installed agents) while an agent runs in it

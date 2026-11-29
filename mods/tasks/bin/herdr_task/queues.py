@@ -227,3 +227,57 @@ def machine_hold():
         reason = None
     _hold["reason"] = reason
     return reason
+
+
+# ---- To do order ----------------------------------------------------------------------------
+# A To do task may carry "order" (1, 2, 3...). Ordered tasks come first, by order; the rest follow
+# in list order. Changing one renumbers every To do task, so the order is always 1..n.
+
+def is_todo(t):
+    return t.get("state") == "todo" and not t.get("archived")
+
+
+def todo_tasks(tasks):
+    return [t for t in tasks if is_todo(t)]
+
+
+def in_todo_order(tasks):
+    """The To do tasks of `tasks` in order: ordered ones by order (ties by id), then the rest."""
+    todo = todo_tasks(tasks)
+    ordered = sorted((t for t in todo if isinstance(t.get("order"), (int, float))), key=lambda t: (t["order"], t["id"]))
+    return ordered + [t for t in todo if not isinstance(t.get("order"), (int, float))]
+
+
+def listed(tasks):
+    """All of `tasks`, with the To do ones in order, each in a slot a To do task held."""
+    ordered = iter(in_todo_order(tasks))
+    return [next(ordered) if is_todo(t) else t for t in tasks]
+
+
+def move_todo(s, t, position=None, first=False, last=False, before=None, after=None):
+    """Puts To do task `t` at `position` (1 is the top; past the end is the end), first, last, or
+    next to another To do task (`before`/`after`, a ref), then numbers every To do task 1..n."""
+    if not is_todo(t):
+        raise Fail(f"{s.ref(t)} isn't a To do task; only To do tasks have an order.")
+    seq = [x for x in in_todo_order(s.data["tasks"]) if x is not t]
+    if before or after:
+        other = s.find(before or after)
+        if other is t:
+            raise Fail(f"{s.ref(t)} can't go {'before' if before else 'after'} itself.")
+        if other not in seq:
+            raise Fail(f"{s.ref(other)} isn't a To do task.")
+        at = seq.index(other) + (0 if before else 1)
+    elif first:
+        at = 0
+    elif last:
+        at = len(seq)
+    elif position is not None:
+        at = max(0, min(int(position) - 1, len(seq)))
+    else:
+        raise Fail("Say where: a position, --first, --last, --before ID or --after ID.")
+    seq.insert(at, t)
+    for i, x in enumerate(seq, 1):
+        x["order"] = i
+    s.dirty = True
+    return at + 1
+

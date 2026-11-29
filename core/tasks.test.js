@@ -75,6 +75,10 @@ test("order, words and keys", () => {
   const rows = [{ task: { id: 2, done_at: 5 } }, { task: { id: 1, done_at: 9 } }];
   expect([...rows].sort(order("done")).map((r) => r.task.id)).toEqual([1, 2]);
   expect([...rows].sort(order("todo")).map((r) => r.task.id)).toEqual([1, 2]);
+  const todo = (id, o) => ({ task: { id, ...(o === undefined ? {} : { order: o }) } });
+  // Ordered tasks first, by order; the rest after them in the order added.
+  expect([todo(1), todo(2, 2), todo(3), todo(4, 1)].sort(order("todo")).map((r) => r.task.id)).toEqual([4, 2, 1, 3]);
+  expect([todo(2), todo(1)].sort(order("todo")).map((r) => r.task.id)).toEqual([1, 2]);
   expect(ago(NOW - 3 * 60_000, true, NOW)).toBe("3m ago");
   expect(ago(NOW, true, NOW)).toBe("just now");
   expect(autoPrefix("/x/herdr-app-ttt")).toBe("HAT");
