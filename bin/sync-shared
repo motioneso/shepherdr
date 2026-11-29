@@ -16,7 +16,7 @@ hand: it is never overwritten; the run fails and names it (keep its change with 
 the change into lib/<file>). A fresh checkout or worktree has no lib/.last: what git last
 committed of the source stands in for it (a copy equal to that is ours, not hand-edited).
 """
-import hashlib, os, shutil, subprocess, sys
+import hashlib, json, os, shutil, subprocess, sys
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LIB, MODS = os.path.join(HOME, "lib"), os.path.join(HOME, "mods")
@@ -53,6 +53,17 @@ def copies():
     return out
 
 
+def owned():
+    """The mods lib/addons.json lists: the stray-copy scan's scope. An installed app also holds
+    mods this repo doesn't ship (art-*, a machine's own), which are not its copies to judge."""
+    try:
+        with open(os.path.join(LIB, "addons.json")) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return set(d["core"]["mods"]) | {m for a in d["addons"] for m in a.get("mods", [])}
+
+
 def write(path, data):
     tmp = f"{path}.sync-{os.getpid()}"
     with open(tmp, "wb") as f:
@@ -75,6 +86,7 @@ def main(argv):
         print(f"{os.path.relpath(src_of(name), HOME)} <- {os.path.relpath(src, HOME)}")
 
     bad, made = [], []
+    ours = owned()
     for name, mods in table.items():
         lib = read(src_of(name))
         if lib is None:
@@ -107,7 +119,7 @@ def main(argv):
         head = lib.split(b"\n", 1)[0]
         for mod in sorted(os.listdir(MODS)):
             path = os.path.join(MODS, mod, name)
-            if mod not in mods and (read(path) or b"").split(b"\n", 1)[0] == head:
+            if mod not in mods and (ours is None or mod in ours) and (read(path) or b"").split(b"\n", 1)[0] == head:
                 bad.append(f"mods/{mod}/{name} looks like a copy of lib/{name}: add {mod} to lib/COPIES")
 
     for rel in made:

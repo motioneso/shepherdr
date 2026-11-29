@@ -58,6 +58,9 @@ SRC = os.path.join(H, ".local", "share", "shepherdr-src")
 APP = os.path.join(H, ".config", "herdr-app")
 x = json.loads(sys.stdin.buffer.readline())
 out = {}
+# ssh gives a bare PATH (macOS: /usr/bin:/bin:...); the install and doctor look for hc and herdr-app.
+os.environ["PATH"] = os.pathsep.join([os.path.join(H, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin",
+                                      os.environ.get("PATH", "/usr/bin:/bin")])
 
 def mark(p):
     if os.path.islink(p):

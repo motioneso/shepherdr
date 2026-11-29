@@ -354,6 +354,20 @@ class Install(unittest.TestCase):
             shutil.rmtree(clone, ignore_errors=True)
             shutil.rmtree(root, ignore_errors=True)
 
+    def test_doctor_ignores_copies_in_mods_the_repo_does_not_ship(self):
+        """ben-install's extra mods (tasks-here, task-description) carry lib copies lib/COPIES can't list."""
+        run("install", "--root", self.root, "--yes")
+        mods = self.p(APP, "mods")
+        shutil.copytree(os.path.join(mods, "tasks"), os.path.join(mods, "tasks-here"))
+        os.makedirs(os.path.join(mods, "task-description"))
+        shutil.copy(os.path.join(ROOT, "lib", "ui.js"), os.path.join(mods, "task-description", "ui.js"))
+        self.assertIn("whole", run("doctor", "--root", self.root).stdout)
+        # A stray copy inside a mod the repo ships is still caught.
+        stray = os.path.join(mods, "jump", "parked.js")
+        shutil.copy(os.path.join(ROOT, "lib", "parked.js"), stray)
+        d = run("doctor", "--root", self.root, ok=False)
+        self.assertIn("mods/jump/parked.js looks like a copy", d.stdout + d.stderr)
+
     def test_replace_changed_backs_up_and_replaces(self):
         run("install", "--root", self.root, "--yes")
         mine = self.p(APP, "mods/toasts/main.js")
