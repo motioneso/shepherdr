@@ -7,7 +7,9 @@
 //             props().items = [{ key, label, count }], props().current. A pick goes to the
 //             panel as shared "tasks.filterreq" = { key, at }.
 //   "row"     a task row's right-click: Pin or Unpin (props().on) the task props().key, in shared
-//             "tasks.pinned" (mods/tasks keeps the same list).
+//             "tasks.pinned" (mods/tasks keeps the same list). A To do task (props().place =
+//             { at, of }) also offers Move to top, up, down and bottom: a pick goes to the panel as
+//             shared "tasks.orderreq" = { key, how, at }, and the panel runs `herdr-task order`.
 // ↑/↓ move, Enter picks, Esc closes.
 
 import { View, div } from "gpui-kit";
@@ -24,8 +26,9 @@ const GROUPS = [{ key: "status", label: "Status" }, { key: "space", label: "Spac
 function sections() {
   const p = props() ?? {};
   if (p.menu === "row") return [{ title: null, checks: false, current: null,
-    items: taskMenu({ pinned: p.on }).map((it) => ({ key: "pin", label: it.label, icon: `mods/workspace-chrome/${it.icon}.svg` })),
-    pick: () => {
+    items: taskMenu({ pinned: p.on, place: p.place }).map((it) => ({ key: it.id, label: it.label, icon: it.icon ? `mods/workspace-chrome/${it.icon}.svg` : null })),
+    pick: (key) => {
+      if (key.startsWith("move-")) return setShared("tasks.orderreq", { key: p.key, how: key, at: Date.now() });
       const v = shared("tasks.pinned");
       const rest = (Array.isArray(v) ? v : []).filter((k) => k !== p.key);
       setShared("tasks.pinned", p.on ? rest : [...rest, p.key]);

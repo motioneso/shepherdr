@@ -27,6 +27,7 @@ import { button, TEXT, H, RADIUS, red, amber } from "./ui.js";
 
 const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 const DONE_SHOWN = 5; // Done rows a group shows before "Show N more"
+const ROWS_SHOWN = 30; // Rows a group builds before "Show N more" (a long list drew too slowly)
 // Task ids in a monospace column (Herdr ships JetBrains Mono: each character is 0.6 em wide).
 const ID_FONT = "JetBrains Mono", ID_SIZE = TEXT.id, ID_CHAR = ID_SIZE * 0.6;
 // Every list in ~/.herdr/tasks on a machine is read with READ_LISTS and kept by taskLists (one
@@ -56,6 +57,15 @@ async function cli(machine, [command, ...args], folder) {
   try { out = JSON.parse(r.stdout || "null"); } catch {}
   if (r.code !== 0 || !out || out.error) throw new Error(out?.error || r.stderr?.trim() || "herdr-task failed");
   return out;
+}
+
+// A space can list extra folders whose tasks it shows besides its own, by space name, in the shared
+// setting "tasks.extraFolders" (shared.json), e.g. { "Ranger": ["/path/to/ranger-game"] }.
+function inThisSpace(folder) {
+  const a = spaces().find((s) => s.active);
+  if (!a) return true;
+  const extra = shared("tasks.extraFolders");
+  return folder === a.folder || (extra && Array.isArray(extra[a.name]) ? extra[a.name] : []).includes(folder);
 }
 
 export { GROUP_BY };
@@ -235,14 +245,22 @@ export default class Tasks extends View {
     // Ctrl+K's jump (mods/jump) to a task with no chat to open: the list, searched for it, all statuses.
     const sq = shared("tasks.searchreq");
     if (sq?.at && sq.at !== this.searchAt) { this.searchAt = sq.at; this.pickFilter("all"); this.archivedOpen = false; this.query.set_value(String(sq.q ?? "")); }
-    let placed = this.lists.flatMap((l) => l.tasks.map((task) => this.place(l, task)));
+    // A pick of Move to top / up / down / bottom in a row's menu (mods/tasks-menu). One older than a
+    // few seconds is left over from before this panel loaded: it is not run again.
+    const oq = shared("tasks.orderreq");
+    if (oq?.at && oq.at !== this.orderAt) {
+      this.orderAt = oq.at;
+      if (Date.now() - oq.at < 10000) cx.spawn(async (cx) => this.moveTask(oq.key, oq.how, cx));
+    }
+    let placed = this.lists.filter((l) => inThisSpace(l.folder)).flatMap((l) => l.tasks.map((task) => this.place(l, task)));
     // Archived tasks (herdr-task: Done ones archive themselves after a while) leave every list and
     // count: only the Archived view and a search show them, the latest archived first.
     const archived = placed.filter((p) => this.shelved(p)).sort((a, b) => (b.task.archived ?? 0) - (a.task.archived ?? 0));
     placed = placed.filter((p) => !archived.includes(p));
     this.prunePins(placed, cx);
     // Needs you: asks, stuck agents, problems, failed automations (a task ready to merge is in Ready).
-    let inbox = needs();
+    // A layout with an Inbox panel (mods/inbox) shows these there, so Needs you stays empty.
+    let inbox = JSON.stringify(layout() ?? {}).includes('"mod":"inbox"') ? [] : needs();
     this.readAsks(inbox, cx);
     this.readPrefixes(inbox, cx);
     // What the search field holds: only what matches it shows, in its group, every Done one too.
@@ -331,7 +349,7 @@ export default class Tasks extends View {
           const ps = tasksOf[s].filter((p) => !isPin(p));
           // A group shows only when it holds something (To do too).
           if (!ps.length) continue;
-          body.push(this.group(s, STATUS[s], ps.map((p) => this.row(p, t)), t, { open, done: s === "done" ? ps.length : 0 }));
+          body.push(this.group(s, STATUS[s], ps.map((p) => () => this.row(p, t)), t, { open, done: s === "done" ? ps.length : 0 }));
         }
       } else {
         const before = body.length;
@@ -339,7 +357,7 @@ export default class Tasks extends View {
         // quiet after its name (Shepherdr's note).
         const spaceGroup = (l, note) => {
           const ps = sorted(rest.filter((p) => p.list === l));
-          return ps.length ? this.group(`folder:${l.machine ?? ""}:${l.folder}`, placeName(l), ps.map((p) => this.row(p, t)), t, { open, note,
+          return ps.length ? this.group(`folder:${l.machine ?? ""}:${l.folder}`, placeName(l), ps.map((p) => () => this.row(p, t)), t, { open, note,
             hint: l.machine ? `${l.machine}:${l.folder}` : tilde(l.folder, home()), done: ps.filter((p) => p.section === "done").length }) : null;
         };
         const machinesOf = [...new Set(this.lists.map((l) => l.machine ?? null))];
@@ -348,7 +366,7 @@ export default class Tasks extends View {
           const ps = sorted(rest.filter((p) => (p.list.machine ?? null) === mc));
           if (!ps.length) continue;
           const key = `machine:${mc ?? ""}`;
-          if (by === "machine") body.push(this.group(key, machineName(mc), ps.map((p) => this.row(p, t)), t, { open,
+          if (by === "machine") body.push(this.group(key, machineName(mc), ps.map((p) => () => this.row(p, t)), t, { open,
             done: ps.filter((p) => p.section === "done").length, machine: true, first: body.length === before }));
           else {
             body.push(this.group(key, machineName(mc), [], t, { open, machine: true, first: body.length === before, count: ps.length }));
@@ -381,8 +399,12 @@ export default class Tasks extends View {
       .child(v_flex().id("task-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(6)
         .track_focus(this.listFocus)
         .on_mouse_down("left", () => this.listFocus.focus())
+        .when(Boolean(this.drag), (el) => el.cursor_grabbing()
+          .on_window_mouse_up("left", (_e, cx) => this.dragEnd(true, cx))
+          .on_hover((on, cx) => { if (!on && this.drag?.row) { this.drag.row = null; cx.notify(); } }))
         .on_key_down((e, cx) => {
-          if (e.keystroke === "f" && !this.searching) { cx.stop_propagation(); this.query.focus(); cx.notify(); }
+          if (e.keystroke === "escape" && this.drag) { cx.stop_propagation(); this.dragEnd(false, cx); }
+          else if (e.keystroke === "f" && !this.searching) { cx.stop_propagation(); this.query.focus(); cx.notify(); }
           else if (e.keystroke === "escape" && this.archivedOpen) { cx.stop_propagation(); this.archivedOpen = false; cx.notify(); }
         })
         .when(Boolean(this.error), (el) => el.child(h_flex().m(6).p(10).gap(8).items_start().rounded(RADIUS.card).bg(t.surface).border_1().border_color(t.border)
@@ -563,8 +585,10 @@ export default class Tasks extends View {
   group(key, label, rows, t, { hint, done = 0, open = false, note = null, machine = false, first = false, count = rows.length } = {}) {
     const shut = !open && this.shut(key);
     const all = open || this.allDone.has(key);
-    const cut = !all && done > DONE_SHOWN ? done - DONE_SHOWN : 0;
-    const shown = cut ? rows.slice(0, rows.length - cut) : rows;
+    let cut = !all && done > DONE_SHOWN ? done - DONE_SHOWN : 0;
+    if (!all && rows.length - cut > ROWS_SHOWN) cut = rows.length - ROWS_SHOWN;
+    // Rows may be given as functions, built only when shown.
+    const shown = (cut ? rows.slice(0, rows.length - cut) : rows).map((r) => (typeof r === "function" ? r() : r));
     return v_flex().flex_none().gap(1)
       .when(machine && !first, (el) => el.mt(4).pt(6).border_t(1).border_color(t.border))
       // As Shepherdr's: the whole heading is the button; the chevron in the rows' icon column
@@ -582,7 +606,7 @@ export default class Tasks extends View {
           .when(Boolean(note), (el) => el.child(div().flex_none().text_color(t.dim).child(`· ${note}`))))
         .child(div().flex_none().text_color(t.dim).child(count ? String(count) : "")))
       .when(!shut, (el) => el.children(shown)
-        .when(cut > 0 || (!open && all && done > DONE_SHOWN), (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+        .when(cut > 0 || (!open && all && (done > DONE_SHOWN || rows.length > ROWS_SHOWN)), (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
           .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => {
             if (all) this.allDone.delete(key); else this.allDone.add(key);
@@ -763,8 +787,73 @@ export default class Tasks extends View {
       go: this.target(p), glyph: this.glyph(p, w), ref: refOf(list, task), title: task.title, sub, left,
       dim: section === "done", selected: focused, where: this.whereOf(list.machine, placeName(list)),
       action: section === "ready" ? this.acceptButton(p, t) : null,
-      pin: this.shelved(p) ? null : { key, on: this.pins().has(key) },
+      pin: this.shelved(p) ? null : { key, on: this.pins().has(key), place: section === "todo" ? this.todoPlace(list, task) : null },
     }, t);
+  }
+
+  // A To do task's place in its list's To do order (core/tasks.js order, set by `herdr-task order`):
+  // { at, of }, 1-based. The order is worked out once a render for each list.
+  todoSeq(list) {
+    const cache = this.frame ? (this.frame.todoSeq ??= new Map()) : new Map();
+    if (!cache.has(list)) cache.set(list, list.tasks.filter((x) => x.state === "todo" && !x.archived).map((x) => ({ task: x })).sort(order("todo")).map((x) => x.task));
+    return cache.get(list);
+  }
+
+  todoPlace(list, task) {
+    const seq = this.todoSeq(list), i = seq.indexOf(task);
+    return i < 0 ? null : { at: i + 1, of: seq.length };
+  }
+
+  // Drag to reorder (To do rows). this.drag = { key, list, row, side }: the row being dragged, its
+  // list, and the row boundary the pointer is over (row's key and "top" or "bottom"), or null.
+  // Rows of the same list only. Release commits through moveTask; Escape or release off a row cancels.
+  dragStart(key, cx) {
+    this.drag = { key, list: key.slice(0, key.lastIndexOf("#")), row: null, side: null };
+    this.listFocus.focus();
+    cx.notify();
+  }
+
+  dragOver(pin, e, cx) {
+    const d = this.drag;
+    if (!d) return;
+    const side = e.local_position.y > e.bounds.height / 2 ? "bottom" : "top";
+    if (d.row === pin.key && d.side === side) return;
+    d.row = pin.key; d.side = side;
+    cx.notify();
+  }
+
+  dragEnd(commit, cx) {
+    const d = this.drag;
+    this.drag = null;
+    cx.notify();
+    if (!commit || !d?.row) return;
+    const hash = d.key.lastIndexOf("#"), colon = d.key.indexOf(":");
+    const machine = d.key.slice(0, colon) || null, folder = d.key.slice(colon + 1, hash);
+    const list = this.lists.find((l) => (l.machine ?? null) === machine && l.folder === folder);
+    if (!list) return;
+    const seq = this.todoSeq(list).map((x) => taskKey(list, x));
+    const from = seq.indexOf(d.key), over = seq.indexOf(d.row);
+    if (from < 0 || over < 0) return;
+    // Insert before this index in the list with every row in place, then close the gap the drag left.
+    const gap = over + (d.side === "bottom" ? 1 : 0);
+    const to = gap > from ? gap - 1 : gap;
+    if (to === from) return;
+    cx.spawn(async (cx) => this.moveTask(d.key, to + 1, cx));
+  }
+
+  // A pick of Move to top / up / down / bottom in a row's menu (shared "tasks.orderreq", from
+  // mods/tasks-menu) runs `herdr-task order` on the machine that holds the list, then reads it again.
+  async moveTask(key, how, cx) {
+    const hash = key.lastIndexOf("#"), colon = key.indexOf(":");
+    const machine = key.slice(0, colon) || null, folder = key.slice(colon + 1, hash), id = Number(key.slice(hash + 1));
+    const list = this.lists.find((l) => (l.machine ?? null) === machine && l.folder === folder);
+    const task = list?.tasks.find((x) => x.id === id);
+    if (!task) return;
+    const i = this.todoSeq(list).indexOf(task);
+    const to = typeof how === "number" ? [String(how)] : how === "move-top" ? ["--first"] : how === "move-bottom" ? ["--last"] : [String(how === "move-up" ? i : i + 2)];
+    try { await cli(machine, ["order", refOf(list, task), ...to], folder); }
+    catch (e) { this.error = `Couldn't move ${refOf(list, task)}: ${e?.message ?? e}`; cx.notify(); }
+    await this.load(cx, machine);
   }
 
   // The person's pinned tasks (shared "tasks.pinned": task keys), once a render.
@@ -787,7 +876,10 @@ export default class Tasks extends View {
   // The row's right-click menu (mods/tasks-menu): Pin / Unpin, at the pointer. Rows show no pin of
   // their own: a pinned task sits in the Pinned group.
   rowMenu(pin) {
-    openOverlay({ mod: "tasks-menu", kind: "popup", at: "pointer", width: 160, height: 8 + 32, props: { menu: "row", key: pin.key, on: pin.on } });
+    // Pin, then the Move items a To do task gets (core/menus.js taskMenu: two when it is at the
+    // top or bottom of two or more, else four).
+    const pl = pin.place, moves = pl && pl.of > 1 ? (pl.at > 1 ? 2 : 0) + (pl.at < pl.of ? 2 : 0) : 0;
+    openOverlay({ mod: "tasks-menu", kind: "popup", at: "pointer", width: 160, height: 8 + 32 * (1 + moves), props: { menu: "row", key: pin.key, on: pin.on, place: pl } });
   }
 
   // Ready = "looks done, your call": Accept is the person's one action here, one solid 20 button
@@ -816,7 +908,7 @@ export default class Tasks extends View {
   // The row has no hover hint: the title has one when it's likely cut (then the whole title) or
   // the row can only name an error (`why`, its message); the second line, when it was cut.
   // `left`: the minutes left, small under the glyph in the working color. `meta`: a short note at
-  // the first line's end (an automation's next run). `pin`: { key, on }: Pin / Unpin in the row's right-click menu.
+  // the first line's end (an automation's next run). `pin`: { key, on, place }: Pin / Unpin, and Move for To do, in the row's right-click menu.
   line(id, { go, why, glyph, ref, title, sub, left, dim, selected, meta, metaColor, where, action, pin }, t) {
     const idCol = this.idWidth > 1 && Boolean(ref);
     const two = Boolean(sub) || Boolean(action);
@@ -830,8 +922,20 @@ export default class Tasks extends View {
       .child(div().id(`${id}-title`).flex_auto().min_w(64).truncate().text_color(dim ? t.muted : t.foreground).when(Boolean(tip), (el) => el.tooltip(tip)).child(title))
       .when(Boolean(meta), (el) => el.child(div().flex_none().pl(4).text_size(TEXT.id).text_color(metaColor ?? t.dim).child(meta)))
       .when(!two && Boolean(where), (el) => el.child(place().flex_shrink(1000).when(!meta, (el) => el.pl(4))));
+    // To do rows get a grip at the left edge. While one is dragged, rows of its list follow the pointer and
+    // show a thin line at the boundary it is over.
+    const drag = this.drag, canDrag = Boolean(pin?.place) && pin.place.of > 1;
+    const sameList = Boolean(drag && canDrag && pin.key.slice(0, pin.key.lastIndexOf("#")) === drag.list);
+    const mark = sameList && drag.row === pin.key && drag.key !== pin.key ? drag.side : null;
     const row = h_flex().id(id).relative().flex_none().px(8).gap(10).rounded(RADIUS.card)
       .when(Boolean(selected), (el) => el.bg(t.selected))
+      .when(Boolean(drag && drag.key === pin?.key), (el) => el.opacity(0.45))
+      .when(sameList, (el) => el.on_mouse_move((e, cx) => this.dragOver(pin, e, cx)))
+      .when(canDrag, (el) => el.child(div().id(`${id}-grip`).absolute().left(0).top(0).bottom(0).w(10).flex().items_center().justify_center().cursor_grab()
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.dragStart(pin.key, cx); })
+        .child(svg("mods/tasks/grip.svg").size(10).flex_none().text_color(t.dim))))
+      .when(mark === "top", (el) => el.child(div().absolute().left(8).right(8).top(-1).h(2).rounded(1).bg(t.foreground)))
+      .when(mark === "bottom", (el) => el.child(div().absolute().left(8).right(8).bottom(-1).h(2).rounded(1).bg(t.foreground)))
       .when(Boolean(pin), (el) => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.rowMenu(pin); }))
       .when(Boolean(go), (el) => el.cursor_pointer().hover((s) => s.bg(selected ? t.selected : t.hover)).on_click((_e, cx) => { go(); cx.notify(); }));
     if (!two) return row.h(32).items_center()
