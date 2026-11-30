@@ -2225,7 +2225,7 @@ export default class Chat extends View {
         const rows = Object.values(menus).reduce((n, m) => n + m.models.length, 0);
         const W = 300, H = 2 + 10 + 26 + 31 * rows + 9 + 26 + 34 + 31 + 31 + 33;
         openOverlay({ mod: "chat-models", kind: "popup", frame: "none", width: W, height: H,
-          at: at ? { x: Math.max(8, at.x - W + 90), y: Math.max(8, at.y - H - 10) } : "pointer",
+          at: at ? { x: Math.max(8, at.x - (W - 90) * this.z()), y: Math.max(8, at.y - (H + 10) * this.z()) } : "pointer",
           props: { pane: this.pickKey(), remote, height: H, select: name ? findModel(menus, name) : null,
             current: { agent: c.agent, model: currentRow, effort: c.effort ?? null, fast: c.fast, perm: c.perm ?? null },
             menus, icons, permDefault: { claude: dflts.claude?.mode ?? "manual", codex: "auto", agy: null, opencode: null, muse: null } } });
@@ -2243,7 +2243,7 @@ export default class Chat extends View {
     const b = this.composerAt;
     if (this.phase === "fresh") {
       if (!this.choice?.sel || !this.choice?.data) return;
-      if (b) this.choice.at = { x: b.x + b.width - 120, y: b.y + b.height - 32, width: 80, height: 28 };
+      if (b) { const z = this.z(); this.choice.at = { x: b.x + b.width - 120 * z, y: b.y + b.height - 32 * z, width: 80 * z, height: 28 * z }; }
       choices.openMenu(this.choice, name ? findModel(this.choice.data.menus, name) : null);
       return;
     }
@@ -2252,7 +2252,7 @@ export default class Chat extends View {
       cx.timer.after(6000, (cx) => { this.note = null; cx.notify(); });
       return;
     }
-    this.openPicker(b ? { x: b.x + b.width - 90, y: b.y + b.height - 18 } : this.pickAt, cx, name);
+    this.openPicker(b ? { x: b.x + b.width - 90 * this.z(), y: b.y + b.height - 18 * this.z() } : this.pickAt, cx, name);
   }
 
   // Who the picker's Restart is for (chat-models' props.pane, back in shared "chat.restartreq"):
@@ -3536,11 +3536,11 @@ export default class Chat extends View {
       .child(div().relative().w_full().min_h(TEXT_ROW).px(12).pt(9).pb(4)
         // Measured, unseen: a line's height, and the words' height at the box's width (sizeBox()).
         .child(div().id("chat-line-h").absolute().top(0).left(0).opacity(0).text_size(13).child("Xg")
-          .on_size_change((size, cx) => { if (Math.abs((this.lineH ?? 0) - size.height) > 0.1) { this.lineH = size.height; this.sizeBox(); cx.notify(); } }))
+          .on_size_change((size, cx) => { const h = layoutPx(size.height, this.z()); if (Math.abs((this.lineH ?? 0) - h) > 0.1) { this.lineH = h; this.sizeBox(); cx.notify(); } }))
         .child(div().absolute().top(0).left(12).right(12).h(0).overflow_hidden().opacity(0)
           .child(div().id("chat-text-h").w_full().text_size(13)
             .child(/\n$/.test(this.box.value()) || !this.box.value() ? `${this.box.value()} ` : this.box.value())
-            .on_size_change((size, cx) => { if (Math.abs((this.textH ?? 0) - size.height) > 0.1) { this.textH = size.height; this.sizeBox(); cx.notify(); } })))
+            .on_size_change((size, cx) => { const h = layoutPx(size.height, this.z()); if (Math.abs((this.textH ?? 0) - h) > 0.1) { this.textH = h; this.sizeBox(); cx.notify(); } })))
         .child(Textarea.new(this.box).w_full().text_size(13).text_color(t.foreground)
           .when(Boolean(this.boxSpare && this.lineH), (el) => el.mb(-this.lineH)))
         .when(!this.box.value().trim(), (el) => el.child(div().absolute().top(9).left(12).text_size(13).text_color(t.dim)
