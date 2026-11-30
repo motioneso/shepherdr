@@ -307,13 +307,18 @@ export default class Tasks extends View {
 
   // Count of tasks in a list that are running with a live agent, cached once per list per render
   // on this.frame so many queued rows stay O(1) each instead of rescanning list.tasks every row.
+  // Outside render() (e.g., click handler), resolves liveMap() at most once for the whole call.
   runningCount(list) {
     const f = this.activeFrame();
     const cache = f ? (f.runningCount ??= new Map()) : null;
     if (cache?.has(list)) return cache.get(list);
     let n = 0;
+    let byTask = null;
+    const prefix = `${list.machine ?? ""}\0${list.slug}#`;
     for (const x of (list._active ?? list.tasks)) {
-      if (x.state === "running" && this.live(list, x).length) n++;
+      if (x.state !== "running") continue;
+      byTask ??= this.liveMap();
+      if (byTask.get(`${prefix}${x.id}`)?.length) n++;
     }
     cache?.set(list, n);
     return n;

@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 
 // Lightweight GPUI builder stub so the real mods/tasks/main.js Tasks view can run its full
 // render(cx) / draw(cx) pipeline inside Bun tests without a window.
@@ -37,6 +37,7 @@ let mockMachines = [];
 let mockLayout = { id: "root", children: [{ id: "tasks-thread" }, { content: { mod: "inbox" } }] };
 let sharedState = {};
 let lastOpenedThread = null;
+let terminalsReadCount = 0;
 
 mock.module("gpui-kit", () => ({
   View: FakeView,
@@ -57,7 +58,7 @@ mock.module("herdr", () => ({
   machines: () => mockMachines,
   agents: () => [],
   panes: () => [],
-  terminals: () => mockTerminals,
+  terminals: () => { terminalsReadCount++; return mockTerminals; },
   spaces: () => mockSpaces,
   exec: async () => ({ code: 0, stdout: "", stderr: "" }),
   hc: async () => ({ code: 0, stdout: "", stderr: "" }),
@@ -142,6 +143,15 @@ function buildStressList({ folder, slug, prefix, runningCount, queuedCount, todo
 }
 
 describe("Tasks panel render budget with many queued tasks", () => {
+  afterEach(() => {
+    mockTerminals = [];
+    mockSpaces = [];
+    mockMachines = [];
+    sharedState = {};
+    lastOpenedThread = null;
+    terminalsReadCount = 0;
+  });
+
   test("caches runningCount once per list per render and stays well inside the 50ms budget across 1,000+ tasks and 80 queued rows", async () => {
     const { default: Tasks } = await import("../mods/tasks/main.js");
     const big = buildStressList({
@@ -260,12 +270,22 @@ describe("Tasks panel render budget with many queued tasks", () => {
     expect(panel.queueReason(other, other.tasks[4])).toBe("Starts soon");
     panel.frame = null;
 
-    // Verify target(p) computes queued note lazily on click and writes the capitalized reason
+    // Verify target(p) computes queued note lazily on click (0 queueReason calls during target(),
+    // 1 on click) and resolves liveMap/terminals() at most once outside render().
+    let qrCalls = 0;
+    const origQR = panel.queueReason.bind(panel);
+    panel.queueReason = (...args) => { qrCalls++; return origQR(...args); };
     const queuedPlacement = panel.place(big, big.tasks[10]);
+    qrCalls = 0;
+    terminalsReadCount = 0;
     const openFn = panel.target(queuedPlacement);
     expect(typeof openFn).toBe("function");
+    expect(qrCalls).toBe(0);
     openFn();
+    expect(qrCalls).toBe(1);
+    expect(terminalsReadCount).toBeLessThanOrEqual(1);
     expect(lastOpenedThread?.note).toBe("After RG-1");
+    panel.queueReason = origQR;
 
     // Now switch to All mode across all 1,202 tasks (100 queued tasks across both spaces) and verify budget
     panel.allSpaces = true;
