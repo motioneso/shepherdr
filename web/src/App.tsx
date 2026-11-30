@@ -45,6 +45,7 @@ import * as TK from '@core/tasks.js'
 const capital = TK.capital as (s: string) => string
 import { Drawer as SlideDrawer, Stack } from './Stack.tsx'
 import { machineName, type Place, type Snapshot, type Task } from '@shared/types.ts'
+import { badgeCount } from '@shared/inbox.ts'
 import {
   BackIcon,
   BellIcon,
@@ -59,6 +60,8 @@ import {
   FootButton,
   Head,
   IconButton,
+  InboxBadge,
+  InboxIcon,
   Menu,
   MOD,
   MenuIcon,
@@ -219,8 +222,8 @@ function Sidebar() {
 function Drawer() {
   const open = useUI((u) => u.drawer)
   const phone = useUI((u) => u.device === 'phone')
-  // a swipe opens it only while nothing is over the place (a menu, a sheet, settings; a task, on a phone)
-  const can = useUI((u) => !u.settings && !u.menu && !u.taskMenu && !u.plus && !u.pick && !u.search && !u.viewer && !u.photo && !u.adding && !(phone && (u.task || u.sheet)))
+  // a swipe opens it only while nothing is over the place (a menu, a sheet, settings; a task or inbox card, on a phone)
+  const can = useUI((u) => !u.settings && !u.menu && !u.taskMenu && !u.plus && !u.pick && !u.search && !u.viewer && !u.photo && !u.adding && !(phone && (u.task || u.sheet || u.inboxCard)))
   const P = registry.views.places
   return (
     <SlideDrawer
@@ -375,32 +378,49 @@ function NeedsAttention() {
   return <AttentionBadge need={snap.needs.length} ready={0} scope="everywhere" />
 }
 
-/** The lists' tasks, or their artifacts: what their chips hold */
+/** Open cards in the Inbox (herdr-inbox): red count badge, matching desktop Inbox tab. */
+function InboxAttention() {
+  const snap = useSnap()!
+  return <InboxBadge count={badgeCount(snap.inbox?.cards ?? [])} />
+}
+
+/** The lists' tasks, inbox, or artifacts: what their chips hold */
 function SideList({ snap }: { snap: Snapshot }) {
   const place = placeOf(snap, useUI((u) => u.place))
   const view = useStore((s) => listView(s.ui, snap))
   const shown = useUI((u) => u.side)
+  const inboxCard = useUI((u) => u.inboxCard)
   const Tasks = registry.views.tasks
   const TasksMenu = registry.views.tasksMenu
   const Artifacts = registry.views.artifacts
   const Needs = registry.views.needs
+  const Inbox = registry.views.inbox
   // Herdr's own Files and Changes, the space's folder (the tab bar's buttons, as shared "workspace.panels" has them)
   const Space = registry.views.spacePanel
   const herdr = (shown === 'files' || shown === 'changes') && Space && (snap.panels ?? ['files', 'changes']).includes(shown) ? shown : null
-  const side = herdr ?? ((shown === 'artifacts' && Artifacts) || (shown === 'needs' && Needs) ? shown : 'tasks')
-  const title = { tasks: 'Tasks', needs: 'Needs you', artifacts: 'Artifacts', files: 'Files', changes: 'Changes' }[side]
+  const side = herdr ?? ((shown === 'artifacts' && Artifacts) || (shown === 'needs' && Needs) || (shown === 'inbox' && Inbox) ? shown : 'tasks')
+  const title = { tasks: 'Tasks', needs: 'Needs you', artifacts: 'Artifacts', inbox: 'Inbox', files: 'Files', changes: 'Changes' }[side]
+  // When an inbox card is open inline on a wide screen, InboxDetail renders its own "‹ Inbox" header.
+  const inboxInline = side === 'inbox' && !!inboxCard
   return (
     <section className="@container/side flex min-h-0 min-w-0 flex-1 flex-col border-l border-line" aria-label={title}>
-      <Head>
-        {/* 3.0's side panel: its name over it; which one shows (and what needs you, counted) is the tab bar's buttons */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <h2 className="min-w-0 truncate font-semibold">{title}</h2>
-        </div>
-        {side === 'tasks' && TasksMenu ? <TasksMenu key={view.key} place={place} /> : null}
-      </Head>
+      {inboxInline ? null : (
+        <Head>
+          {/* 3.0's side panel: its name over it; which one shows (and what needs you, counted) is the tab bar's buttons */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <h2 className="min-w-0 truncate font-semibold">{title}</h2>
+            {side === 'inbox' ? <InboxAttention /> : null}
+          </div>
+          {side === 'tasks' && TasksMenu ? <TasksMenu key={view.key} place={place} /> : null}
+        </Head>
+      )}
       {herdr && Space ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <Space place={place} what={herdr} />
+        </div>
+      ) : side === 'inbox' && Inbox ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Inbox />
         </div>
       ) : (
         <div className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain">{side === 'needs' && Needs ? <Needs /> : side === 'artifacts' && Artifacts ? <Artifacts placeId={place.id} /> : Tasks ? <Tasks placeId={place.id} /> : null}</div>
@@ -791,13 +811,30 @@ function WideLayout({ snap }: { snap: Snapshot }) {
 function PhoneLayout({ snap }: { snap: Snapshot }) {
   const task = taskOf(snap, useUI((u) => u.task))
   const settings = useUI((u) => !!u.settings)
+  const inboxCard = useUI((u) => u.inboxCard)
   const Settings = registry.views.settings
-  // a task's chat, or settings, push over the place
-  const top = settings && Settings ? <Settings /> : task ? <TaskPage task={task} /> : null
-  return <Stack base={<PhoneHome snap={snap} />} top={top} topKey={settings ? 'settings' : (task?.id ?? null)} onBack={() => setUI(settings ? { settings: null } : { task: null })} />
+  const InboxDetail = registry.views.inboxDetail
+  // a task's chat, an open inbox card, or settings, push over the place
+  const top =
+    settings && Settings ? (
+      <Settings />
+    ) : task ? (
+      <TaskPage task={task} />
+    ) : inboxCard && InboxDetail ? (
+      <InboxDetail cardId={inboxCard} />
+    ) : null
+  const topKey = settings ? 'settings' : (task?.id ?? (inboxCard ? `inbox:${inboxCard}` : null))
+  return (
+    <Stack
+      base={<PhoneHome snap={snap} />}
+      top={top}
+      topKey={topKey}
+      onBack={() => setUI(settings ? { settings: null } : task ? { task: null } : { inboxCard: null })}
+    />
+  )
 }
 
-/** The place: its chat, tasks or artifacts, the bar to switch them, and the drawer a swipe right opens */
+/** The place: its chat, tasks, artifacts or inbox, the bar to switch them, and the drawer a swipe right opens */
 function PhoneHome({ snap }: { snap: Snapshot }) {
   const place = placeOf(snap, useUI((u) => u.place))
   // Tasks and Artifacts show what their chips hold: pinned, the top bar says so and names them
@@ -810,12 +847,13 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
   const Tasks = registry.views.tasks
   const TasksMenu = registry.views.tasksMenu
   const Artifacts = registry.views.artifacts
+  const Inbox = registry.views.inbox
   return (
     <div data-drawer-from className="relative flex min-h-0 flex-1 flex-col">
       <PhoneTop
         left={<MenuButton />}
-        // as 3.0's panels: the chat names its space; Tasks and Artifacts are their panels, everything in them
-        name={tab === 'tasks' ? 'Tasks' : tab === 'artifacts' ? 'Artifacts' : place.name}
+        // as 3.0's panels: the chat names its space; Tasks, Artifacts and Inbox are their panels, everything in them
+        name={tab === 'tasks' ? 'Tasks' : tab === 'artifacts' ? 'Artifacts' : tab === 'inbox' ? 'Inbox' : place.name}
         icon={tab === 'chat' ? <PlaceIcon level={2} className="text-fg2" /> : undefined}
         kind={tab === 'chat' ? placeKind(snap, place) : undefined}
         mark={tab === 'chat' ? <PlaceMarks place={place} /> : undefined}
@@ -838,6 +876,10 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
             tabChat ? <Chat key={tabChat} chatKey={tabChat} placeholder={`Message ${place.tabs?.find((t) => t.term === tabChat)?.prog ?? 'the agent'}`} /> : <Chat chatKey={place.chat} placeholder="Message the Coordinator" unreachable={unreachable(place, snap)} />
           ) : null}
         </div>
+      ) : tab === 'inbox' && Inbox ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Inbox />
+        </div>
       ) : (
         <div className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain">{tab === 'needs' && registry.views.needs ? <registry.views.needs /> : tab === 'artifacts' && Artifacts ? <Artifacts placeId={place.id} /> : Tasks ? <Tasks placeId={place.id} /> : null}</div>
       )}
@@ -848,37 +890,38 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
   )
 }
 
-/** Chat | Tasks | Artifacts and Search at the bottom of the phone (3.0 has no Needs you view: it is Tasks' first section) */
+/** Chat | Tasks | Artifacts | Inbox and Search at the bottom of the phone */
 function PhoneBar() {
   const tab = useUI((u) => u.tab)
   return (
-    <div className="flex shrink-0 items-center gap-2 px-4 pt-1 pb-[max(env(safe-area-inset-bottom),--spacing(4))] max-[359px]:gap-1">
-      {/* each tab as wide as its words and the rest shared out, so Tasks with its count gets the room it needs and the
-          count never crowds the next tab */}
-      <div role="group" aria-label="View" className="flex flex-1 rounded-full bg-bubble p-1">
+    <div className="flex shrink-0 items-center gap-1.5 px-3 pt-1 pb-[max(env(safe-area-inset-bottom),--spacing(4))] min-[390px]:gap-2">
+      {/* each tab shares the pill cleanly with overflow-hidden so Tasks and Inbox badges never bleed past 360px+ */}
+      <div role="group" aria-label="View" className="flex min-w-0 flex-1 overflow-hidden rounded-full bg-bubble p-1">
         {(
           [
             ['chat', 'Chat', ChatIcon],
             ...(registry.views.needs ? [['needs', 'Needs you', BellIcon] as const] : []),
             ['tasks', 'Tasks', TasksIcon],
             ...(registry.views.artifacts ? [['artifacts', 'Artifacts', PageIcon] as const] : []),
+            ...(registry.views.inbox ? [['inbox', 'Inbox', InboxIcon] as const] : []),
           ] as const
         ).map(([k, l, Icon]) => (
           <button
             key={k}
             type="button"
+            data-phone-tab={k}
             aria-pressed={tab === k}
-            onClick={() => setUI({ tab: k, pick: null, plus: null, menu: false })}
-            className="relative flex h-12 min-w-0 flex-auto items-center justify-center gap-1.5 rounded-full text-[0.875rem] whitespace-nowrap text-fg2 aria-pressed:bg-seg-on aria-pressed:text-fg aria-pressed:shadow-seg max-[359px]:gap-1"
+            onClick={() => setUI({ tab: k, inboxCard: null, pick: null, plus: null, menu: false })}
+            className="relative flex h-12 min-w-0 flex-auto items-center justify-center gap-1 overflow-hidden rounded-full px-1 text-[0.75rem] whitespace-nowrap text-fg2 aria-pressed:bg-seg-on aria-pressed:text-fg aria-pressed:shadow-seg min-[390px]:px-1.5 min-[390px]:text-[0.8125rem] min-[430px]:text-[0.875rem]"
           >
-            {/* four tabs and Search: most phones have room for the words only, a phone in Display Zoom (320px) for fewer */}
+            {/* four tabs and Search: narrow phones show words + counts, wider phones show icons */}
             <Icon className={clsx(ic, 'max-[479px]:hidden')} />
-            {k === 'needs' ? <>Needs<span className="max-[359px]:hidden"> you</span></> : l}
-            {k === 'tasks' ? <TaskAttention /> : k === 'needs' ? <NeedsAttention /> : null}
+            <span className="truncate">{k === 'needs' ? <>Needs<span className="max-[359px]:hidden"> you</span></> : l}</span>
+            {k === 'tasks' ? <TaskAttention /> : k === 'needs' ? <NeedsAttention /> : k === 'inbox' ? <InboxAttention /> : null}
           </button>
         ))}
       </div>
-      <RoundButton label="Search" className="size-14 max-[359px]:size-12" onClick={() => setUI({ search: true, searchScope: undefined })}>
+      <RoundButton label="Search" className="size-11 shrink-0 min-[390px]:size-12" onClick={() => setUI({ search: true, searchScope: undefined })}>
         <SearchIcon className={ic} />
       </RoundButton>
     </div>

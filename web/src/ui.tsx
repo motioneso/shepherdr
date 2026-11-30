@@ -196,6 +196,16 @@ export function CrookIcon({ className }: { className?: string }) {
    Heroicon is a channel's # or an outline server */
 const outline = (className?: string) => clsx('size-4 shrink-0 fill-none stroke-current', className)
 
+/** Inbox tray icon (same Lucide path as desktop ben/mods/inbox/inbox.svg) */
+export function InboxIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={outline(className)} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </svg>
+  )
+}
+
 /** a project: a channel's # */
 export function HashIcon({ className }: { className?: string }) {
   return (
@@ -562,6 +572,17 @@ export function AttentionBadge({ need: allNeed, ready: allReady, scope }: { need
       className={clsx('attention-badge', split && 'attention-badge-split')}>
       {need > 0 ? <span aria-hidden="true" className="attention-badge-need">{cap(need)}</span> : null}
       {ready > 0 ? <span aria-hidden="true" className="attention-badge-ready">{cap(ready)}</span> : null}
+    </span>
+  )
+}
+
+/** Open inbox card count badge (matches desktop Inbox tab badge; capped at 9+ like countBadge). */
+export function InboxBadge({ count }: { count: number }) {
+  if (!count) return null
+  const label = `${count} open in Inbox`
+  return (
+    <span role="img" aria-label={label} title={label} data-inbox-badge className="attention-badge">
+      <span aria-hidden="true" className="attention-badge-need">{count > 9 ? '9+' : count}</span>
     </span>
   )
 }
@@ -1048,7 +1069,7 @@ export function Head({ children, className, conversation }: { children: ReactNod
 
 /** A phone screen's top: round buttons either side, the title centred and as wide as the buttons leave room for; a
  *  mark after the subtitle */
-export function PhoneTop({ left, dot, icon, p, name, kind, mark, right, report, expandName }: { left?: ReactNode; dot?: Status; icon?: ReactNode; p?: number; name: string; kind?: ReactNode; mark?: ReactNode; right?: ReactNode; report?: Report; expandName?: boolean }) {
+export function PhoneTop({ left, dot, icon, p, name, kind, mark, right, report, expandName, expandLabel = 'task title' }: { left?: ReactNode; dot?: Status; icon?: ReactNode; p?: number; name: string; kind?: ReactNode; mark?: ReactNode; right?: ReactNode; report?: Report; expandName?: boolean; expandLabel?: string }) {
   const [expanded, setExpanded] = useState(false)
   return (
     // under a bar at the top (offline, a call) the notch is already kept clear
@@ -1059,7 +1080,7 @@ export function PhoneTop({ left, dot, icon, p, name, kind, mark, right, report, 
           {dot ? <Dot s={dot} p={p} halo /> : null}
           {icon}
           {expandName ? (
-            <button type="button" aria-label={`${expanded ? 'Collapse' : 'Show full'} task title: ${name}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className={clsx('min-w-0 text-left break-words', !expanded && 'line-clamp-2')}>
+            <button type="button" aria-label={`${expanded ? 'Collapse' : 'Show full'} ${expandLabel}: ${name}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className={clsx('min-w-0 text-left break-words', !expanded && 'line-clamp-2')}>
               {name}
             </button>
           ) : <span className="truncate">{name}</span>}

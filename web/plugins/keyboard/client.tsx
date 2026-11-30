@@ -87,6 +87,7 @@ function back(ui: UI): Partial<UI> | null {
   if (ui.photo) return { photo: null }
   if (ui.viewer) return (closeArtifact(), {})
   if (ui.pick) return { pick: null }
+  if (ui.inboxCard) return { inboxCard: null }
   if (ui.task) return { task: null }
   if (ui.archived) return { archived: null }
   return null

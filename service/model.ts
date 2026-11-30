@@ -99,6 +99,9 @@ export class Model {
   /** The connected other machines. */
   machineNames() { return this.machines; }
 
+  /** Every known other machine (connected or offline). */
+  knownMachineNames() { return this.known.map((m) => m.name); }
+
   /** Builds again soon (something the snapshot shows changed outside: an ask). */
   rebuild() { this.soon(); }
 
