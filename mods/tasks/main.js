@@ -33,6 +33,7 @@ const DONE_SHOWN = 5; // Done rows a group shows before "Show N more"
 const ROWS_SHOWN = 30; // Rows a group builds before "Show N more" (a long list drew too slowly)
 const ALL_ROWS_SHOWN = 12; // Status/flat group cap in All mode before "Show N more" (keeps QuickJS under 50ms)
 const ALL_SPACE_ROWS = 6; // Space group cap in All mode before "Show N more"
+const PAGE_STEP = 20; // Incremental rows added per "Show more" click (non-persisted so huge lists never wedge)
 // Task ids in a monospace column (Herdr ships JetBrains Mono: each character is 0.6 em wide).
 const ID_FONT = "JetBrains Mono", ID_SIZE = TEXT.id, ID_CHAR = ID_SIZE * 0.6;
 // Every list in ~/.herdr/tasks on a machine is read with READ_LISTS and kept by taskLists (one
@@ -102,6 +103,7 @@ export default class Tasks extends View {
     if (shared("tasks.menuopen")) setShared("tasks.menuopen", null); // left over if the app quit with More open
     if (shared("tasks.spacemenuopen")) setShared("tasks.spacemenuopen", null); // left over if the app quit with Spaces open
     this.allDone = saved("alldone");
+    this.pageLimits = new Map(); // non-persisted incremental "Show more" limits for flat/archived/search views
     this.asks = new Map(); // an ask's id -> its words (asks.js), read from the hook's request
     this.reading = new Set();
     this.prefixes = new Map(); // another folder's list (not loaded here): "<machine> <slug>" -> its prefix (null: none found)
@@ -234,9 +236,16 @@ export default class Tasks extends View {
     this.lists = [...this.byMachine.entries()].sort(([a], [b]) => order.indexOf(a || null) - order.indexOf(b || null)).flatMap(([, ls]) => ls);
   }
 
+  // Current render's frame cache, guarded against staleness if QuickJS interrupts a render
+  // (QuickJS skips finally on interruption, matching lib/live.js's 250ms staleness guard).
+  activeFrame() {
+    const f = this.frame;
+    return f && Date.now() - f.at < 250 ? f : null;
+  }
+
   // Live non-shell task terminals indexed once per render by "<machine>\0<slug>#<id>".
   liveMap() {
-    const f = this.frame;
+    const f = this.activeFrame();
     if (f?.liveByTask) return f.liveByTask;
     const shown = f ? (f.agents ??= new Map(agents().map((a) => [a.address, a]))) : new Map(agents().map((a) => [a.address, a]));
     const paneByTerm = f ? (f.paneByTerm ??= new Map(panes().filter((p) => p.terminal).map((p) => [p.terminal, p.pane]))) : new Map(panes().filter((p) => p.terminal).map((p) => [p.terminal, p.pane]));
@@ -269,7 +278,7 @@ export default class Tasks extends View {
 
   // Whether a machine's agents have finished loading (cached once per render as a Map).
   isLoaded(machine) {
-    const f = this.frame;
+    const f = this.activeFrame();
     let map = f?.machineLoaded;
     if (!map) {
       map = new Map();
@@ -281,7 +290,8 @@ export default class Tasks extends View {
 
   // Current layout, read once per render (reused for both inbox check and tasks-thread check).
   frameLayout() {
-    return this.frame ? (this.frame.layout ??= layout()) : layout();
+    const f = this.activeFrame();
+    return f ? (f.layout ??= layout()) : layout();
   }
 
   // A task's status (its section), why it needs the person, and its live agents: core/tasks.js's
@@ -289,7 +299,8 @@ export default class Tasks extends View {
   place(list, task) {
     const st = task.state;
     const live = st === "running" || st === "ready" ? this.live(list, task) : [];
-    return place(list, task, { live, loaded: this.isLoaded(list.machine) });
+    const loaded = st === "running" ? this.isLoaded(list.machine) : true;
+    return place(list, task, { live, loaded });
   }
 
   // Why a queued task waits (core/tasks.js): the tasks it comes after, else the folder is full.
@@ -300,7 +311,7 @@ export default class Tasks extends View {
   // Herdr cuts off a render that takes too long ("interrupted"): one render reads terminals(),
   // agents(), panes() and each space's coordinator tab once (this.frame, live.js), not once per row.
   render(cx) {
-    this.frame = {};
+    this.frame = { at: Date.now() };
     try { return inRender(() => this.draw(cx)); } finally { this.frame = null; }
   }
 
@@ -485,10 +496,10 @@ export default class Tasks extends View {
     // Rows sitting outside space-grouped headings (Pinned, Needs you, Automations, Archived) always
     // identify their space in All mode.
     const alwaysNames = this.allSpaces ? { machine: true, space: true } : this.names;
-    // A status's rows, built lazily (only the visible slice) so picking To do / Done in All mode
-    // with hundreds of tasks never exceeds QuickJS's render budget.
-    const rowsOf = { needs: needRows, automations: autos.map(([l, a]) => this.autoRow(l, a, placed, t, alwaysNames)) };
-    // Searching, every group shows whole and open (folded or not).
+    // A status's rows, built lazily (only the visible slice) so picking To do / Done / Automations
+    // in All mode with hundreds of tasks never exceeds QuickJS's render budget.
+    const autoThunks = autos.map(([l, a]) => () => this.autoRow(l, a, placed, t, alwaysNames));
+    // Searching unfolds groups without disabling the row cap (so a 1-letter query stays fast).
     const open = Boolean(q);
     const note = (text) => div().px(18).py(28).text_center().text_size(TEXT.label).text_color(t.dim).child(text);
     const body = [];
@@ -497,23 +508,24 @@ export default class Tasks extends View {
     if (this.archivedOpen) { this.names = { machine: true, space: true }; body.push(this.archivedView(found, q, t)); }
     else if (filter !== "all") {
       const flatKey = `flat:${filter}`;
-      const showAllFlat = open || this.allDone.has(flatKey);
-      const raw = filter === "needs" || filter === "automations" ? rowsOf[filter] : tasksOf[filter];
+      const cap = this.pageLimits.get(flatKey) ?? rowLimit;
+      const raw = filter === "needs" ? needRows : filter === "automations" ? autoThunks : tasksOf[filter];
       const total = raw.length;
-      const cut = !showAllFlat && total > rowLimit ? total - rowLimit : 0;
-      const slice = cut ? raw.slice(0, rowLimit) : raw;
-      const rows = filter === "needs" || filter === "automations" ? slice : slice.map((p) => this.row(p, t));
+      const cut = total > cap ? total - cap : 0;
+      const slice = cut ? raw.slice(0, cap) : raw;
+      const rows = filter === "needs" ? slice : filter === "automations" ? slice.map((fn) => fn()) : slice.map((p) => this.row(p, t));
       const what = filter === "needs" ? "tasks that need you" : filter === "automations" ? "automations" : `${STATUS[filter]} tasks`;
       if (rows.length) {
+        const expanded = cap > rowLimit;
         body.push(v_flex().flex_none().gap(1).children(rows)
-          .when(cut > 0 || (!open && showAllFlat && total > rowLimit), (el) => el.child(h_flex().id(`more-${flatKey}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+          .when(cut > 0 || expanded, (el) => el.child(h_flex().id(`more-${flatKey}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
             .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => {
-              if (showAllFlat) this.allDone.delete(flatKey); else this.allDone.add(flatKey);
-              try { localStorage.setItem("alldone", JSON.stringify([...this.allDone])); } catch {}
+              if (cut > 0) this.pageLimits.set(flatKey, cap + PAGE_STEP);
+              else this.pageLimits.delete(flatKey);
               cx.notify();
             })
-            .child(showAllFlat ? "Show less" : `Show ${cut} more`))));
+            .child(cut > 0 ? `Show ${Math.min(cut, PAGE_STEP)} more (${cut} left)` : "Show less"))));
       } else {
         body.push(note(`No ${what} match “${q}”.`));
       }
@@ -530,7 +542,7 @@ export default class Tasks extends View {
           // A group shows only when it holds something (To do too).
           if (!ps.length) continue;
           // In All mode, Done starts folded (1 click opens it) and each group caps at ALL_ROWS_SHOWN
-          // with "Show N more" so 300+ active tasks across spaces stay well under QuickJS's 50ms budget.
+          // with incremental "Show more" so 300+ active tasks across spaces stay well under 50ms.
           body.push(this.group(s, STATUS[s], ps.map((p) => () => this.row(p, t)), t, {
             open, done: s === "done" ? ps.length : 0, rule: s === "done" && body.length > 0,
             limit: rowLimit, defaultShut: this.allSpaces && s === "done",
@@ -538,10 +550,17 @@ export default class Tasks extends View {
         }
       } else {
         const before = body.length;
+        // Pre-group rest by list once (O(N)) instead of filtering per space (O(L*N)).
+        const restByList = new Map();
+        for (const p of rest) {
+          let arr = restByList.get(p.list);
+          if (!arr) { arr = []; restByList.set(p.list, arr); }
+          arr.push(p);
+        }
         // A space's group: its tasks in status order. By space across machines, the machine
         // quiet after its name (Shepherdr's note).
         const spaceGroup = (l, note) => {
-          const ps = sorted(rest.filter((p) => p.list === l));
+          const ps = sorted(restByList.get(l) ?? []);
           // Each status gets a small label, and a thin line sets the running work apart from To do.
           const rows = ps.flatMap((p, i) => {
             const first = i === 0 || ps[i - 1].section !== p.section;
@@ -571,11 +590,11 @@ export default class Tasks extends View {
         }
       }
       // Automations: their own group, last.
-      if (rowsOf.automations.length) body.push(this.group("automations", "Automations", rowsOf.automations, t, { open, limit: rowLimit }));
+      if (autoThunks.length) body.push(this.group("automations", "Automations", autoThunks, t, { open, limit: rowLimit }));
       // Nothing at all to show: say so once (never "yet").
       if (!body.length && this.ready && !q) body.push(note(this.emptyLine(lists, activeSpaceKeys)));
       // Searching, the archived tasks that match come last, as a group; else a row opens them.
-      if (q && found.length) { this.names = { machine: true, space: true }; body.push(this.group("archived", "Archived", found.map((p) => () => this.row(p, t)), t, { open })); }
+      if (q && found.length) { this.names = { machine: true, space: true }; body.push(this.group("archived", "Archived", found.map((p) => () => this.row(p, t)), t, { open, limit: rowLimit })); }
       else if (!q && archivedCount) body.push(this.archivedLink(archivedCount, t));
       if (q && !body.length && this.ready) body.push(note(`No tasks match “${q}”.`));
     }
@@ -714,6 +733,7 @@ export default class Tasks extends View {
 
   pickFilter(key) {
     this.filter = key;
+    this.pageLimits.clear();
     try { localStorage.setItem("filter", key); } catch {}
   }
 
@@ -885,27 +905,28 @@ export default class Tasks extends View {
   archivedView(ps, q, t) {
     const note = (text) => div().px(8).py(8).text_size(TEXT.label).text_color(t.dim).child(text);
     const key = "flat:archived";
-    const limit = this.allSpaces ? ALL_ROWS_SHOWN : ROWS_SHOWN;
-    const showAll = Boolean(q) || this.allDone.has(key);
-    const cut = !showAll && ps.length > limit ? ps.length - limit : 0;
-    const shown = cut ? ps.slice(0, limit) : ps;
+    const base = this.allSpaces ? ALL_ROWS_SHOWN : ROWS_SHOWN;
+    const cap = this.pageLimits.get(key) ?? base;
+    const cut = ps.length > cap ? ps.length - cap : 0;
+    const shown = cut ? ps.slice(0, cap) : ps;
+    const expanded = cap > base;
     return v_flex().flex_none().gap(1)
       .child(h_flex().h(30).pl(2).pr(8).gap(6).items_center().text_size(TEXT.label)
         .child(h_flex().id("task-archived-back").size(H.sm).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
           .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Back to tasks")
-          .on_click((_e, cx) => { this.archivedOpen = false; cx.notify(); })
+          .on_click((_e, cx) => { this.archivedOpen = false; this.pageLimits.delete(key); cx.notify(); })
           .child(svg("mods/workspace-chrome/chevron-left.svg").size(14).flex_none()))
         .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.dim).child("Archived"))
         .child(div().flex_none().text_color(t.dim).child(ps.length ? String(ps.length) : "")))
       .children(shown.map((p) => this.row(p, t)))
-      .when(cut > 0 || (!q && showAll && ps.length > limit), (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+      .when(cut > 0 || expanded, (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
         .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => {
-          if (showAll) this.allDone.delete(key); else this.allDone.add(key);
-          try { localStorage.setItem("alldone", JSON.stringify([...this.allDone])); } catch {}
+          if (cut > 0) this.pageLimits.set(key, cap + PAGE_STEP);
+          else this.pageLimits.delete(key);
           cx.notify();
         })
-        .child(showAll ? "Show less" : `Show ${cut} more`)))
+        .child(cut > 0 ? `Show ${Math.min(cut, PAGE_STEP)} more (${cut} left)` : "Show less")))
       .when(!ps.length, (el) => el.child(note(q ? `No archived tasks match “${q}”.` : "No archived tasks. Done tasks come here on their own.")))
       .child(note("Archived tasks keep their chat and summary. Search finds them too."));
   }
@@ -940,11 +961,14 @@ export default class Tasks extends View {
   // name brighter and larger, and a hairline over it but the first (Shepherdr's MachineHeading).
   group(key, label, rows, t, { hint, done = 0, open = false, note = null, machine = false, first = false, rule = false, count = rows.length, limit = ROWS_SHOWN, defaultShut = false } = {}) {
     const shut = !open && this.shut(key, defaultShut);
-    const all = open || this.allDone.has(key);
-    let cut = !all && done > DONE_SHOWN ? done - DONE_SHOWN : 0;
-    if (!all && rows.length - cut > limit) cut = rows.length - limit;
+    // Keep groups bounded even during search (open only unfolds them) and page incrementally
+    // via non-persisted pageLimits when a group is larger than limit so huge lists stay under 50ms.
+    const baseCap = done > DONE_SHOWN ? Math.min(limit, rows.length - (done - DONE_SHOWN)) : limit;
+    const cap = this.pageLimits.get(key) ?? (this.allDone.has(key) && rows.length <= ROWS_SHOWN * 2 ? rows.length : baseCap);
+    const cut = rows.length > cap ? rows.length - cap : 0;
+    const expanded = cap > baseCap;
     // Rows may be given as functions; never build rows when the group is folded shut.
-    const shown = shut ? [] : (cut ? rows.slice(0, rows.length - cut) : rows).map((r) => (typeof r === "function" ? r() : r));
+    const shown = shut ? [] : (cut ? rows.slice(0, cap) : rows).map((r) => (typeof r === "function" ? r() : r));
     return v_flex().flex_none().gap(1)
       .when(machine && !first, (el) => el.mt(4).pt(6).border_t(1).border_color(t.border))
       .when(rule, (el) => el.mt(4).pt(6).border_t(1).border_color(SEPARATOR))
@@ -963,14 +987,14 @@ export default class Tasks extends View {
           .when(Boolean(note), (el) => el.child(div().flex_none().text_color(t.dim).child(`· ${note}`))))
         .child(div().flex_none().text_color(t.dim).child(count ? String(count) : "")))
       .when(!shut, (el) => el.children(shown)
-        .when(cut > 0 || (!open && all && (done > DONE_SHOWN || rows.length > limit)), (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+        .when(cut > 0 || expanded, (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
           .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => {
-            if (all) this.allDone.delete(key); else this.allDone.add(key);
-            try { localStorage.setItem("alldone", JSON.stringify([...this.allDone])); } catch {}
+            if (cut > 0) this.pageLimits.set(key, cap + PAGE_STEP);
+            else { this.pageLimits.delete(key); this.allDone.delete(key); try { localStorage.setItem("alldone", JSON.stringify([...this.allDone])); } catch {} }
             cx.notify();
           })
-          .child(all ? "Show less" : `Show ${cut} more`))));
+          .child(cut > 0 ? (cut > PAGE_STEP ? `Show ${PAGE_STEP} more (${cut} left)` : `Show ${cut} more`) : "Show less"))));
   }
 
   // The circle of a To do row marks the task done (herdr-task done); the press stops here, so the row does not open.
@@ -1144,7 +1168,8 @@ export default class Tasks extends View {
   // alone too); else its last agent's conversation, read from that agent's own log, with Resume
   // (mods/chat); a task that never started says why it waits. Nowhere in a layout without the view.
   target(p) {
-    const has = this.frame ? (this.frame.threads ??= hasThread(this.frameLayout())) : hasThread(this.frameLayout());
+    const f = this.activeFrame();
+    const has = f ? (f.threads ??= hasThread(this.frameLayout())) : hasThread(this.frameLayout());
     if (!has) return null;
     const { list, task } = p;
     const m = list.machine ?? null;
@@ -1159,7 +1184,8 @@ export default class Tasks extends View {
 
   row(p, t, whereNames = null) {
     const { list, task, live, section } = p;
-    const shown = this.frame ? (this.frame.agents ??= new Map(agents().map((a) => [a.address, a]))) : new Map(agents().map((a) => [a.address, a]));
+    const f = this.activeFrame();
+    const shown = f ? (f.agents ??= new Map(agents().map((a) => [a.address, a]))) : new Map(agents().map((a) => [a.address, a]));
     const focused = live.some((a) => shown.get(a.address)?.focused);
     // The second line, as Shepherdr's: Working, what its agent says it's doing (herdr-task status),
     // its minutes left under the dot, or a provider retry's line while Herdr waits; Needs you,
@@ -1182,7 +1208,8 @@ export default class Tasks extends View {
   // { at, of }, 1-based. Precomputed once per load() so All mode renders in O(1) per row.
   todoSeq(list) {
     if (list._todoSeq) return list._todoSeq;
-    const cache = this.frame ? (this.frame.todoSeq ??= new Map()) : new Map();
+    const f = this.activeFrame();
+    const cache = f ? (f.todoSeq ??= new Map()) : new Map();
     if (!cache.has(list)) cache.set(list, (list._active ?? list.tasks).filter((x) => x.state === "todo" && !x.archived).map((x) => ({ task: x })).sort(order("todo")).map((x) => x.task));
     return cache.get(list);
   }
@@ -1250,8 +1277,9 @@ export default class Tasks extends View {
 
   // The person's pinned tasks (shared "tasks.pinned": task keys), once a render.
   pins() {
-    if (!this.frame) return new Set(pinnedKeys());
-    return (this.frame.pins ??= new Set(pinnedKeys()));
+    const f = this.activeFrame();
+    if (!f) return new Set(pinnedKeys());
+    return (f.pins ??= new Set(pinnedKeys()));
   }
 
   // A pinned task that's archived or deleted drops out, once its list is read (a list not read yet,
