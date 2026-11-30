@@ -347,7 +347,8 @@ export class PanelHost {
     // Pull request only once the task has one; shown while it lost it, back to its chat.
     if (shownNow === PR && !hasPr && this.rec) cx.timer.after(0, () => showWorkerChat());
     const segs = [
-      { key: "desc", label: "Description", on: shownNow === DESC, fn: pick(DESC) },
+      // Description only when the layout has its block (the task-description mod's layouts do).
+      ...(find(layout(), DESC) ? [{ key: "desc", label: "Description", on: shownNow === DESC, fn: pick(DESC) }] : []),
       { key: "chat", label: "Chat", on: shownNow === CHAT, fn: () => showWorkerChat() },
       { key: "term", label: "Terminal", on: shownNow === TERM, dead: !live, tip: live ? null : "Not running", fn: (cx) => this.toTerminal(addr, cx) },
       { key: "files", label: "Files", on: shownNow === FILES, fn: pick(FILES) },

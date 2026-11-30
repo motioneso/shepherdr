@@ -154,17 +154,33 @@ function paint() {
       closed: ["This task's browser isn't open.", "Its agent opens it when it checks a page; it closes after a while unused."],
       error: [S.why || "The browser didn't answer."],
     }[S.state] ?? [];
-    const top = Math.max(0, Math.floor((r - 1) / 2) - lines.length);
-    lines.forEach((l, i) => { l = l.slice(0, S.cols - 2); w(`\x1b[${top + i + 1};${Math.max(1, Math.floor((S.cols - l.length) / 2) + 1)}H${i ? ESC(2) : ""}${l}${ESC(0)}`); });
+    // Each note wraps at word breaks to the pane's width; a lone overlong word is cut.
+    const rows = lines.flatMap((l, i) => wrap(l, Math.max(1, S.cols - 2)).map((t) => [t, i > 0]));
+    const top = Math.max(0, Math.floor((r - 1) / 2) - rows.length);
+    rows.forEach(([l, dim], j) => { w(`\x1b[${top + j + 1};${Math.max(1, Math.floor((S.cols - l.length) / 2) + 1)}H${dim ? ESC(2) : ""}${l}${ESC(0)}`); });
     if (S.state === "closed" || S.state === "error") {
       const btns = [[" Open browser ", () => openBrowser(false)], [" Open in a window ", () => openBrowser(true)]];
       const total = btns.reduce((n, [l]) => n + l.length + 2, 0);
       let x = Math.max(0, Math.floor((S.cols - total) / 2));
-      const row = top + lines.length + 1;
+      const row = top + rows.length + 1;
       for (const [l, fn] of btns) { button(row, x, l, fn, true); x += l.length + 2; }
     }
   }
   bar();
+}
+
+// Text as lines of at most `width` characters, broken at spaces.
+function wrap(text, width) {
+  const out = [];
+  let line = "";
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length <= width) { line = next; continue; }
+    if (line) out.push(line);
+    line = word.slice(0, width);
+  }
+  if (line || !out.length) out.push(line);
+  return out;
 }
 
 function button(row, x, label, fn, boxed) {
