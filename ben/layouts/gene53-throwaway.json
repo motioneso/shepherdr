@@ -1,0 +1,14 @@
+{
+  "id": "root",
+  "type": "row",
+  "children": [
+    {
+      "id": "test-block",
+      "type": "block",
+      "content": {
+        "mod": "files"
+      }
+    }
+  ],
+  "gene53_marker": "from-server"
+}
