@@ -104,6 +104,14 @@ fi
 # Pages see prefers-reduced-motion (Chrome draws them in software, so an animation costs a core);
 # an agent whose page must move turns it off with: set media no-preference.
 export AGENT_BROWSER_ARGS="${AGENT_BROWSER_ARGS:---force-prefers-reduced-motion}"
+
+# The installed Google Chrome, when there is one: Ubuntu 23.10+ lets it use its sandbox, and agent-browser's own
+# download gets "No usable sandbox". It updates with apt. HERDR_BROWSER_CHROME=none uses agent-browser's own;
+# a path picks another Chrome; AGENT_BROWSER_EXECUTABLE_PATH, when set, wins.
+chrome=${HERDR_BROWSER_CHROME:-/opt/google/chrome/chrome}
+if [ -z "${AGENT_BROWSER_EXECUTABLE_PATH:-}" ] && [ "$chrome" != none ] && [ -x "$chrome" ]; then
+  export AGENT_BROWSER_EXECUTABLE_PATH="$chrome"
+fi
 # The session's stream (read when its daemon starts) carries the tab, its address and the person's
 # input for Herdr's Browser view; its pictures come from Chrome directly (bin/herdr-browser-view),
 # so the stream's own are kept small and cheap.
