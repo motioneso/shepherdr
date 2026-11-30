@@ -260,7 +260,7 @@ class WarmContextTests(unittest.TestCase):
              mock.patch.object(wc, "live_agents", return_value=[term]), \
              mock.patch.object(wc, "detail", return_value=term), \
              mock.patch.object(wc, "proc_table", return_value={}), \
-             mock.patch.object(wc, "session_of", side_effect=lambda pid: ("sid-new", log) if len(sent) >= 2 else ("sid-old", log)), \
+             mock.patch.object(wc, "session_of", side_effect=lambda pid: ("sid-new", None) if len(sent) >= 2 else ("sid-old", log)), \
              mock.patch.object(wc, "typing", return_value=False), \
              mock.patch.object(wc, "held_ask", return_value=None), \
              mock.patch.object(wc, "news_send", side_effect=fake_send), \
@@ -504,12 +504,96 @@ class WarmContextTests(unittest.TestCase):
              mock.patch.object(wc, "session_of", return_value=("sid-same", "/tmp/x.jsonl")), \
              mock.patch.object(wc.time, "sleep"), \
              mock.patch.object(wc.time, "time", side_effect=[0.0, 1.0, 20.0]):
-            ok, _, new_sid = wc._clear_and_arm_handoff("t7w", warm_path, k_same, footer)
+            ok, _, new_sid, _ = wc._clear_and_arm_handoff("t7w", warm_path, k_same, footer)
             self.assertFalse(ok)
             self.assertIsNone(new_sid)
             self.assertFalse(os.path.exists(os.path.join(self.ckpt_dir, "hc-t7w.warm")))
             with open(os.path.join(self.ckpt_dir, "hc-t7w.md"), encoding="utf-8") as f:
                 self.assertIn("Settings:", f.read())
+
+    def test_round2_agent_sync_start_again_stale_and_clear_local_commands(self):
+        # 1) After /clear, t["agents"] updates to cleared_sid/cleared_log, and last_words ignores
+        #    <local-command-caveat> + <command-name>/clear</command-name> so prev_waits survives.
+        clear_log = os.path.join(self.tmp.name, "cleared.jsonl")
+        t0 = 1796000000.0
+        make_jsonl(clear_log, [
+            {"type": "user", "isMeta": True, "timestamp": iso_at(t0),
+             "message": {"role": "user", "content": "<local-command-caveat>caveat</local-command-caveat>"}},
+            {"type": "user", "timestamp": iso_at(t0 + 1),
+             "message": {"role": "user", "content": "<command-name>/clear</command-name>\n<command-message>clear</command-message>"}},
+        ])
+        task_cleared = {
+            "id": 2, "state": "running",
+            "warm_handoff": {"path": "/tmp/w.md", "session": "sid-old", "cleared_session": "sid-new", "prev_waits": "Need approval for deploy?"},
+            "agents": [
+                {"address": "t0", "agent": "claude", "session": "sid-ancient", "log": "/nonexistent.jsonl"},
+                {"address": "t1", "agent": "claude", "session": "sid-new", "log": clear_log},
+            ],
+        }
+        self.assertEqual(agents.last_words(task_cleared), "Need approval for deploy?")
+        # Even when cleared agent's log is None, _effective_log doesn't fall back to earlier agent
+        task_cleared["agents"][-1]["log"] = None
+        self.assertEqual(agents.last_words(task_cleared), "Need approval for deploy?")
+
+        # 2) start_again skips warm handoff if old session ran real turns AFTER wh["at"]
+        repo = os.path.join(self.tmp.name, "proj4")
+        os.makedirs(repo, exist_ok=True)
+        loc = store.locate(repo)
+        old_log = os.path.join(self.tmp.name, "old-woke.jsonl")
+        warm_path = os.path.join(self.ckpt_dir, "warm-sid-old2.md")
+        with open(warm_path, "w", encoding="utf-8") as f:
+            f.write("Pre-wake handoff " + "z" * 60)
+        make_jsonl(old_log, [
+            user_line(t0 + 100, "Do more work after failed clear"),
+            assistant_line("m9", t0 + 102, cc=500, cr=50000, out=80),
+        ])
+        with store.Store(loc) as s:
+            s.data["prefix"] = "ST"
+            t = {
+                "id": 1, "title": "Stale check", "prompt": "Work", "state": "running",
+                "space": "sp1", "mode": "here",
+                "warm_handoff": {"path": warm_path, "session": "sid-old2", "cleared_session": None, "at": int(t0 * 1000)},
+                "agents": [{"address": "t6w", "agent": "claude", "session": "sid-old2", "log": old_log}],
+            }
+            s.data["tasks"].append(t)
+            s.dirty = True
+            with mock.patch.object(commands, "launch", return_value={"address": "t6new"}) as mock_launch, \
+                 mock.patch.object(commands, "parent_for", return_value=None), \
+                 mock.patch.object(commands, "worker_argv", return_value=["claude"]):
+                _, resumed = commands.start_again(s, t, "sp1")
+                self.assertTrue(resumed)
+                self.assertIsNotNone(mock_launch.call_args.kwargs.get("resume"))
+
+        # 3) finalize_pending NEVER calls /clear when timed_out while still working/blocked,
+        #    or when a real user message is already in JSONL before its assistant reply logs
+        log_u = os.path.join(self.tmp.name, "user-arrived.jsonl")
+        make_jsonl(log_u, [
+            user_line(t0, "Old work"),
+            assistant_line("m1", t0 + 1, cc=2000, cr=120000, out=100),
+            user_line(t0 + 3000, wc.handoff_prompt(warm_path)),
+            assistant_line("m2", t0 + 3005, cc=200, cr=122000, out=100),
+            user_line(t0 + 3010, "Actually hold on, fix one more thing"),
+        ])
+        k_idle = {"address": "t6w", "state": "live", "turn": 2, "status": {"app": "claude-code", "state": "done"}, "foreground": {"name": "claude", "pid": 1}}
+        state = {"sessions": {}, "quiet_read": {}, "pending": [{
+            "kind": "handoff", "role": "worker", "address": "t6w", "space": "sp1", "task": "ST-1",
+            "task_folder": repo, "task_id": 1, "session": "sid-old2", "log": log_u,
+            "sent_at": int((t0 + 3000) * 1000), "pre_api_ts": t0 + 1, "pre_turn": 1,
+            "context_before": 122100, "handoff_path": warm_path,
+        }]}
+        with mock.patch.object(wc, "hc_json", return_value=k_idle), \
+             mock.patch.object(wc, "_clear_and_arm_handoff") as mock_clear:
+            rep = {}
+            wc.finalize_pending(state, rep, now_ms=int((t0 + 3015) * 1000))
+            mock_clear.assert_not_called()
+            self.assertTrue(rep["warm_handoffs_done"][0]["interrupted"])
+
+        # 4) ping_coordinators does NOT purge state["sessions"] when hc_json returns None
+        st_keep = {"sessions": {"t1": {"sid": "s1", "last_real_ts": t0}}, "quiet_read": {}, "pending": []}
+        with mock.patch.object(wc, "hc_json", return_value=None), \
+             mock.patch("herdr_task.restart.active_run", return_value=False):
+            wc.ping_coordinators(wc.warm_settings(), st_keep, {}, now_ms=int(datetime.datetime(2026, 11, 30, 12, 0).timestamp() * 1000))
+            self.assertIn("t1", st_keep["sessions"])
 
 
 if __name__ == "__main__":

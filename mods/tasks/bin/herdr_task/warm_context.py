@@ -18,7 +18,7 @@ from .launch import closing_line, settings_block, where_line
 from .news import news_read, news_send, READ, typing
 from .output import say
 from .sessions import session_of
-from .settings import bare, DEFAULTS, SETTINGS
+from .settings import bare, DEFAULTS, notes, notes_part, SETTINGS
 from .store import locate, read_list, Store, store_files
 from .tick import proc_table, run_busy
 
@@ -165,17 +165,42 @@ def _is_internal_prompt(text):
     return "<herdr-keepwarm" in text or "<herdr-warm-handoff" in text
 
 
+def _is_local_command_text(text):
+    if not text:
+        return False
+    return ("<local-command-caveat>" in text or "<local-command-stdout>" in text
+            or "<command-name>/clear</command-name>" in text)
+
+
+def find_session_log(sid):
+    """Find ~/.claude/projects/*/<sid>.jsonl on disk when a task record's log path is missing."""
+    if not sid:
+        return None
+    base = os.path.join(HOME, ".claude", "projects")
+    if not os.path.isdir(base):
+        return None
+    try:
+        for d in os.listdir(base):
+            p = os.path.join(base, d, f"{sid}.jsonl")
+            if os.path.isfile(p):
+                return p
+    except OSError:
+        pass
+    return None
+
+
 def transcript_stats(log_path, max_bytes=262144):
     """Inspect the tail of a Claude JSONL transcript (bounded read, never opens whole file).
     Skips sidechain, API-error, <synthetic>/zero-token assistant rows, and isMeta/compact/transcript-only
-    user rows. Returns dict with last_api_ts, last_real_api_ts, context_tokens, ttl ('1h'|'5m'),
-    calls (deduplicated chronological list), or None."""
+    user rows. Returns dict with last_api_ts, last_real_api_ts, last_real_user_ts, context_tokens,
+    ttl ('1h'|'5m'), calls (deduplicated chronological list), or None."""
     entries = log_tail(log_path, max_bytes)
     if not entries:
         return None
     calls = {}
     order = []
     last_user_internal = False
+    last_real_user_ts = None
     for d in entries:
         if d.get("isSidechain") or d.get("isApiErrorMessage"):
             continue
@@ -185,7 +210,14 @@ def transcript_stats(log_path, max_bytes=262144):
                 continue
             txt = from_person(d)
             if txt is not None and txt.strip():
-                last_user_internal = _is_internal_prompt(txt)
+                if _is_local_command_text(txt):
+                    continue
+                is_int = _is_internal_prompt(txt)
+                last_user_internal = is_int
+                if not is_int:
+                    ts_u = _parse_iso(d.get("timestamp"))
+                    if ts_u is not None and (last_real_user_ts is None or ts_u > last_real_user_ts):
+                        last_real_user_ts = ts_u
             continue
         if dtype != "assistant":
             continue
@@ -253,6 +285,7 @@ def transcript_stats(log_path, max_bytes=262144):
     return {
         "last_api_ts": last["ts_end"],
         "last_real_api_ts": last_real_ts,
+        "last_real_user_ts": last_real_user_ts,
         "context_tokens": ctx,
         "ttl": ttl,
         "model": last["model"],
@@ -368,6 +401,7 @@ def _task_context_footer(folder, task_id, addr):
             parts = [
                 f"Task: {s.ref(t)} — {t['title']}",
                 where_line(t),
+                notes_part("Before you say ready", notes(s, t, "finish", space)),
                 closing_line(s, t, parent, argv),
                 settings_block(s, t, space, argv),
             ]
@@ -379,7 +413,7 @@ def _task_context_footer(folder, task_id, addr):
 def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
     """Write hc-<addr>.md (worker's warm handoff + task commands/settings footer), arm the .warm
     marker for session-note.sh, send /clear, and wait until a NEW session id is observed.
-    Returns (cleared: bool, final_k: dict, new_sid: str | None)."""
+    Returns (cleared: bool, final_k: dict, new_sid: str | None, new_log: str | None)."""
     cdir = checkpoints_dir()
     os.makedirs(cdir, exist_ok=True)
     safe = _safe_addr(addr)
@@ -389,7 +423,7 @@ def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
         with open(warm_path, encoding="utf-8", errors="replace") as f:
             body = f.read().strip()
     except OSError:
-        return False, k, None
+        return False, k, None, None
     full_body = body + (f"\n\n## Task context & commands\n\n{task_footer}\n" if task_footer else "\n")
     with open(target, "w", encoding="utf-8") as f:
         f.write(full_body)
@@ -404,12 +438,13 @@ def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
             os.remove(marker)
         except OSError:
             pass
-        return False, k, None
+        return False, k, None, None
 
     deadline = time.time() + 12.0
     settled_sid_at = None
     new_k = k
     new_sid = None
+    new_log = None
     while time.time() < deadline:
         time.sleep(0.5)
         cur = hc_json("get", addr)
@@ -418,33 +453,33 @@ def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
             break
         new_k = cur
         cur_pid = (cur.get("foreground") or {}).get("pid")
-        cur_sid = session_of(cur_pid)[0] if cur_pid else None
+        cur_sid, cur_log = session_of(cur_pid) if cur_pid else (None, None)
         if cur_sid and cur_sid != old_sid:
-            new_sid = cur_sid
+            new_sid, new_log = cur_sid, cur_log
             if status_word(cur) != "working":
                 if (cur.get("turn") or 0) > old_turn:
-                    return True, new_k, new_sid
+                    return True, new_k, new_sid, new_log
                 # Give herdr-core up to 2s to finish bumping turn after session switch.
                 if settled_sid_at is None:
                     settled_sid_at = time.time()
                 elif time.time() - settled_sid_at >= 2.0:
-                    return True, new_k, new_sid
+                    return True, new_k, new_sid, new_log
 
     if new_sid:
-        return True, new_k, new_sid
+        return True, new_k, new_sid, new_log
     # /clear did not switch sessions: disarm marker so a later manual /clear never loads it.
     try:
         os.remove(marker)
     except OSError:
         pass
-    return False, new_k, None
+    return False, new_k, None, None
 
 
 def _update_task_after_handoff(folder, task_id, addr, sid, warm_path, ctx_before, cleared,
-                               final_k, cleared_sid=None, prev_waits=None,
+                               final_k, cleared_sid=None, cleared_log=None, prev_waits=None,
                                failed=False, interrupted=False):
-    """Clear warm_handoff_pending on the task store, record warm_handoff when written, and bump
-    turn guards (unless interrupted by real activity)."""
+    """Clear warm_handoff_pending on the task store, record warm_handoff when written, sync
+    t['agents'] to the cleared session/log, and bump turn guards (unless interrupted)."""
     if not folder or task_id is None:
         return
     try:
@@ -469,6 +504,12 @@ def _update_task_after_handoff(folder, task_id, addr, sid, warm_path, ctx_before
                 if prev_waits:
                     wh["prev_waits"] = prev_waits
                 t["warm_handoff"] = wh
+            if cleared and cleared_sid:
+                for a in reversed(t.get("agents") or []):
+                    if a.get("address") == addr:
+                        a["session"] = cleared_sid
+                        a["log"] = cleared_log  # None until new session writes its JSONL; lets retry_pass refresh it
+                        break
             # Bump ready_turns and question.turns matching agents.ready_turns():
             # guard_turn = turn + (1 if working else 0) so the handoff + /clear turns do not
             # falsely mark a Ready task as working-again or clear a Needs-you question.
@@ -530,7 +571,8 @@ def finalize_pending(state, report, now_ms=None):
             warm_path = item.get("handoff_path")
             pre_turn = item.get("pre_turn")
             turn_jumped = live and pre_turn is not None and (k.get("turn") or 0) > pre_turn + 1
-            real_woke = bool(real_calls) or turn_jumped
+            real_user_arrived = bool(stats and stats.get("last_real_user_ts") and stats["last_real_user_ts"] > item["pre_api_ts"])
+            real_woke = bool(real_calls) or real_user_arrived or turn_jumped
             if real_woke:
                 # A real message arrived during or right after the handoff: NEVER wipe it with /clear!
                 if warm_path and os.path.isfile(warm_path):
@@ -552,22 +594,52 @@ def finalize_pending(state, report, now_ms=None):
                 })
             else:
                 wrote_ok = bool(warm_path and os.path.isfile(warm_path) and os.path.getsize(warm_path) >= 50)
-                cleared, final_k, cleared_sid = False, k, None
-                if wrote_ok and live and agent_running(k) and not typing(addr, k):
-                    footer = _task_context_footer(item.get("task_folder"), item.get("task_id"), addr)
-                    cleared, final_k, cleared_sid = _clear_and_arm_handoff(addr, warm_path, k, footer)
-                rec["wrote_handoff"] = wrote_ok
-                rec["cleared"] = cleared
-                _update_task_after_handoff(
-                    item.get("task_folder"), item.get("task_id"), addr,
-                    item.get("session"), warm_path, item.get("context_before"),
-                    cleared, final_k, cleared_sid=cleared_sid,
-                    prev_waits=item.get("prev_waits"), failed=not wrote_ok,
-                )
-                report.setdefault("warm_handoffs_done", []).append({
-                    "address": addr, "task": item.get("task"), "wrote": wrote_ok, "cleared": cleared,
-                    "cost_base_equiv": rec.get("est_cost_base_equiv"),
-                })
+                cleared, final_k, cleared_sid, cleared_log = False, k, None, None
+                interrupted_late = False
+                if wrote_ok and live and not in_flight and not timed_out and agent_running(k) and not typing(addr, k):
+                    # Re-check live status & transcript right after typing() (which can take up to 3s).
+                    k_now = hc_json("get", addr)
+                    st_now = transcript_stats(item.get("log"))
+                    late_user = bool(st_now and st_now.get("last_real_user_ts") and st_now["last_real_user_ts"] > item["pre_api_ts"])
+                    late_real = bool(st_now and any(not c["internal"] and c["ts"] > item["pre_api_ts"] for c in st_now["calls"]))
+                    late_turn = bool(k_now and pre_turn is not None and (k_now.get("turn") or 0) > pre_turn + 1)
+                    if late_user or late_real or late_turn or (k_now and status_word(k_now) in ("working", "blocked")):
+                        interrupted_late = True
+                        final_k = k_now or k
+                    elif k_now and k_now.get("state") == "live" and agent_running(k_now):
+                        footer = _task_context_footer(item.get("task_folder"), item.get("task_id"), addr)
+                        cleared, final_k, cleared_sid, cleared_log = _clear_and_arm_handoff(addr, warm_path, k_now, footer)
+                if interrupted_late:
+                    if warm_path and os.path.isfile(warm_path):
+                        try:
+                            os.remove(warm_path)
+                        except OSError:
+                            pass
+                    rec["status"] = "interrupted"
+                    rec["wrote_handoff"] = False
+                    rec["cleared"] = False
+                    _update_task_after_handoff(
+                        item.get("task_folder"), item.get("task_id"), addr,
+                        item.get("session"), warm_path, item.get("context_before"),
+                        False, final_k, interrupted=True,
+                    )
+                    report.setdefault("warm_handoffs_done", []).append({
+                        "address": addr, "task": item.get("task"), "wrote": False, "cleared": False,
+                        "interrupted": True, "cost_base_equiv": rec.get("est_cost_base_equiv"),
+                    })
+                else:
+                    rec["wrote_handoff"] = wrote_ok
+                    rec["cleared"] = cleared
+                    _update_task_after_handoff(
+                        item.get("task_folder"), item.get("task_id"), addr,
+                        item.get("session"), warm_path, item.get("context_before"),
+                        cleared, final_k, cleared_sid=cleared_sid, cleared_log=cleared_log,
+                        prev_waits=item.get("prev_waits"), failed=not wrote_ok,
+                    )
+                    report.setdefault("warm_handoffs_done", []).append({
+                        "address": addr, "task": item.get("task"), "wrote": wrote_ok, "cleared": cleared,
+                        "cost_base_equiv": rec.get("est_cost_base_equiv"),
+                    })
         else:
             sess = state["sessions"].setdefault(addr, {})
             if stats and stats.get("last_api_ts"):
@@ -609,7 +681,10 @@ def ping_coordinators(cfg, state, report, now_ms=None, only_addrs=None,
     pending_addrs = {p["address"] for p in state.get("pending") or []}
     cooldown_ms = 5000 if force_idle_min is not None else PING_COOLDOWN_MS
 
-    coords = (hc_json("ls", "--label", "herdr.role=coordinator") or {}).get("terminals", [])
+    resp = hc_json("ls", "--label", "herdr.role=coordinator")
+    if resp is None:
+        return
+    coords = resp.get("terminals", [])
     live_addrs = set()
     for raw in coords:
         addr = raw.get("address")
@@ -769,7 +844,7 @@ def handoff_tasks(cfg, state, report, now_ms=None, only_addrs=None, only_folder=
             if pid:
                 if ptable is None:
                     ptable = proc_table()
-                root = t.get("worktree") if t.get("mode") == "worktree" else None
+                root = os.path.realpath(t["worktree"]) if t.get("mode") == "worktree" and t.get("worktree") else None
                 if run_busy({pid}, root, ptable):
                     continue
             sid, log = session_of(pid) if pid else (None, None)

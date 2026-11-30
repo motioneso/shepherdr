@@ -310,18 +310,38 @@ def asking_sentence(text):
     return ""
 
 
-def _is_warm_prompt(text):
-    return bool(text and ("<herdr-keepwarm" in text or "<herdr-warm-handoff" in text))
+def _is_non_user_entry(d, text):
+    if d.get("isMeta") or d.get("isVisibleInTranscriptOnly"):
+        return True
+    return bool(text and (
+        "<herdr-keepwarm" in text
+        or "<herdr-warm-handoff" in text
+        or "<local-command-caveat>" in text
+        or "<local-command-stdout>" in text
+        or "<command-name>/clear</command-name>" in text
+    ))
+
+
+def _effective_log(task, address=None):
+    """When the latest agent matches warm_handoff.cleared_session, return its own log (even None)
+    instead of falling back to an earlier agent's stale log."""
+    agents_list = task.get("agents") or []
+    wh_cleared = (task.get("warm_handoff") or {}).get("cleared_session")
+    if wh_cleared and agents_list:
+        cand = [x for x in agents_list if address is None or x.get("address") == address]
+        if cand and cand[-1].get("session") == wh_cleared:
+            return cand[-1].get("log")
+    return agent_log(task, address)
 
 
 def last_question(task, address=None):
     """Why an agent that ended its turn without saying ready waits: the question its last message
     asks, cut to LINE_MAX (Shepherdr: a "?" anywhere in its last words), "Waits for your reply" when
     no sentence can be told, or None when it didn't ask. Only the log's tail is read."""
-    for d in reversed(log_tail(agent_log(task, address), 65536)):
+    for d in reversed(log_tail(_effective_log(task, address), 65536)):
         p = from_person(d)
         if p is not None:
-            if _is_warm_prompt(p):
+            if _is_non_user_entry(d, p):
                 continue
             return None  # the person wrote after it: no open question
         text = spoken(said(d))
@@ -337,9 +357,9 @@ def last_question(task, address=None):
 def turn_began(task, address=None):
     """When its agent's current turn began: the last time someone wrote to it (its log's
     timestamp, ms), or None when its log doesn't say."""
-    for d in reversed(log_tail(agent_log(task, address), 131072)):
+    for d in reversed(log_tail(_effective_log(task, address), 131072)):
         p = from_person(d)
-        if p is not None and not _is_warm_prompt(p):
+        if p is not None and not _is_non_user_entry(d, p):
             try:
                 return int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
             except ValueError:
@@ -366,10 +386,10 @@ def last_words(task, address=None):
     asks, else that message's last sentence, cut to LINE_MAX at a word ("Waiting for your go on
     the screenshot…"), else "Waits for your reply" (nothing said since the person last wrote)."""
     seen_real_entry = False
-    for d in reversed(log_tail(agent_log(task, address), 65536)):
+    for d in reversed(log_tail(_effective_log(task, address), 65536)):
         p = from_person(d)
         if p is not None:
-            if _is_warm_prompt(p):
+            if _is_non_user_entry(d, p):
                 continue
             seen_real_entry = True
             break
