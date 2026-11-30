@@ -12,18 +12,16 @@ export const PROVIDERS = {
   muse: { name: "Muse", color: "#0668e1", logo: "muse" },
 };
 
-// OpenCode runs many makers' models, so its rows show the maker's logo. Matched on the model id, in order.
+// OpenCode runs many makers' models, so its rows show the maker's logo. Matched on the model id, in order. Only the
+// open-weight makers OpenCode's plan serves: a task's model can be left over from an earlier agent (a Claude id on an
+// OpenCode row), so Claude, OpenAI and Gemini ids fall back to OpenCode's own logo.
 export const MAKERS = [
   { re: /deepseek/i, name: "DeepSeek", logo: "deepseek", color: "#4d6bfe" },
-  { re: /glm|zhipu|z-?ai/i, name: "GLM (Zhipu)", logo: "zai", color: "#2d6cdf" },
-  { re: /kimi|moonshot/i, name: "Kimi (Moonshot)", logo: "kimi", color: "#1783ff" },
-  { re: /qwen/i, name: "Qwen", logo: "qwen", color: "#7c5cff" },
-  { re: /minimax|abab/i, name: "MiniMax", logo: "minimax", color: "#f23f5d" },
+  { re: /glm|zhipu|z-?ai/i, name: "GLM (Zhipu)", logo: "zai", color: "#e85a6a" },
+  { re: /kimi|moonshot/i, name: "Kimi (Moonshot)", logo: "kimi", color: "#fe603c" },
+  { re: /qwen/i, name: "Qwen", logo: "qwen", color: "#615ced" },
+  { re: /minimax|abab/i, name: "MiniMax", logo: "minimax", color: "#fe603c" },
   { re: /mimo/i, name: "MiMo (Xiaomi)", logo: "mimo", color: "#ff6900" },
-  { re: /claude/i, name: "Claude", logo: "claude", color: "#cc7c5e" },
-  { re: /gpt|codex|\bo[134]\b/i, name: "OpenAI", logo: "codex", color: "#49a3b0" },
-  { re: /gemini/i, name: "Gemini", logo: "gemini", color: "#60ba7e" },
-  { re: /muse/i, name: "Muse", logo: "muse", color: "#0668e1" },
 ];
 
 export function makerOf(model) {
