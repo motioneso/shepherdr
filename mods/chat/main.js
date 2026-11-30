@@ -32,7 +32,7 @@ import { BgJobs } from "./core/bg-jobs.js";
 import { words, howAnswered } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
-import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError } from "./core/chat-view.js";
+import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, buildUserRowIndex, pinnedUserRow } from "./core/chat-view.js";
 import { paneOf, loadSelf, learnSelf } from "./own-pane.js";
 // Sending the person's words, as the web app does (core/send.js), with no caller (core/person-send.js).
 import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
@@ -516,6 +516,10 @@ export default class Chat extends View {
     this.rowsMemo = null;
     this.keysMemo = null;
     this.sizesMemo = null;
+    this.userIdxMemo = null;
+    this.drawnPinnedId = null;
+    this.pinnedSync = false;
+    this.lastScrollCheck = null;
     this.rowsVer = (this.rowsVer ?? 0) + 1;
     this.rowsFullVer = (this.rowsFullVer ?? 0) + 1;
     this.keysVer = (this.keysVer ?? 0) + 1;
@@ -1963,7 +1967,46 @@ export default class Chat extends View {
     // A jump into a folded reply opens it.
     if (target.blk) { this.unfolded.add(target.blk); this.rowsVer = (this.rowsVer ?? 0) + 1; this.rowsFullVer = (this.rowsFullVer ?? 0) + 1; }
     this.scroll.scroll_to_item(rows.indexOf(target), "center");
+    this.flashGen = (this.flashGen ?? 0) + 1;
     this.flash = { id: target.id, on: true };
+  }
+
+  // Scrolls a specific row (e.g. from the pinned user-message bar) to the top of the view and
+  // highlights it briefly, using the same native fade as reply-reference jumps.
+  jumpToRow(index, id, cx) {
+    if (index < 0) return;
+    this.pinned = false;
+    this.anchor = { id, until: Date.now() + 1200, jump: true };
+    this.scroll.scroll_to_item(index, "top");
+    const gen = (this.flashGen = (this.flashGen ?? 0) + 1);
+    this.flash = { id, on: true };
+    cx.timer.after(80, (cx) => { if (this.flashGen === gen && this.flash) { this.flash.on = false; cx.notify(); } });
+    cx.timer.after(1400, (cx) => { if (this.flashGen === gen) { this.flash = null; cx.notify(); } });
+    cx.notify();
+  }
+
+  // Sorted index of the person's own messages in `rows`: memoized by `rows` identity and
+  // incrementally extended when rows() reused a prefix, so scroll/render lookups stay O(log M).
+  userRowIndex(rows, meta) {
+    if (this.userIdxMemo && this.userIdxMemo.rows === rows) return this.userIdxMemo.index;
+    const index = meta?.reusedFromRows && this.userIdxMemo && this.userIdxMemo.rows === meta.reusedFromRows
+      ? buildUserRowIndex(rows, { prev: this.userIdxMemo.index, reuseBefore: meta.reusedLen })
+      : buildUserRowIndex(rows);
+    this.userIdxMemo = { rows, index };
+    return index;
+  }
+
+  // Slim bar pinned to the top of the scrolled message list showing the person's own message that
+  // the visible replies answer. Clicking scrolls to that message and highlights it briefly.
+  pinnedUserBar(bar, t) {
+    return h_flex().absolute().top(8).left(0).right(0).justify_center().px(18)
+      .child(h_flex().id("chat-pinned-user").w_full().max_w(COLUMN).h(30).px(10).gap(8).items_center()
+        .rounded(RADIUS.card).cursor_pointer().bg(t.popover).border_1().border_color(t.border).shadow_md()
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.jumpToRow(bar.index, bar.id, cx); })
+        .child(div().w(3).h(14).flex_none().rounded(2).bg(t.accent))
+        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.foreground).child(bar.text))
+        .child(svg("mods/chat/chevron-up.svg").size(12).flex_none().text_color(t.dim)));
   }
 
   // ---- leaving, closing ---------------------------------------------------------------------
@@ -3299,8 +3342,9 @@ export default class Chat extends View {
     else if (row.kind === "replyref") {
       this.goTo(row.to, row.of, rows);
       // The light goes out natively: its target flips once, the transition does the rest.
-      cx.timer.after(80, (cx) => { if (this.flash) { this.flash.on = false; cx.notify(); } });
-      cx.timer.after(1400, (cx) => { this.flash = null; cx.notify(); });
+      const gen = this.flashGen ?? 0;
+      cx.timer.after(80, (cx) => { if (this.flashGen === gen && this.flash) { this.flash.on = false; cx.notify(); } });
+      cx.timer.after(1400, (cx) => { if (this.flashGen === gen) { this.flash = null; cx.notify(); } });
     } else if (row.kind === "chips") {
       const off = this.edges().right - (this.press?.x ?? -1);
       const j = Math.floor(off / (TASK + TASK_GAP));
@@ -4242,6 +4286,10 @@ export default class Chat extends View {
     this.follow_bottom(rows);
     // Following the newest, the list sits at its end: the scroll position is exactly that.
     if (this.pinned && this.listH) this.scrollTop = Math.max(0, sizes.reduce((a, b) => a + b, 0) - (this.listH - 8));
+    // Pinned user-message bar: indexed once per rows change, O(log M) lookup against this.range.
+    const userIdx = this.userRowIndex(rows, meta);
+    const pinnedBar = pinnedUserRow(userIdx, rows, this.range, { pinned: this.pinned });
+    this.drawnPinnedId = pinnedBar?.id ?? null;
     const body = rows.length === 0
       ? this.notice(t, "No messages", "Write to the agent below.")
       : v_flex().relative().flex_1().min_h(0).pt(8)
@@ -4261,6 +4309,7 @@ export default class Chat extends View {
         .on_hover((hovered, cx) => { if (!hovered) { this.hoverBand = null; cx.notify(); } })
         .on_scroll_wheel((e, cx) => {
           const y = e.delta?.y ?? 0;
+          if (y !== 0 && this.anchor?.jump) this.anchor = null;
           // Where the list is scrolled to, as near as known (the list doesn't say): wheel moves it.
           this.scrollTop = Math.max(0, (this.scrollTop ?? 0) - y);
           // Scrolling up to read stops following the newest; back at the bottom follows again.
@@ -4271,9 +4320,28 @@ export default class Chat extends View {
         .child(v_virtual_list("chat-rows", rows.length, sizes, (i) => rows[i].id, (range) => {
           this.range = range;
           if (rows.length && !(range.end > range.start)) this.blank = true;
+          // Dragging the scrollbar thumb up (without a wheel event) moves range off the bottom
+          // while rows, sizes, and viewport height are unchanged: unpin so the bars appear.
+          const atBottom = range.end >= rows.length;
+          const prev = this.lastScrollCheck;
+          if (this.pinned && !this.stick && prev && prev.rows === rows && prev.sizes === sizes && prev.listH === this.listH && prev.atBottom && !atBottom) {
+            this.pinned = false;
+            if (!this.pinnedSync) {
+              this.pinnedSync = true;
+              cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); });
+            }
+          }
+          this.lastScrollCheck = { rows, sizes, listH: this.listH, atBottom };
           // The first row on screen bounds the scroll position: keep the estimate inside it.
           const top = sizes.slice(0, range.start).reduce((a, b) => a + b, 0);
           if ((this.scrollTop ?? 0) < top || (this.scrollTop ?? 0) >= top + (sizes[range.start] ?? 0)) this.scrollTop = top;
+          // When scrolling changes which user message sits above the view, schedule one redraw
+          // so the pinned bar updates without redrawing on every scroll pixel.
+          const nextPinned = pinnedUserRow(userIdx, rows, range, { pinned: this.pinned });
+          if ((nextPinned?.id ?? null) !== this.drawnPinnedId && !this.pinnedSync) {
+            this.pinnedSync = true;
+            cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); });
+          }
           return rows.slice(range.start, range.end).map((x, j) => {
             const flash = this.flash && (x.id === this.flash.id || String(x.id).startsWith(`${this.flash.id}:`));
             return div().relative().w_full().h(sizes[range.start + j])// A plain reply is not cut at its measured height: one measured short would slice its last line.
@@ -4297,6 +4365,7 @@ export default class Chat extends View {
           .child(div().id("mw-accept").flex_none().on_size_change((size, cx) => { const w = layoutPx(size.width, this.z()); if (this.cardW.get("accept") !== w) { this.cardW.set("accept", w); cx.notify(); } })
             .child(this.acceptButton(false))))
         .child(this.cards.sink("own")).child(this.workerCards.sink("worker"))
+        .when(Boolean(pinnedBar), (el) => el.child(this.pinnedUserBar(pinnedBar, t)))
         .when(!this.pinned, (el) => {
           // Scrolled up: a card waiting below what's shown is pointed to; else the newest.
           const below = rows.map((r, i) => (r.kind === "cardstrip" && r.first && i >= (this.range?.end ?? rows.length) ? i : -1)).filter((i) => i >= 0);

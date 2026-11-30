@@ -5,7 +5,7 @@ import clsx from 'clsx'
 import * as SL from '@core/slash.js'
 const { typing: slashTyping, match: slashMatch } = SL as any
 import { openAccept } from '@client/screens/Accept.tsx'
-import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ComponentType, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { act, chatName, definePlugin, getDraft, getState, goChat, has, holdReload, openArtifact, openItem, openNeeds, openTask, registry, setDraft, setOutbox, setUI, taskOf, useDraft, useSnap, useStore, useUI, type UI } from '@client/kernel.ts'
 import { keyOf, partsOf, priorOf, reasonOf, SEND_TIMEOUT, type Outgoing } from '@client/outbox.ts'
 import { AlertIcon, BackIcon, CameraIcon, CheckIcon, CopyIcon, Count, DeleteIcon, dimmed, Dot, DownIcon, DownloadIcon, Empty, field, FileIcon, ic, IconButton, KeyIcon, LinkButton, LiveWave, MachineIcon, Menu, MenuItem, MenuSeparator, MenuSetting, MicIcon, ModeIcon, MoreIcon, NextIcon, PageIcon, PlanIcon, PlusIcon, Primary, QuestionIcon, ReplyIcon, RestartIcon, roundBtn, SearchIcon, SecretField, Sent, SmileIcon, Tab, Tabs, TextBox, UpIcon, useElapsed, XIcon } from '@client/ui.tsx'
@@ -25,7 +25,7 @@ import { answeredBy, cancelReply, canReply, isArtifact, jumpTo, startReply } fro
 import { typing, working } from './typing.ts'
 import { JobsSheet, JobsTag, NeedsYou, TurnLine, WorkingLine } from './activity.tsx'
 import { ClockIcon, PaperClipIcon } from '@heroicons/react/16/solid'
-import { AskedRow, Band, BriefRow, Chips, EndedRow, ErrorRow, NoteRow, Notice, HeadRow, ImagesLine, NewsRow, onTerminal, PublishingRow, questionsBelow, ReplyLine, Thumbs, WORDS } from './rows.tsx'
+import { AskedRow, Band, BriefRow, Chips, EndedRow, ErrorRow, NoteRow, Notice, HeadRow, ImagesLine, NewsRow, onTerminal, pinnedPreview, pinnedUserInBounds, PublishingRow, questionsBelow, ReplyLine, Thumbs, WORDS } from './rows.tsx'
 import { AgentLine, openModelMenu, openRestart, RestartSheet } from '@client/restart.tsx'
 
 /* ---------- messages ---------- */
@@ -2399,6 +2399,8 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
   const jumping = useRef(0)
   const [away, setAway] = useState(false)
   const [newAt, setNewAt] = useState<string | null>(null)
+  const [pinnedUser, setPinnedUser] = useState<{ id: string; text: string } | null>(null)
+  const userNodes = useRef<{ id: string; text: string; el: HTMLElement }[]>([])
   // the cards waiting on you (they sit at the chat's end, so below what's shown when it's read further up)
   const questionIds = useStore((s) => (s.chats[chatKey]?.messages ?? []).filter((m) => (m.question && m.question.sent === undefined && !m.question.closed) || (m.secret && !m.secret.saved)).map((m) => m.id).join('\n'))
   const questions = questionIds ? questionIds.split('\n').map((id) => ({ id })) : []
@@ -2428,7 +2430,9 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
     if (sentAt <= seen.current) return
     seen.current = sentAt
     pinned.current = true
+    setAway(false)
     setNewAt(null)
+    setPinnedUser(null)
     box.current!.scrollTop = box.current!.scrollHeight
   }, [sentAt])
   useLayoutEffect(() => {
@@ -2484,6 +2488,48 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
   // an alert's link: once this chat shows its card, the card comes into view, lit up, its buttons ready
   const jump = useStore((s) => s.ui.jump)
   const msgs = useStore((s) => s.chats[chatKey]?.messages)
+  const ownPreviews = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const m of msgs ?? []) {
+      if (m.who !== 'you' || m.brief || m.question || m.secret || m.error) continue
+      const text = pinnedPreview({ text: m.text, images: m.images, files: m.file ? [m.file] : undefined })
+      if (text) map.set(m.id, text)
+    }
+    return map
+  }, [msgs])
+  const syncPinnedUser = () => {
+    const el = box.current
+    if (!el || pinned.current) {
+      setPinnedUser((prev) => (prev ? null : prev))
+      return
+    }
+    const topEdge = el.getBoundingClientRect().top
+    const nodes = userNodes.current
+    const hit = pinnedUserInBounds(
+      nodes.length,
+      (i) => {
+        const n = nodes[i]
+        if (!n?.el.isConnected) return null
+        const r = n.el.getBoundingClientRect()
+        return { id: n.id, text: n.text, top: r.top, bottom: r.bottom }
+      },
+      topEdge,
+      { pinned: pinned.current },
+    )
+    setPinnedUser((prev) => (prev?.id === hit?.id && prev?.text === hit?.text ? prev : hit))
+  }
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const list: { id: string; text: string; el: HTMLElement }[] = []
+    for (const node of el.querySelectorAll<HTMLElement>(`[data-msg][data-you][data-chat="${CSS.escape(chatKey)}"]`)) {
+      const id = node.dataset.msg
+      const text = id ? ownPreviews.get(id) : undefined
+      if (id && text) list.push({ id, text, el: node })
+    }
+    userNodes.current = list
+    syncPinnedUser()
+  }, [ownPreviews, chatKey, away])
   useEffect(() => {
     const m = jump ? msgs?.find((x) => x.id === jump || x.question?.id === jump) : undefined
     if (!m) return
@@ -2500,10 +2546,25 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
   const toBottom = () => {
     const el = box.current!
     pinned.current = true
+    setPinnedUser(null)
     el.scrollTo({ top: el.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {away && pinnedUser ? (
+        <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center px-5 phone:px-4">
+          <button
+            type="button"
+            data-pinned-user={pinnedUser.id}
+            onClick={() => jumpTo(chatKey, pinnedUser.id, { block: 'start' })}
+            className="pointer-events-auto flex h-[30px] w-full max-w-read items-center gap-2 rounded-lg bg-bg px-2.5 text-left text-[0.75rem] text-fg shadow-menu ring-1 ring-inset ring-line hover:bg-hover phone:h-9 phone:text-[0.8125rem]"
+          >
+            <span aria-hidden className="h-3.5 w-[3px] shrink-0 rounded-full bg-accent" />
+            <span className="min-w-0 flex-1 truncate">{pinnedUser.text}</span>
+            <DownIcon aria-hidden className="size-3 shrink-0 rotate-180 text-fg3" />
+          </button>
+        </div>
+      ) : null}
       <div
         ref={box}
         onScroll={(e) => {
@@ -2515,6 +2576,7 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
           else if (el.scrollTop < lastTop.current) pinned.current = false
           lastTop.current = el.scrollTop
           setAway(!pinned.current)
+          syncPinnedUser()
         }}
         onTouchStart={(e) => {
           const t = e.touches[0]
