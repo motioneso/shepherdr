@@ -178,10 +178,14 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
 
 // Why a queued task waits: the tasks it comes after that aren't done, else the folder is full.
 // running: how many of the list's tasks run with a live agent now.
-export function queueReason(list, task, running) {
+// byId: optional Map<id, task> pre-indexed once per list so many queued rows stay O(1) each.
+export function queueReason(list, task, running, byId = list._byId) {
   if (task.restart_paused) return REASONS.paused;
-  const byId = new Map(list.tasks.map((x) => [x.id, x]));
-  const wait = (task.after ?? []).filter((i) => byId.has(i) && byId.get(i).state !== "done");
+  let wait = [];
+  if (task.after?.length) {
+    const map = byId ?? new Map(list.tasks.map((x) => [x.id, x]));
+    wait = task.after.filter((i) => map.has(i) && map.get(i).state !== "done");
+  }
   // Another folder's or machine's task (herdr-task --after WEB-2, vm-b:HAT-12): its state as
   // herdr-task last read it ("gone": removed, it holds nothing up).
   const ext = (task.after_ext ?? []).filter((x) => !["done", "gone"].includes(x.state)).map((x) => x.ref);

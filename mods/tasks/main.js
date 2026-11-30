@@ -209,9 +209,11 @@ export default class Tasks extends View {
       const _active = [];
       const _archived = [];
       const _archivedById = new Map();
+      const _byId = new Map();
       const _todo = [];
       let _maxIdLen = 0;
       for (const task of tasks) {
+        _byId.set(task.id, task);
         const len = prefix.length + 1 + String(task.id).length;
         if (len > _maxIdLen) _maxIdLen = len;
         if (task.archived && task.state === "done") {
@@ -224,7 +226,7 @@ export default class Tasks extends View {
       }
       const _todoSeq = _todo.sort(order("todo")).map((x) => x.task);
       const _todoIndex = new Map(_todoSeq.map((task, i) => [task, i]));
-      return { ...d, machine, prefix, tasks, _active, _archived, _archivedById, _todoSeq, _todoIndex, _maxIdLen };
+      return { ...d, machine, prefix, tasks, _active, _archived, _archivedById, _byId, _todoSeq, _todoIndex, _maxIdLen };
     }));
     this.merge();
     cx.notify();
@@ -303,9 +305,38 @@ export default class Tasks extends View {
     return place(list, task, { live, loaded });
   }
 
+  // Count of tasks in a list that are running with a live agent, cached once per list per render
+  // on this.frame so many queued rows stay O(1) each instead of rescanning list.tasks every row.
+  // Outside render() (e.g., click handler), resolves liveMap() at most once for the whole call.
+  runningCount(list) {
+    const f = this.activeFrame();
+    const cache = f ? (f.runningCount ??= new Map()) : null;
+    if (cache?.has(list)) return cache.get(list);
+    let n = 0;
+    let byTask = null;
+    const prefix = `${list.machine ?? ""}\0${list.slug}#`;
+    for (const x of (list._active ?? list.tasks)) {
+      if (x.state !== "running") continue;
+      byTask ??= this.liveMap();
+      if (byTask.get(`${prefix}${x.id}`)?.length) n++;
+    }
+    cache?.set(list, n);
+    return n;
+  }
+
   // Why a queued task waits (core/tasks.js): the tasks it comes after, else the folder is full.
   queueReason(list, task) {
-    return queueReason(list, task, list.tasks.filter((x) => x.state === "running" && this.live(list, x).length).length);
+    let byId = list._byId;
+    if (!byId && task.after?.length) {
+      const f = this.activeFrame();
+      const mapCache = f ? (f.byId ??= new Map()) : null;
+      byId = mapCache?.get(list);
+      if (!byId) {
+        byId = new Map(list.tasks.map((x) => [x.id, x]));
+        mapCache?.set(list, byId);
+      }
+    }
+    return queueReason(list, task, this.runningCount(list), byId);
   }
 
   // Herdr cuts off a render that takes too long ("interrupted"): one render reads terminals(),
@@ -1179,7 +1210,8 @@ export default class Tasks extends View {
     if (worker) return open(worker.address);
     const last = task.agents?.[task.agents.length - 1];
     if (last?.address) return open(m ? `${m}/${last.address}` : last.address, { log: last.log ? { path: last.log, kind: last.agent ?? null } : null });
-    return open(null, { note: p.section === "queued" ? capital(this.queueReason(list, task)) : "This task hasn't started." });
+    return () => openThread({ terminal: null, task: refOf(list, task), title: task.title, key, prompt: String(task.prompt ?? ""),
+      note: p.section === "queued" ? capital(this.queueReason(list, task)) : "This task hasn't started." });
   }
 
   row(p, t, whereNames = null) {
