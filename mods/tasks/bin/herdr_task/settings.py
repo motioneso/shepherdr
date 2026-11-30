@@ -30,7 +30,12 @@ OLD_INSTRUCTIONS = os.path.join(HOME, ".herdr", "instructions")
 ASSISTANT_TEMPLATES = ("assistant", "coordinator")  # "coordinator": Coordinators started before the rename
 DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "max_running": MAX_RUNNING, "worktrees": True,
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": ""},
-            "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {}, "backup": {}}
+            "automations": {"enabled": True},
+            "warm_context": {"enabled": True, "ping_enabled": True, "ping_interval_min": 55, "ping_max_idle_hours": 3,
+                             "ping_min_context_tokens": 20000, "quiet_hours": "00:00-07:00",
+                             "handoff_enabled": True, "handoff_idle_min": 50, "handoff_min_context_tokens": 100000,
+                             "cache_ttl_min": 60},
+            "worker": {}, "reviewer": {}, "coordinator": {}, "backup": {}}
 LEVELS = ["blocker", "major", "minor"]
 
 

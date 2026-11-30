@@ -67,7 +67,11 @@ def session_of(pid):
         files = []
         fd = f"/proc/{p}/fd"
         if os.path.isdir(fd):
-            for n in os.listdir(fd):
+            try:
+                entries = os.listdir(fd)
+            except OSError:
+                entries = []
+            for n in entries:
                 try:
                     files.append(os.readlink(os.path.join(fd, n)))
                 except OSError:

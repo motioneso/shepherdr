@@ -86,3 +86,13 @@ test("a reply's react lines land on the person's message, at its start, middle o
   expect(said(c)).toEqual(["First paragraph of a long reply.\n\n- a list item with `code`\n- another\n```js\nconst a = 1;\n```\n\nLast paragraph."]);
   expect(c.reactions.get(c.items[0].id).map((r) => r.emoji)).toEqual(["👀", "🔥", "✅"]);
 });
+
+test("warm-context keepwarm ping and no-reply show nothing in chat", async () => {
+  const c = await read([
+    { type: "user", message: { content: "<herdr-keepwarm>Cache keep-warm ping. Do not run tools. Reply only: <hc no-reply/></herdr-keepwarm>" } },
+    reply("m8", [text("<hc no-reply/>")]),
+    { type: "user", message: { content: '<herdr-warm-handoff path="/tmp/w.md">Write handoff and reply <hc no-reply/></herdr-warm-handoff>' } },
+    reply("m9", [text("<hc no-reply/>")]),
+  ]);
+  expect(c.items).toEqual([]);
+});

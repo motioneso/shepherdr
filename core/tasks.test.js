@@ -138,4 +138,12 @@ describe("shared task-status cases", () => {
     expect(place(list([t("Ship to prod?")]), t("Ship to prod?"), { live, now: NOW }).why).toBe("Ship to prod?");
     expect(place(list([t("")]), t(""), { live, now: NOW }).why).toBe(REASONS.flagged);
   });
+  test("warm_handoff_pending does not mark a ready task working-again or answer a flagged question", () => {
+    const live = [{ address: "t1", status: "working", turn: 5, role: "worker" }];
+    const readyTask = { id: 1, state: "ready", ready_at: NOW - 600_000, ready_turns: { t1: 5 }, warm_handoff_pending: { at: NOW - 10_000 } };
+    expect(place(list([readyTask]), readyTask, { live, now: NOW }).section).toBe("ready");
+    const askTask = { id: 2, state: "running", started: 0, question: { text: "Deploy?", at: 1, turns: { t1: 5 } }, warm_handoff_pending: { at: NOW - 10_000 } };
+    expect(questionAnswered(askTask, live, NOW)).toBe(false);
+    expect(place(list([askTask]), askTask, { live, now: NOW }).section).toBe("needs");
+  });
 });

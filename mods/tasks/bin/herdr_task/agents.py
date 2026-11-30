@@ -68,11 +68,22 @@ def bg_hides(task, live):
     return bool(live) and ended > 0 and now() - (task.get("bg_busy") or 0) < BG_BUSY_MS and now() - ended < BG_HIDE_MS
 
 
+WARM_PENDING_MS = 5 * 60_000
+
+
+def warm_handoff_active(task):
+    """True while Herdr's warm-context handoff turn is in flight on this task."""
+    p = task.get("warm_handoff_pending")
+    return isinstance(p, dict) and now() - (p.get("at") or 0) < WARM_PENDING_MS
+
+
 def question_answered(task, live):
     """A flagged question (herdr-task ask) ends once a non-reviewer agent works on the turn ask stored
     (the one after the asking turn) or a later one, or has finished a turn since (its turn count
     passed it), so a reply that came and ended between two ticks still counts. The asking turn's own
     end never does."""
+    if warm_handoff_active(task):
+        return False
     seen = (task.get("question") or {}).get("turns") or {}
     for k in live:
         if (k.get("labels") or {}).get("herdr.role") == "reviewer":
@@ -170,9 +181,9 @@ def ready_turns(live):
 
 def busy_again(task, live):
     """A Ready task whose agent is at work again since it said ready. Not while it merges as
-    asked (the merge is its work), nor a reviewer's turn. A ready said before turns were kept:
-    any work once STARTING_MS have passed."""
-    if task["state"] != "ready" or task.get("merge_requested"):
+    asked (the merge is its work), nor a reviewer's turn, nor during a warm-context handoff. A
+    ready said before turns were kept: any work once STARTING_MS have passed."""
+    if task["state"] != "ready" or task.get("merge_requested") or warm_handoff_active(task):
         return False
     seen = task.get("ready_turns")
     if seen is None and now() - (task.get("ready_at") or 0) < STARTING_MS:

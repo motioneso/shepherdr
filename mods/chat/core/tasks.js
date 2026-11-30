@@ -42,14 +42,17 @@ export function starting(task, now = Date.now()) {
   return now - at < STARTING_MS;
 }
 
+const WARM_PENDING_MS = 5 * 60_000;
+const warmHandoffActive = (task, now) => Boolean(task?.warm_handoff_pending && now - (task.warm_handoff_pending.at ?? 0) < WARM_PENDING_MS);
+
 // A Ready task whose agent took up work again since it said ready (a message in its chat from anyone,
 // herdr-task fix or resume) is Working again until its next ready, as herdr-task's busy_again(). Herdr counts an
 // agent's finished turns (its terminal's turn): ready keeps, per agent, the turn it is on once the one it said
 // ready in has ended (task.ready_turns); working on that turn or a later one is new work. Not while it merges as
-// asked, nor a reviewer's turn; a ready said before turns were kept: any work once STARTING_MS have passed.
+// asked, nor a reviewer's turn, nor during a warm-context handoff; a ready said before turns were kept: any work once STARTING_MS have passed.
 export const WORKING_AGAIN = "Working again";
 export function busyAgain(task, live, now = Date.now()) {
-  if (task.state !== "ready" || task.merge_requested) return false;
+  if (task.state !== "ready" || task.merge_requested || warmHandoffActive(task, now)) return false;
   const seen = task.ready_turns;
   if (!seen && now - (task.ready_at ?? 0) < STARTING_MS) return false;
   return live.some((a) => a.status === "working" && a.role !== "reviewer" && (a.turn ?? 0) >= (seen?.[a.address] ?? 0));
@@ -63,8 +66,9 @@ export function retryLine(r, now = Date.now()) {
 // A running agent's turn counter ends a flagged question. Ask stores the first turn after the asking one, so an
 // agent at work on that turn or a later one has taken the question up, and one whose turn count passed it has
 // finished a turn since (the reply came and ended between two ticks). The asking turn's own end never counts.
-// A reviewer's turn never does.
-export function questionAnswered(task, live) {
+// A reviewer's turn never does, nor does a warm-context handoff turn.
+export function questionAnswered(task, live, now = Date.now()) {
+  if (warmHandoffActive(task, now)) return false;
   const seen = task.question?.turns ?? {};
   return live.some((a) => {
     if (a.role === "reviewer") return false;
@@ -115,7 +119,7 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   // Why it waits: herdr-task's words (a flagged question, its agent's own status line, its last words),
   // kept on the task by its scheduler (task.waits), else the standard reason.
   if (states.includes("blocked")) need("asks", task.question?.text ? fit(task.question.text) : task.waits ?? REASONS.question);
-  else if (task.question && !questionAnswered(task, live)) need("question", fit(task.question.text) || REASONS.flagged);
+  else if (task.question && !questionAnswered(task, live, now)) need("question", fit(task.question.text) || REASONS.flagged);
   else if (retry?.over && retry.reason === REASONS.signedOut) need("provider", retry.reason);
   else if (task.attention) toAssistant("attention", task.attention, "attention");
   else if (retry?.over) toAssistant("provider", retry.reason, "provider");

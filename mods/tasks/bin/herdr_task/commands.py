@@ -780,10 +780,21 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key) if key else \
         (prev["argv"] if keep else worker_argv(s, t, space))
     same = prev and agent_key(argv) == prev.get("agent")
-    res = resume_argv(argv, prev["session"]) if same and prev.get("session") else None
+    wh = t.get("warm_handoff") or {}
+    wh_sids = {wh.get("session"), wh.get("cleared_session")} - {None}
+    has_warm = bool(wh.get("path") and os.path.isfile(wh["path"]) and not wh.get("consumed_at")
+                    and prev and prev.get("session") in wh_sids)
+    if has_warm and prev.get("session") == wh.get("cleared_session"):
+        from .warm_context import transcript_stats
+        if transcript_stats(prev.get("log")):
+            has_warm = False  # cleared session already woke and ran real turns
+    res = None if has_warm else (resume_argv(argv, prev["session"]) if same and prev.get("session") else None)
     if res:
         return launch(s, t, argv, space, message, parent=parent, resume=res), True
     text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
+    if has_warm:
+        t["warm_handoff"]["consumed_at"] = now()
+        s.dirty = True
     t["review_gate"] = True
     return launch(s, t, argv, space, text, parent=parent), False
 
