@@ -140,7 +140,7 @@ const bestOf = (n, fn) => Math.min(...Array.from({ length: n }, () => {
   return performance.now() - t0;
 }));
 
-let Artifacts, Chat, Jump, Spaces, Tabs, Changes, Files;
+let Artifacts, Chat, Conversation, Jump, Spaces, Tabs, Changes, Files;
 
 beforeAll(async () => {
   if (!globalThis.localStorage) {
@@ -223,6 +223,7 @@ beforeAll(async () => {
 
   ({ default: Artifacts } = await import("../mods/artifacts/main.js"));
   ({ default: Chat } = await import("../mods/chat/main.js"));
+  ({ Conversation } = await import("../core/chat-log.js"));
   ({ default: Jump } = await import("../mods/jump/main.js"));
   ({ default: Spaces } = await import("../mods/spaces-chat/main.js"));
   ({ default: Tabs } = await import("../mods/tabs-tasks/main.js"));
@@ -740,6 +741,13 @@ describe("Chat panel render budget (1,000 messages + 1,000 spaceTasks)", () => {
     panel.height = 800;
     panel.listH = 700;
 
+    // Warm up JIT with a tiny conversation first so the 250ms render-frame stale guard
+    // measures real cold work rather than first-run JS compilation overhead.
+    panel.conv = { items: items.slice(0, 2), reactions: new Map(), queued: () => [] };
+    panel.render(fakeCx);
+    panel.rowsMemo = null;
+    panel.conv = { items, reactions: new Map(), queued: () => [] };
+
     let workerTasksCalls = 0;
     const origWT = panel.workerTasks.bind(panel);
     panel.workerTasks = (...args) => { workerTasksCalls++; return origWT(...args); };
@@ -835,5 +843,87 @@ describe("Chat panel render budget (1,000 messages + 1,000 spaceTasks)", () => {
     panel.finding = true;
     panel.findBox.set_value("proof");
     expect(bestOf(5, () => panel.render(fakeCx))).toBeLessThan(50);
+  });
+
+  test("plain non-coordinator chat reuses rows incrementally and invalidates when an older ask closes in place", () => {
+    state.props = { terminal: "t5" };
+    state.spaces = [{ id: "sp-0", active: true, folder: "/work/general", tabs: [{ id: "tb-0" }] }];
+    state.panes = [{ pane: "p-5", tab: "tb-0", mod: "chat", terminal: null }];
+    state.terminals = [{
+      address: "t5", name: "worker-5", state: "live", status: "idle", turn: 1,
+      labels: { "herdr.chat": "p-5" },
+    }];
+    state.agents = [{ address: "t5", status: "idle", program: { name: "Claude Code" } }];
+
+    const conv = new Conversation("claude");
+    const t0 = new Date(Date.now() - 60000).toISOString();
+    const mkLine = (obj) => ({ kind: "L", off: 0, data: JSON.stringify(obj) });
+    // Feed an earlier AskUserQuestion followed by another message so the ask sits inside the cached prefix.
+    conv.feed([
+      mkLine({ type: "user", timestamp: t0, message: { content: "Start working." } }),
+      mkLine({
+        type: "assistant", timestamp: t0,
+        message: { content: [{ type: "tool_use", id: "ask-1", name: "AskUserQuestion", input: { questions: [{ question: "Proceed?" }] } }] },
+      }),
+      mkLine({ type: "assistant", timestamp: t0, message: { content: [{ type: "text", text: "Waiting on your answer." }] } }),
+      mkLine({ type: "user", timestamp: t0, message: { content: "Follow-up note 1." } }),
+      mkLine({ type: "assistant", timestamp: t0, message: { content: [{ type: "text", text: "Noted 1." }] } }),
+    ]);
+
+    const panel = new Chat();
+    panel.init({ terminal: "t5" }, fakeCx);
+    panel.phase = "ready";
+    panel.kind = "claude";
+    panel.start = 0;
+    panel.folder = "/work/general";
+    panel.t = state.terminals[0];
+    panel.conv = conv;
+    panel.width = 760;
+    panel.height = 800;
+    panel.listH = 700;
+
+    // Initial render builds all items.
+    panel.render(fakeCx);
+    const askBefore = panel.rowsMemo.rows.find((r) => r.kind === "ask");
+    expect(askBefore).toBeDefined();
+    expect(askBefore.closed).toBeUndefined();
+    const keyBefore = panel.keysMemo.keys[panel.rowsMemo.rows.indexOf(askBefore)];
+
+    // Hover redraw in a plain (non-coordinator) chat hits full rowsMemo cache (0 items rebuilt).
+    panel.hoverBand = 3;
+    panel.render(fakeCx);
+    expect(panel.rowsMemo.itemsProcessed).toBe(0);
+
+    // Consecutive assistant chunk merges onto the last item: reuses the prefix (only 1 item rebuilt).
+    conv.feed([mkLine({ type: "assistant", timestamp: new Date().toISOString(), message: { content: [{ type: "text", text: "Plain streamed chunk." }] } })]);
+    panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+    panel.render(fakeCx);
+    expect(panel.rowsMemo.itemsProcessed).toBe(1);
+    expect(panel.rowsMemo.reusedLen).toBeGreaterThan(0);
+
+    // Appending a new user message in a plain chat also reuses the prefix (only 2 items rebuilt).
+    conv.feed([mkLine({ type: "user", timestamp: new Date().toISOString(), message: { content: "Plain append." } })]);
+    panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+    panel.render(fakeCx);
+    expect(panel.rowsMemo.itemsProcessed).toBe(2);
+    expect(panel.rowsMemo.reusedLen).toBeGreaterThan(0);
+
+    // Answering the older question mutates it in place (`ask.closed = "answered"`) and bumps conv.editGen;
+    // rowsMemo + keysMemo must invalidate so the ask row updates immediately.
+    const genBefore = conv.editGen;
+    conv.feed([
+      mkLine({
+        type: "user", timestamp: new Date().toISOString(),
+        toolUseResult: { questions: [{ question: "Proceed?" }], answers: { "Proceed?": "Yes" } },
+        message: { content: [{ type: "tool_result", tool_use_id: "ask-1", content: "Answered: Yes" }] },
+      }),
+    ]);
+    expect(conv.editGen).toBeGreaterThan(genBefore);
+    panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+    panel.render(fakeCx);
+    const askAfter = panel.rowsMemo.rows.find((r) => r.kind === "ask");
+    expect(askAfter?.closed).toBe("answered");
+    const keyAfter = panel.keysMemo.keys[panel.rowsMemo.rows.indexOf(askAfter)];
+    expect(keyAfter).not.toBe(keyBefore);
   });
 });

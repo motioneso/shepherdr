@@ -648,6 +648,8 @@ export class Conversation {
   constructor(kind) {
     this.kind = kind;
     this.items = [];
+    // Bumped whenever an earlier item or reaction is mutated in place so chat row caches invalidate.
+    this.editGen = 0;
     this.replies = new Map();
     this.calls = new Map();
     this.open = new Map();
@@ -702,9 +704,14 @@ export class Conversation {
 
   done(id, off) {
     const q = this.questions.get(id);
-    if (q) q.closed ??= "dismissed";
+    if (q && q.closed == null) { q.closed = "dismissed"; this.editGen++; }
     const s = this.calls.get(id);
-    if (s) { s.out = off; this.calls.delete(id); }
+    if (s) {
+      s.out = off;
+      this.calls.delete(id);
+      const lastSteps = this.items[this.items.length - 1]?.steps;
+      if (!lastSteps || !lastSteps.includes(s)) this.editGen++;
+    }
     this.waits.delete(id);
     if (!this.open.delete(id)) return;
     this.doing = this.open.size ? [...this.open.values()].pop() : null;
@@ -808,7 +815,7 @@ export class Conversation {
       if (b?.type !== "tool_result") continue;
       // Its question got an answer: picked, written, or words from the chat (not dismissed).
       const q = this.questions.get(String(b.tool_use_id ?? ""));
-      if (q) q.closed = "answered";
+      if (q && q.closed !== "answered") { q.closed = "answered"; this.editGen++; }
       const c = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((x) => x?.text ?? "").join("\n") : "";
       const m = /wrote in the chat instead: ([\s\S]*)$/.exec(c);
       if (m && m[1].trim()) said.push(m[1].trim());
@@ -825,6 +832,7 @@ export class Conversation {
     const list = (this.reactions.get(target.id) ?? []).filter((x) => !(x.by === by && x.emoji === r.emoji));
     if (r.on !== false) list.push({ emoji: r.emoji, by });
     this.reactions.set(target.id, list);
+    this.editGen++;
   }
 
   // What the agent wrote, without its reaction and no-reply lines (those act instead).

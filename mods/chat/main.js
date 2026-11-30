@@ -172,6 +172,7 @@ function parts(text) {
 }
 
 const EMPTY_OBJ = Object.freeze({});
+const EMPTY_NEWS = Object.freeze({ inline: new Map(), extra: Object.freeze([]) });
 let bound = false;
 
 export default class Chat extends View {
@@ -689,7 +690,7 @@ export default class Chat extends View {
   // panes(), shared() and spaceTasks inside render() (GENE-51). Guarded at 250 ms in case a render
   // is interrupted before finally clears this.frame.
   activeFrame() {
-    return this.frame && Date.now() - this.frame.at < 1000 ? this.frame : null;
+    return this.frame && Date.now() - this.frame.at < 250 ? this.frame : null;
   }
 
   termInfo() {
@@ -1875,8 +1876,8 @@ export default class Chat extends View {
   // session's log, or not sent) is the task's own ready_at / done_at.
   newsLines(items) {
     const space = this.assistant();
+    if (!space) return EMPTY_NEWS;
     const inline = new Map(), extra = [];
-    if (!space) return { inline, extra };
     // A space's tasks make hundreds of lines: the last render's, unless what they're made of
     // changed (HERD-94: a render past Herdr's 50 ms is stopped). Key on news items + first timestamp
     // rather than total items.length so normal chat messages don't invalidate the task-news cache.
@@ -2614,13 +2615,13 @@ export default class Chat extends View {
       this.start, items, arts, news, this.addr, this.machine, this.kind, this.folder,
       this.spaceTasks, this.tasks, this.firstTask, this.t?.template, this.t?.labels?.["herdr.task"],
       this.askEnds, this.askEnds.length, screenSig, cardsSig, findQ, this.width,
-      this.rowsFullVer ?? 0, this.conv?.reactions?.size ?? 0, reactTotal,
+      this.rowsFullVer ?? 0, this.conv?.editGen ?? 0, this.conv?.reactions?.size ?? 0, reactTotal,
       this.todayStart, wt.size, termSig,
     ];
     // Full signature: reuse the entire rows array on hover redraws, scroll, typing, measurement ticks.
     const sig = [
       ...baseSig,
-      items.length, lastItem?.id, lastItem?.text?.length, lastItem?.closed, lastItem?.steps?.length,
+      items.length, lastItem?.id, lastItem?.text?.length, lastItem?.closed, lastItem?.steps?.length, lastItem?.paths?.length,
       st, this.rowsVer ?? 0, this.replied, this.replied.length, pendingSig, queueSig,
       this.note?.id, this.note?.text,
     ];
@@ -2655,7 +2656,8 @@ export default class Chat extends View {
       items[prevPre.itemCount - 1]?.id === prevPre.itemId &&
       items[prevPre.itemCount - 1]?.text === prevPre.itemText &&
       items[prevPre.itemCount - 1]?.steps?.length === prevPre.itemSteps &&
-      items[prevPre.itemCount - 1]?.closed === prevPre.itemClosed,
+      items[prevPre.itemCount - 1]?.closed === prevPre.itemClosed &&
+      items[prevPre.itemCount - 1]?.paths?.length === prevPre.itemPaths,
     );
 
     const out = canReusePrefix ? [prevPre.anchorRow] : [];
@@ -2703,7 +2705,7 @@ export default class Chat extends View {
         snap = {
           rawLen: out.length, ti, lastDay, curDayStart, curDayEnd, hasPendingArt, hasAnyArt,
           imgCount: imgPaths.length, cardStripCount: cardStrips.length, itemCount: i,
-          itemId: prevItem?.id, itemText: prevItem?.text, itemSteps: prevItem?.steps?.length, itemClosed: prevItem?.closed,
+          itemId: prevItem?.id, itemText: prevItem?.text, itemSteps: prevItem?.steps?.length, itemClosed: prevItem?.closed, itemPaths: prevItem?.paths?.length,
         };
       }
       let x = items[i];
@@ -2821,6 +2823,7 @@ export default class Chat extends View {
       itemText: snap.itemText,
       itemSteps: snap.itemSteps,
       itemClosed: snap.itemClosed,
+      itemPaths: snap.itemPaths,
       anchorPrev: snapRawIdx > 0 ? out[snapRawIdx - 1] : initPrev,
       anchorRow: out[snapRawIdx],
       spacedLen: reusedLen + snapSpacedLen,
