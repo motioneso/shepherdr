@@ -188,23 +188,28 @@ def backup_file(src, app, stamp, rel):
 
 
 def apply_layout_choice(src_file, app, stamp, live_home, replace, dry, log):
-    """Apply ben/layout.json's active layout choice. Never touches any other key in shared.json."""
+    """Apply ben/layout.json's active layout choice. Never touches any other key in shared.json,
+    and warns instead of aborting so a bad layout choice never blocks the rest of the install."""
     if not replace or not os.path.isfile(src_file):
+        return None
+    def warn(msg):
+        log.append(("warn", msg))
+        print(f"ben-install warning: {msg}", file=sys.stderr)
         return None
     try:
         with open(src_file, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError) as e:
-        sys.exit(f"{src_file} is not valid JSON: {e}")
+        return warn(f"{src_file} is not valid JSON: {e}")
     want = data.get("layout") if isinstance(data, dict) else None
     if not valid_layout_name(want):
-        sys.exit(f"invalid layout name in {src_file}: {want!r}")
+        return warn(f"invalid layout name in {src_file}: {want!r}")
     target_file = os.path.join(app, "layouts", want + ".json")
     try:
         with open(target_file, "rb") as f:
             json.loads(f.read())
     except (OSError, ValueError) as e:
-        sys.exit(f"chosen layout {want!r} is missing or invalid at {target_file}: {e}")
+        return warn(f"chosen layout {want!r} is missing or invalid at {target_file}: {e}")
 
     shared_path = os.path.join(app, "shared.json")
     if live_home:
@@ -232,7 +237,7 @@ def apply_layout_choice(src_file, app, stamp, live_home, replace, dry, log):
                                         capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
                     if sw.returncode != 0:
                         err = (sw.stderr or sw.stdout or "").strip()
-                        sys.exit(f"herdr-app do layout.switch {want!r} failed: {err or sw.returncode}")
+                        return warn(f"herdr-app do layout.switch {want!r} failed: {err or sw.returncode}")
                     return want
 
     if os.path.exists(shared_path):
@@ -240,9 +245,9 @@ def apply_layout_choice(src_file, app, stamp, live_home, replace, dry, log):
             with open(shared_path, encoding="utf-8") as f:
                 cur = json.load(f)
         except (OSError, ValueError) as e:
-            sys.exit(f"{shared_path} is not valid JSON; refusing to overwrite: {e}")
+            return warn(f"{shared_path} is not valid JSON; refusing to overwrite: {e}")
         if not isinstance(cur, dict):
-            sys.exit(f"{shared_path} is not a JSON object; refusing to overwrite")
+            return warn(f"{shared_path} is not a JSON object; refusing to overwrite")
     else:
         cur = {}
     if cur.get("layout") == want:
@@ -350,11 +355,6 @@ def main():
         put_layout(os.path.join(lay, n), os.path.join(app, "layouts", n), app, stamp, replace_layouts,
                    a.dry_run, log)
 
-    active_layout = apply_layout_choice(
-        os.path.join(HERE, "ben", "layout.json"), app, stamp, a.root is None, replace_layouts, a.dry_run, log
-    )
-    prune_layouts(cur_ben_layouts, app, stamp, active_layout, replace_layouts, a.dry_run, log)
-
     if a.helpers:
         hb = os.path.join(HERE, "ben", "bin")
         for n in sorted(os.listdir(hb)) if os.path.isdir(hb) else []:
@@ -384,6 +384,12 @@ def main():
                         f.write(data)
                     os.chmod(tmp, 0o755)
                     os.replace(tmp, dest)
+
+    # Apply active layout choice and prune removed layouts last so a layout warning never blocks helpers/task-zip.
+    active_layout = apply_layout_choice(
+        os.path.join(HERE, "ben", "layout.json"), app, stamp, a.root is None, replace_layouts, a.dry_run, log
+    )
+    prune_layouts(cur_ben_layouts, app, stamp, active_layout, replace_layouts, a.dry_run, log)
 
     for how, path in log:
         print(f"{'would ' if a.dry_run else ''}{how}: {path}")

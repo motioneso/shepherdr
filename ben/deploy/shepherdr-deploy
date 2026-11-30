@@ -137,13 +137,24 @@ def missing_live(raw):
             todo.extend(node)
     return sorted(set(miss))
 lay = {}
+lay_ok = True
 ldir = os.path.join(APP, "layouts")
-if os.path.isdir(ldir):
-    for n in sorted(os.listdir(ldir)):
+if not os.path.isdir(ldir):
+    lay_ok = False
+else:
+    try:
+        entries = sorted(os.listdir(ldir))
+    except OSError:
+        entries = []
+        lay_ok = False
+    for n in entries:
         if not n.endswith(".json") or n in SHIPPED or ".." in n or not NAME_RE.match(n[:-5]):
             continue
         p = os.path.join(ldir, n)
-        if os.path.islink(p) or not os.path.isfile(p):
+        if os.path.islink(p):
+            lay_ok = False
+            continue
+        if not os.path.isfile(p):
             continue
         try:
             with open(p, "rb") as f:
@@ -151,8 +162,9 @@ if os.path.isdir(ldir):
             lay[n] = {"text": base64.b64encode(raw).decode(), "mtime": os.path.getmtime(p),
                       "missing_live": missing_live(raw)}
         except OSError:
-            pass
+            lay_ok = False
 out["layouts"] = lay
+out["layouts_ok"] = lay_ok
 choice, choice_mtime, choice_live, choice_bad = None, 0.0, False, False
 sp = os.path.join(APP, "shared.json")
 try:
@@ -471,7 +483,8 @@ def layouts_back(c, st, looks, src):
             seen = me.setdefault("layouts", {}).get(name)
             sent = me.get("sent", {}).get(name)
             if got is None:
-                if fork is not None and name not in CORE_LAYOUTS and seen is not None:
+                if (look.get("layouts_ok", True) and fork is not None
+                        and name not in CORE_LAYOUTS and seen is not None):
                     del_sides.append(m)
                 continue
             text = base64.b64decode(got["text"])
@@ -536,8 +549,10 @@ def layouts_back(c, st, looks, src):
                          f"It went into the fork {len(recent)} times in the last hour, so these changes were dropped and "
                          f"the fork's copy goes back out. The changed copies ({others}) are saved in {keep}.")
                 else:
+                    del_note = (f" A concurrent deletion on {', '.join(sorted(del_sides))} was also ignored."
+                                if del_sides else "")
                     card(st, f"conflict:{name}", f"Layout {name} changed in two places",
-                         f"{winner}'s newer copy won. The other ({others}) is saved in {keep}.")
+                         f"{winner}'s newer copy won. The other ({others}) is saved in {keep}.{del_note}")
             elif not looping and (del_sides or deleted_in_fork_conflict):
                 where = ", ".join(sorted(del_sides)) if del_sides else "the fork"
                 card(st, f"conflict:{name}", f"Layout {name} was edited and deleted",
@@ -546,8 +561,13 @@ def layouts_back(c, st, looks, src):
             pending_deletes.append((name, path, want, del_sides))
 
     # Phase 2: active layout choice (shared.json "layout" -> ben/layout.json).
+    # Single-machine switch propagates; on any concurrent conflict (two machines switched to different
+    # layouts, or fork changed since a machine last got it), the fork's current choice stays and all
+    # conflicting choices are saved under conflicts/ (shared.json mtime is unreliable because Herdr
+    # rewrites shared.json every few seconds for unrelated state).
     want_choice = fork_choice(c["repo"], head)
     choice_sides = []
+    skipped_choice = set()
     for m, look in looks.items():
         lc = look.get("layout_choice") or {}
         runs = st.setdefault("bad_layouts", {})
@@ -570,20 +590,29 @@ def layouts_back(c, st, looks, src):
         if seen_choice is not None and cur_choice != want_choice and cur_choice != seen_choice:
             target = cur_choice + ".json"
             if target in fl or target in HERDR_SHIPPED:
-                choice_sides.append((lc.get("mtime", 0), m, cur_choice))
+                choice_sides.append((m, cur_choice))
             else:
+                skipped_choice.add(m)
                 card(st, f"choice-missing:{m}:{cur_choice}", f"Layout {cur_choice} chosen on {m} isn't synced",
                      f"Skipping active-layout switch to {cur_choice!r}: {target} is missing from the fork.")
     if choice_sides:
-        if want_choice is not None and any(ms[m].get("sent_choice") not in (None, want_choice) for _, m, _ in choice_sides):
-            at = float(git(c["repo"], "log", "-1", "--format=%ct", head, "--", LAYOUT_CHOICE_PATH) or 0)
-            choice_sides.append((at, "fork", want_choice))
-        choice_sides.sort(key=lambda x: (x[0], x[1]))
-        _, winner, win_choice = choice_sides[-1]
+        fork_moved = want_choice is not None and any(
+            ms[m].get("sent_choice") not in (None, want_choice) for m, _ in choice_sides
+        )
+        distinct = {ch for _, ch in choice_sides}
+        conflict = fork_moved or len(distinct) > 1
+        if conflict and want_choice is not None:
+            winner, win_choice = "fork", want_choice
+            lost = [(m, ch) for m, ch in sorted(choice_sides) if ch != win_choice]
+        else:
+            choice_sides.sort(key=lambda x: x[0])
+            winner, win_choice = choice_sides[0]
+            lost = [(m, ch) for m, ch in choice_sides[1:] if ch != win_choice]
         recent = [t for t in st.setdefault("layout_commits", {}).get("layout_choice", []) if now - t < 3600]
         st["layout_commits"]["layout_choice"] = recent
         looping = winner != "fork" and len(recent) >= LOOP_MAX
-        lost = choice_sides if looping else [x for x in choice_sides[:-1] if x[2] != win_choice]
+        if looping:
+            lost = list(choice_sides)
         if not looping and winner != "fork":
             payload = (json.dumps({"layout": win_choice}, indent=2) + "\n").encode()
             try:
@@ -603,16 +632,16 @@ def layouts_back(c, st, looks, src):
             os.makedirs(keep, exist_ok=True)
             with open(os.path.join(keep, "layout-choice.json"), "w", encoding="utf-8") as f:
                 json.dump({"winner": {"side": winner, "layout": win_choice},
-                           "lost": [{"side": m, "layout": ch, "mtime": ts} for ts, m, ch in lost]}, f, indent=2)
+                           "lost": [{"side": m, "layout": ch} for m, ch in lost]}, f, indent=2)
                 f.write("\n")
-            others = ", ".join(f"{m} ({ch})" for _, m, ch in lost)
+            others = ", ".join(f"{m} ({ch})" for m, ch in lost)
             if looping:
                 card(st, "loop:layout_choice", "Active layout keeps changing",
                      f"It went into the fork {len(recent)} times in the last hour, so these switches ({others}) were dropped "
                      f"and the fork's choice ({want_choice}) goes back out. Details saved in {keep}.")
             else:
                 card(st, "conflict:layout_choice", "Active layout changed in two places",
-                     f"{winner}'s newer choice ({win_choice}) won over {others}. Details saved in {keep}.")
+                     f"Kept {winner}'s choice ({win_choice}) over {others}. Details saved in {keep}.")
 
     # Phase 3: deletes of non-core layouts (only when not active and not edited in the fork).
     for name, path, want, del_sides in pending_deletes:
@@ -657,10 +686,11 @@ def layouts_back(c, st, looks, src):
                     fork_h = norm(src, git_show(c["repo"], head, fl[name]))
                     if h == fork_h:
                         me.setdefault("sent", {})[name] = fork_h
-        for name in list(seen_map):
-            if name not in cur_lay and name not in stuck and (m, name) not in bad:
-                seen_map.pop(name, None)
-        if "layout_choice" not in stuck and (m, "layout_choice") not in bad:
+        if look.get("layouts_ok", True):
+            for name in list(seen_map):
+                if name not in cur_lay and name not in stuck and (m, name) not in bad:
+                    seen_map.pop(name, None)
+        if "layout_choice" not in stuck and (m, "layout_choice") not in bad and m not in skipped_choice:
             cur_choice = (look.get("layout_choice") or {}).get("name")
             if valid_layout_name(cur_choice):
                 me["layout_choice"] = cur_choice

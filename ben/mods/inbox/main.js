@@ -67,7 +67,7 @@ export default class Inbox extends View {
         this.down.delete(k);
         active.add(m);
       } catch (e) {
-        if (e?.code === 127) {
+        if (m === null && e?.code === 127) {
           this.lists.delete(k);
           this.down.delete(k);
           return;

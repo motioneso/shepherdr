@@ -367,7 +367,8 @@ class Layouts(unittest.TestCase):
         self.assertEqual(made, ["active layout shepherdr-here from b", "remove scratch.json (deleted on b)"])
         self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "shepherdr-here")
         self.assertNotIn("scratch.json", deploy.fork_layouts(self.repo, deploy.tip(self.c)))
-        # Both machines switch active layout before syncing: newest wins, loser saved in conflicts/.
+        # Both machines switch active layout before syncing: fork's current choice stays (no shared.json
+        # mtime bias), both conflicting choices are saved in conflicts/, and coordinator is alerted.
         st["machines"]["a"]["layout_choice"] = "shepherdr-here"
         st["machines"]["a"]["sent_choice"] = "shepherdr-here"
         st["machines"]["b"]["layout_choice"] = "shepherdr-here"
@@ -379,11 +380,37 @@ class Layouts(unittest.TestCase):
              "b": look(layout("tasks"), choice="win98", choice_mtime=now)},
             ROOT,
         )
-        self.assertEqual((made, stuck), (["active layout win98 from b"], []))
-        self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "win98")
+        self.assertEqual((made, stuck), ([], []))
+        self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "shepherdr-here")
         self.assertIn("conflict:layout_choice", self.cards)
         cdirs = os.listdir(os.path.join(deploy.CONF, "conflicts"))
-        self.assertTrue(any(os.path.isfile(os.path.join(deploy.CONF, "conflicts", d, "layout-choice.json")) for d in cdirs))
+        choice_files = [os.path.join(deploy.CONF, "conflicts", d, "layout-choice.json") for d in cdirs
+                        if os.path.isfile(os.path.join(deploy.CONF, "conflicts", d, "layout-choice.json"))]
+        self.assertTrue(choice_files)
+        with open(choice_files[0], encoding="utf-8") as fh:
+            conflict_doc = json.load(fh)
+        self.assertEqual(conflict_doc["winner"], {"side": "fork", "layout": "shepherdr-here"})
+        self.assertEqual(conflict_doc["lost"], [{"side": "a", "layout": "main"}, {"side": "b", "layout": "win98"}])
+
+    def test_skipped_missing_choice_is_not_recorded_as_seen(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), choice="shepherdr-here")}, ROOT)
+        made, stuck = deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), choice="ghost")}, ROOT)
+        self.assertEqual((made, stuck), ([], []))
+        self.assertEqual(st["machines"]["a"]["layout_choice"], "shepherdr-here",
+                         "a skipped choice must not overwrite seen")
+        self.assertIn("choice-missing:a:ghost", self.cards)
+
+    def test_unreadable_layouts_dir_never_triggers_deletes(self):
+        st = {}
+        throw = layout("temp")
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), extra={"temp.json": (throw, 10)})}, ROOT)
+        lk = look(layout("tasks"))
+        lk["layouts_ok"] = False
+        made, stuck = deploy.layouts_back(self.c, st, {"a": lk}, ROOT)
+        self.assertEqual((made, stuck), ([], []))
+        self.assertIn("temp.json", deploy.fork_layouts(self.repo, deploy.tip(self.c)))
+        self.assertIn("temp.json", st["machines"]["a"]["layouts"])
 
     def test_corrupt_shared_json_holds_install_and_cards_on_second_run(self):
         st = {}
@@ -427,6 +454,23 @@ class LiveSwitch(unittest.TestCase):
             self.assertEqual(got, "shepherdr-here")
             self.assertEqual(calls[1], ["/usr/bin/herdr-app", "do", "layout.switch", '{"name": "shepherdr-here"}'])
             self.assertTrue(os.path.isfile(os.path.join(app, ".shepherdr-backup", "20261130-130000-ben", "shared.json")))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_ben_install_warns_instead_of_exiting_on_missing_chosen_layout(self):
+        d = tempfile.mkdtemp(prefix="ben-install-warn-")
+        try:
+            app = os.path.join(d, ".config", "herdr-app")
+            os.makedirs(os.path.join(app, "layouts"))
+            src_choice = os.path.join(d, "layout.json")
+            with open(src_choice, "w") as f:
+                json.dump({"layout": "missing-layout"}, f)
+            log = []
+            with mock.patch("sys.stderr"):
+                got = ben_install.apply_layout_choice(src_choice, app, "20261130-130000", False, True, False, log)
+            self.assertIsNone(got)
+            self.assertEqual(len(log), 1)
+            self.assertEqual(log[0][0], "warn")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 

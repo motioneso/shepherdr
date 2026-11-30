@@ -44,14 +44,18 @@ export default class Tabs extends View {
       try {
       const targets = [null, ...new Set(hostSpaces().map((x) => x.machine).filter(Boolean))];
       const seen = new Set();
+      let noid = 0;
       await Promise.all(targets.map(async (m) => {
         try {
           const r = await exec("sh", ["-c", '[ -x "$HOME/.local/bin/herdr-inbox" ] || exit 127; exec "$HOME/.local/bin/herdr-inbox" "$@"', "x", "list", "--json"], { on: m ?? undefined });
           if (r.code !== 0) return;
-          for (const c of JSON.parse(r.stdout).cards ?? []) if (c?.id) seen.add(c.id);
+          for (const c of JSON.parse(r.stdout).cards ?? []) {
+            if (c?.id) seen.add(c.id);
+            else if (c) noid++;
+          }
         } catch {}
       }));
-      const n = seen.size;
+      const n = seen.size + noid;
       if (Number(shared("inbox.open") ?? 0) !== n) setShared("inbox.open", n);
       } finally { counting = false; }
     }));
