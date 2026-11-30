@@ -156,3 +156,18 @@ export function withIcon(d, space, icon) {
   if (icon) x.icons[space] = icon; else delete x.icons[space];
   return x;
 }
+
+// Keep the whole leading emoji in the avatar (same rule in spaces and picker).
+// Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
+// selector, modifier or joiner can signal that we matched only part of a glyph.
+const LEADING_EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
+
+// A space's collapsed-rail icon: its picked emoji (Change icon), else a leading emoji in its name,
+// else a letter avatar from its name's first character.
+export function spaceIcon(name, picked = null) {
+  if (picked) return { emoji: picked };
+  const trimmed = String(name ?? "").trim();
+  const lead = LEADING_EMOJI.exec(trimmed)?.[0];
+  if (lead) return { emoji: lead };
+  return { letter: [...trimmed][0]?.toUpperCase() ?? "?" };
+}

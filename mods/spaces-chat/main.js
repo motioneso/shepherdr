@@ -28,7 +28,7 @@ import { startPolling, allStats, healthMeters, bars } from "./machines.js";
 // The meter's tooltip and the red dot's words: the shared core's (the web's machine header says the same).
 import { meterWords, healthErrorWords } from "./core/machines.js";
 import { countBadge, red, H, TEXT, RADIUS } from "./ui.js";
-import { spaceName, gitTail, tilde, sharedNames } from "./core/spaces.js";
+import { spaceName, gitTail, tilde, sharedNames, spaceIcon } from "./core/spaces.js";
 import { coordinatorTab } from "./coordinator.js";
 
 const POPUPS = { add: Menu, space: Menu, section: Menu, icon: IconPicker, rename: Rename, machine: MachinePopup };
@@ -63,6 +63,8 @@ function place(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd && own(p.cwd))?.cwd || s.folder;
 }
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
+const RAIL_CELL = 32;
+const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 // drag()'s machine for Pinned's places: a space from any machine lands there.
 const ANY = "\u0000any";
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
@@ -344,7 +346,7 @@ export default class Spaces extends View {
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = m => div().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).flex().items_center().text_size(TEXT.label).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(TEXT.label).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     const pinned = this.pinned(visible, pins, Boolean(remote.length), t);
     if (!remote.length) return [...pinned, ...(loading(null) && !rows.length && !pinned.length ? [loadingRow(null)] : body(null, rows))];
     const machineNames = [null, ...remote];
@@ -363,7 +365,8 @@ export default class Spaces extends View {
       // The machine's header: its group's title (12, medium, the text color), above its sections
       // and spaces. Connected: its + (New space, New section) and its meter; a red dot only when its
       // health couldn't be read. Offline: the word, dimmed, nothing else.
-      const head = h_flex().relative().id(`machine-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 2 : 8).gap(7).items_center()
+      const head = h_flex().relative().id(`machine-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center()
+        .when(collapsed, el => el.w(RAIL_CELL).justify_center().tooltip(machineLook(m).name))
         .rounded(RADIUS.card).text_size(TEXT.label).font_medium().text_color(offline ? t.dim : t.foreground)
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
@@ -396,7 +399,7 @@ export default class Spaces extends View {
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim)));
       const own = !collapsed && sectionsOf(m).length;
       // An empty machine is just its header: its + makes a space.
-      return [head, ...(folded ? [] : mine.length || own ? body(m, mine) : loading(m) ? [loadingRow(m)] : [])];
+      return [collapsed ? railCell(head) : head, ...(folded ? [] : mine.length || own ? body(m, mine) : loading(m) ? [loadingRow(m)] : [])];
     })];
   }
 
@@ -666,20 +669,44 @@ export default class Spaces extends View {
       );
   }
 
-  compact({ w, i }, t) {
-    return h_flex()
+  compact({ w, g, name }, t) {
+    const icon = spaceIcon(name, iconOf(w.id));
+    const quiet = muted(w.id);
+    const fresh = this.unread.has(w.id);
+    const needs = this.needs(w);
+    const ready = this.readyIn(w);
+    const colors = shared("space.colors") ?? {};
+    const color = colors[w.id] ?? "ansi6";
+    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const badge = needs > 0 ? red()
+      : ready > 0 ? t.ansi2
+      : (w.status === "blocked" || w.status === "done") ? tone(t, w.status)
+      : fresh ? t.accent
+      : null;
+    const mark = icon.emoji
+      ? div().text_size(15).when(quiet, (el) => el.opacity(0.5)).child(icon.emoji)
+      : h_flex().size(20).flex_none().rounded(5).bg(fill).items_center().justify_center()
+          .text_size(11).font_bold().text_color("#ffffff")
+          .when(quiet, (el) => el.opacity(0.5))
+          .child(icon.letter);
+    return railCell(h_flex()
       .id(`space-${w.id}`)
-      .h(26)
-      .flex_none()
-      .justify_center()
-      .gap(4)
+      .relative()
+      .w(RAIL_CELL)
+      .h(30)
       .rounded(RADIUS.card)
+      .justify_center()
+      .items_center()
       .cursor_pointer()
-      .when(w.active, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+      .tooltip(name)
+      .when(w.active, (el) => el.bg(t.selected))
+      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(nameText(String(i + 1), this.unread.has(w.id), muted(w.id) ? t.dim : w.active ? t.foreground : t.muted, t))
-      .child(div().text_color(tone(t, w.status)).child(glyph(w.status)));
+      .on_mouse_down("right", (e) => this.menu(w, g, name, e))
+      .child(mark)
+      .when(Boolean(badge), (el) => el.child(
+        div().absolute().right(2).bottom(2).size(6).rounded(3)
+          .border_1().border_color(w.active ? t.selected : t.chrome).bg(badge))));
   }
 
   close() { this.popup?.close?.(); }
@@ -713,6 +740,7 @@ export default class Spaces extends View {
     if (changed) setShared("space.colors", kept);
     return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(TEXT.label).font_medium().text_color(t.dim)
+        .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child("Spaces"))
         // As a machine's +: New space, New section, on the shown space's machine.
         .child(div().id("space-new").size(H.sm).flex_none().flex().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
@@ -720,7 +748,7 @@ export default class Spaces extends View {
           .on_mouse_down("left", (e) => { this.addAt = rectOf(e); })
           .on_click(() => this.addMenu(sp.find(s => s.active)?.machine ?? null))
           .child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always")
+      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).when(collapsed, el => el.gap(2)).overflow_y_scrollbar().mode("always")
         .on_mouse_up("left", (_e, cx) => this.release(cx))
         .children(this.grouped(t, collapsed)));
   }
