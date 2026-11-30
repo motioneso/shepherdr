@@ -145,7 +145,8 @@ def status_aside(task, live):
             return "merging", None, "Merges once its checks pass", None
         return "ready", None, None, None
     # An agent that hasn't reported yet is starting: working.
-    if any(x not in ("idle", "done", "blocked") for x in states):
+    # During a warm-context handoff on an idle running task, keep it idle rather than flipping needs -> working -> needs.
+    if not warm_handoff_active(task) and any(x not in ("idle", "done", "blocked") for x in states):
         return "working", None, None, None
     # Just started: its terminal still runs the shell that starts the agent, or the agent is idle
     # before its first message lands. Working, until it ends or STARTING_MS pass.
@@ -309,12 +310,19 @@ def asking_sentence(text):
     return ""
 
 
+def _is_warm_prompt(text):
+    return bool(text and ("<herdr-keepwarm" in text or "<herdr-warm-handoff" in text))
+
+
 def last_question(task, address=None):
     """Why an agent that ended its turn without saying ready waits: the question its last message
     asks, cut to LINE_MAX (Shepherdr: a "?" anywhere in its last words), "Waits for your reply" when
     no sentence can be told, or None when it didn't ask. Only the log's tail is read."""
     for d in reversed(log_tail(agent_log(task, address), 65536)):
-        if from_person(d) is not None:
+        p = from_person(d)
+        if p is not None:
+            if _is_warm_prompt(p):
+                continue
             return None  # the person wrote after it: no open question
         text = spoken(said(d))
         if not text:
@@ -330,7 +338,8 @@ def turn_began(task, address=None):
     """When its agent's current turn began: the last time someone wrote to it (its log's
     timestamp, ms), or None when its log doesn't say."""
     for d in reversed(log_tail(agent_log(task, address), 131072)):
-        if from_person(d) is not None:
+        p = from_person(d)
+        if p is not None and not _is_warm_prompt(p):
             try:
                 return int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
             except ValueError:
@@ -356,12 +365,18 @@ def last_words(task, address=None):
     """Why an agent that ended its turn without saying ready waits: the question its last message
     asks, else that message's last sentence, cut to LINE_MAX at a word ("Waiting for your go on
     the screenshot…"), else "Waits for your reply" (nothing said since the person last wrote)."""
+    seen_real_entry = False
     for d in reversed(log_tail(agent_log(task, address), 65536)):
-        if from_person(d) is not None:
+        p = from_person(d)
+        if p is not None:
+            if _is_warm_prompt(p):
+                continue
+            seen_real_entry = True
             break
         text = spoken(said(d))
         if not text:
             continue
+        seen_real_entry = True
         q = last_question(task, address)
         if q:
             return q
@@ -372,6 +387,10 @@ def last_words(task, address=None):
             if parts:
                 return fit(parts[-1])
         break
+    if not seen_real_entry:
+        prev_waits = (task.get("warm_handoff") or {}).get("prev_waits")
+        if prev_waits:
+            return prev_waits
     return REASONS["reply"]
 
 

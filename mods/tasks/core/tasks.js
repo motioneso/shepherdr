@@ -132,7 +132,7 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
     if (section === "merging" && !(task.merge_requested && live.length)) why = "Merges once its checks pass";
   }
   // Its agents' terminals aren't known yet (the machine is loading): no verdict yet.
-  else if (states.some((x) => x !== "idle" && x !== "done") || (!live.length && !loaded)) section = "working";
+  else if ((!warmHandoffActive(task, now) && states.some((x) => x !== "idle" && x !== "done")) || (!live.length && !loaded)) section = "working";
   // Just started (herdr-task's starting()): its terminal still runs the shell that starts the
   // agent, or the agent is idle before its first message lands.
   else if (starting(task, now)) section = "working";

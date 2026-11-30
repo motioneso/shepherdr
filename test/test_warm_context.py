@@ -63,6 +63,7 @@ class WarmContextTests(unittest.TestCase):
             mock.patch.object(wc, "STORE", self.store_dir),
             mock.patch.object(wc, "STATE_FILE", os.path.join(self.store_dir, ".warm-context.json")),
             mock.patch.object(wc, "LOG_FILE", os.path.join(self.store_dir, ".warm-context.jsonl")),
+            mock.patch.object(wc, "LOCK_FILE", os.path.join(self.store_dir, ".warm-context.lock")),
             mock.patch.object(wc, "SETTINGS", self.settings_file),
             mock.patch.object(settings, "SETTINGS", self.settings_file),
             mock.patch.object(store, "STORE", self.store_dir),
@@ -361,6 +362,154 @@ class WarmContextTests(unittest.TestCase):
         wc.append_log({"ts": 1, "iso": "2026-11-30T00:00:00Z", "kind": "ping", "address": "t9x", "est_cost_base_equiv": 1200})
         log_out = run_cli("warm-context", "log", "--json")
         self.assertEqual(len(log_out["entries"]), 1)
+
+        # Invalid interval ranges refused
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["herdr-task", "warm-context", "set", "--ping-interval", "60", "--json"]), redirect_stdout(buf):
+            rc = cli.main()
+        self.assertEqual(rc, 1)
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["herdr-task", "warm-context", "set", "--handoff-idle", "59", "--json"]), redirect_stdout(buf):
+            rc = cli.main()
+        self.assertEqual(rc, 1)
+
+    def test_save_warm_settings_refuses_corrupt_json(self):
+        with open(self.settings_file, "w", encoding="utf-8") as f:
+            f.write("{broken json")
+        with self.assertRaises(base.Fail):
+            wc.save_warm_settings({"enabled": False})
+        with open(self.settings_file, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{broken json")
+
+    def test_transcript_stats_skips_synthetic_ismeta_and_preserves_5m_ttl(self):
+        log = os.path.join(self.tmp.name, "meta.jsonl")
+        t0 = 1796000000.0
+        make_jsonl(log, [
+            user_line(t0, "Real ask"),
+            assistant_line("m1", t0 + 1, cc=40000, cr=0, out=50, ttl="5m"),
+            user_line(t0 + 200, wc.PING_MSG),
+            {"type": "user", "isMeta": True, "timestamp": iso_at(t0 + 201), "message": {"role": "user", "content": "meta hook note"}},
+            assistant_line("m2", t0 + 202, cc=0, cr=40050, out=10, ttl="5m"),
+            {"type": "assistant", "timestamp": iso_at(t0 + 203), "message": {"id": "m3", "model": "<synthetic>", "usage": {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}},
+        ])
+        st = wc.transcript_stats(log)
+        self.assertIsNotNone(st)
+        self.assertEqual(st["ttl"], "5m")
+        self.assertEqual(st["context_tokens"], 2 + 40050 + 10)
+        self.assertAlmostEqual(st["last_real_api_ts"], t0 + 1, places=1)
+        self.assertTrue(st["last_call"]["internal"])
+
+    def test_handoff_aborts_clear_when_real_wake_arrives_and_preserves_running_waits(self):
+        repo = os.path.join(self.tmp.name, "proj2")
+        os.makedirs(repo, exist_ok=True)
+        loc = store.locate(repo)
+        log = os.path.join(self.tmp.name, "w2.jsonl")
+        t0 = datetime.datetime(2026, 11, 30, 14, 0, 0).timestamp()
+        make_jsonl(log, [
+            user_line(t0, "Fix bug"),
+            {**assistant_line("m1", t0 + 2, cc=2000, cr=120000, out=100),
+             "message": {**assistant_line("m1", t0 + 2, cc=2000, cr=120000, out=100)["message"],
+                         "content": [{"type": "text", "text": "Should I run the migration now?"}]}},
+        ])
+        with store.Store(loc) as s:
+            slug = s.slug
+            s.data["prefix"] = "PRJ"
+            s.data["tasks"].append({
+                "id": 1, "title": "Fix bug", "prompt": "Fix it", "state": "running",
+                "space": "sp1", "mode": "here", "started": 1000,
+                "agents": [{"address": "t8w", "agent": "claude", "session": "sid-run", "log": log}],
+            })
+            s.dirty = True
+
+        term = {
+            "address": "t8w", "state": "live", "turn": 3,
+            "status": {"app": "claude-code", "state": "done"},
+            "foreground": {"name": "claude", "pid": 6161},
+            "labels": {"herdr.task": f"{slug}#1", "herdr.agent": "claude"},
+        }
+        seen_pending_on_disk = []
+
+        def check_send(addr, msg, **kw):
+            # Verify warm_handoff_pending is ALREADY flushed to disk BEFORE news_send runs!
+            with store.Store(loc, write=False) as s:
+                seen_pending_on_disk.append(bool(s.data["tasks"][0].get("warm_handoff_pending")))
+            return True
+
+        with mock.patch.object(wc, "hc_json", side_effect=lambda *a: {"terminals": []} if a[0] == "ls" else dict(term, turn=5)), \
+             mock.patch.object(wc, "live_agents", return_value=[term]), \
+             mock.patch.object(wc, "detail", return_value=term), \
+             mock.patch.object(wc, "proc_table", return_value={}), \
+             mock.patch.object(wc, "session_of", return_value=("sid-run", log)), \
+             mock.patch.object(wc, "typing", return_value=False), \
+             mock.patch.object(wc, "held_ask", return_value=None), \
+             mock.patch.object(wc, "news_send", side_effect=check_send), \
+             mock.patch("herdr_task.restart.active_run", return_value=False):
+            t_ho = t0 + 52 * 60
+            wc.warm_context_pass({}, now_ms=int(t_ho * 1000))
+            self.assertEqual(seen_pending_on_disk, [True])
+
+            # Real user message arrives concurrently while handoff ran!
+            warm_path = os.path.join(self.ckpt_dir, "warm-sid-run.md")
+            with open(warm_path, "w", encoding="utf-8") as f:
+                f.write("Stale handoff content before user reply " + "x" * 60)
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(json.dumps(user_line(t_ho + 1, wc.handoff_prompt(warm_path))) + "\n")
+                f.write(json.dumps(assistant_line("m2", t_ho + 3, cc=300, cr=122000, out=150)) + "\n")
+                f.write(json.dumps(user_line(t_ho + 4, "Yes, run the migration now")) + "\n")
+                f.write(json.dumps(assistant_line("m3", t_ho + 8, cc=500, cr=122400, out=200)) + "\n")
+
+            rep2 = {}
+            wc.warm_context_pass(rep2, now_ms=int((t_ho + 15) * 1000))
+            self.assertTrue(rep2["warm_handoffs_done"][0]["interrupted"])
+            self.assertFalse(rep2["warm_handoffs_done"][0]["cleared"])
+            self.assertFalse(os.path.exists(warm_path))
+            with store.Store(loc, write=False) as s:
+                self.assertNotIn("warm_handoff", s.data["tasks"][0])
+                self.assertNotIn("warm_handoff_pending", s.data["tasks"][0])
+
+    def test_launch_handoff_respects_use_warm_and_clear_includes_task_footer(self):
+        repo = os.path.join(self.tmp.name, "proj3")
+        os.makedirs(repo, exist_ok=True)
+        loc = store.locate(repo)
+        warm_path = os.path.join(self.ckpt_dir, "warm-sid-stale.md")
+        with open(warm_path, "w", encoding="utf-8") as f:
+            f.write("OLD STALE HANDOFF BODY " + "y" * 60)
+        with store.Store(loc) as s:
+            s.data["prefix"] = "FT"
+            t = {
+                "id": 1, "title": "Footer test", "prompt": "Do it", "state": "running",
+                "space": "sp1", "mode": "here",
+                "warm_handoff": {"path": warm_path, "session": "sid-stale"},
+                "agents": [{"address": "t7w", "agent": "claude", "session": "sid-newer", "log": "/tmp/newer.jsonl"}],
+            }
+            s.data["tasks"].append(t)
+            s.dirty = True
+            # use_warm=False MUST NOT inject stale handoff
+            txt_no_warm = launch.handoff(s, t, t["agents"][0], use_warm=False)
+            self.assertNotIn("OLD STALE HANDOFF BODY", txt_no_warm)
+            self.assertIn("/tmp/newer.jsonl", txt_no_warm)
+            # use_warm=True DOES inject warm handoff
+            txt_warm = launch.handoff(s, t, t["agents"][0], use_warm=True)
+            self.assertIn("OLD STALE HANDOFF BODY", txt_warm)
+
+        # Task footer includes herdr-task command and Settings block
+        footer = wc._task_context_footer(repo, 1, "t7w")
+        self.assertIn("FT-1", footer)
+        self.assertIn("Settings:", footer)
+
+        # _clear_and_arm_handoff returns False and removes .warm marker when sid doesn't change
+        k_same = {"address": "t7w", "state": "live", "turn": 3, "status": {"app": "claude-code", "state": "done"}, "foreground": {"pid": 1}}
+        with mock.patch.object(wc, "news_send", return_value=True), \
+             mock.patch.object(wc, "hc_json", return_value=k_same), \
+             mock.patch.object(wc, "session_of", return_value=("sid-same", "/tmp/x.jsonl")), \
+             mock.patch.object(wc.time, "sleep"), \
+             mock.patch.object(wc.time, "time", side_effect=[0.0, 1.0, 20.0]):
+            ok, _, new_sid = wc._clear_and_arm_handoff("t7w", warm_path, k_same, footer)
+            self.assertFalse(ok)
+            self.assertIsNone(new_sid)
+            self.assertFalse(os.path.exists(os.path.join(self.ckpt_dir, "hc-t7w.warm")))
+            with open(os.path.join(self.ckpt_dir, "hc-t7w.md"), encoding="utf-8") as f:
+                self.assertIn("Settings:", f.read())
 
 
 if __name__ == "__main__":

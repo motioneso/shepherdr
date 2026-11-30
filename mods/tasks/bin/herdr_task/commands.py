@@ -791,7 +791,7 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     res = None if has_warm else (resume_argv(argv, prev["session"]) if same and prev.get("session") else None)
     if res:
         return launch(s, t, argv, space, message, parent=parent, resume=res), True
-    text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
+    text = handoff(s, t, prev, parent, argv, use_warm=has_warm) + (("\n\n" + message) if message else "")
     if has_warm:
         t["warm_handoff"]["consumed_at"] = now()
         s.dirty = True

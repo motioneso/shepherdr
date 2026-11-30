@@ -145,5 +145,7 @@ describe("shared task-status cases", () => {
     const askTask = { id: 2, state: "running", started: 0, question: { text: "Deploy?", at: 1, turns: { t1: 5 } }, warm_handoff_pending: { at: NOW - 10_000 } };
     expect(questionAnswered(askTask, live, NOW)).toBe(false);
     expect(place(list([askTask]), askTask, { live, now: NOW }).section).toBe("needs");
+    const idleRunTask = { id: 3, state: "running", started: 0, assistant: false, warm_handoff_pending: { at: NOW - 10_000 } };
+    expect(place(list([idleRunTask]), idleRunTask, { live, now: NOW }).section).toBe("needs");
   });
 });

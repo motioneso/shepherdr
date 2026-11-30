@@ -359,11 +359,11 @@ def brief(s, task, parent=None, space=None, argv=None):
                                     settings_block(s, task, space, argv)] if x)
 
 
-def handoff(s, task, prev, parent=None, argv=None):
+def handoff(s, task, prev, parent=None, argv=None, use_warm=False):
     lines = [f"You are taking over task {s.ref(task)} \"{task['title']}\" from another agent.", instructions("worker")]
     lines.append(where_line(task))
     lines.append("The task:\n" + ((task.get("prompt") or "").strip() or task["title"]))
-    wh = task.get("warm_handoff") or {}
+    wh = (task.get("warm_handoff") or {}) if use_warm else {}
     wh_path = wh.get("path") if isinstance(wh, dict) else None
     wh_body = ""
     if wh_path and os.path.isfile(wh_path):
