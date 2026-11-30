@@ -45,7 +45,7 @@ export function providerOf(task) {
 }
 
 // `model` only matters for opencode: a known maker replaces the logo (and its colour) and the hover says whose model it is.
-/** @param {string} key @param {string | null} [model] */
+/** @param {string | undefined} key @param {string | null | undefined} [model] */
 export function providerFor(key, model = null) {
   const p = PROVIDERS[key];
   if (!p) return null;
