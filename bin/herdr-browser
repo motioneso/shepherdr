@@ -57,6 +57,13 @@ done
 # The pinned version: two versions on one session keep restarting its daemon. Asked once per
 # binary (its path and change time), then kept.
 bin=${HERDR_BROWSER_BIN:-$(command -v agent-browser)}
+
+# The window and the web service run with a short PATH that misses npm's user prefix.
+if [ -z "$bin" ]; then
+  for c in "$HOME/.npm-global/bin" "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+    if [ -x "$c/agent-browser" ]; then bin="$c/agent-browser"; break; fi
+  done
+fi
 if [ -z "$bin" ]; then
   echo "herdr-browser: agent-browser isn't installed here. Install it: npm i -g agent-browser@$PIN, then agent-browser install (Chrome)." >&2
   exit 127

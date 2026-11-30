@@ -17,9 +17,15 @@ type Page = { send(text: string): void; close(): void; buffered(): number };
 const nameOf = (task: string) => task.replace(/[^A-Za-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-/, "").replace(/-$/, "");
 const touch = (f: string) => { const t = new Date(); try { utimesSync(f, t, t); } catch { try { writeFileSync(f, ""); } catch {} } };
 
-async function ab(task: string, args: string[]) {
+// Why the Browser panel has no session list: herdr-browser's own words when agent-browser isn't installed here.
+export const noAnswer = (stderr: string) =>
+  /agent-browser isn't installed/.test(stderr) ? "agent-browser isn't installed on this machine." : "agent-browser didn't answer.";
+
+// err.text: what herdr-browser wrote to stderr.
+async function ab(task: string, args: string[], err?: { text: string }) {
   const p = Bun.spawn([BIN, "--own", "--task", task, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const out = await new Response(p.stdout).text();
+  const [out, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  if (err) err.text = stderr;
   await p.exited;
   try { return JSON.parse(out)?.data ?? null; } catch { return null; }
 }
@@ -40,8 +46,10 @@ export function browserRelay(task: string, page: Page) {
     if (looping) return;
     looping = true;
     while (!ended) {
-      const sessions = (await ab(task, ["session", "list", "--json"]))?.sessions;
+      const err = { text: "" };
+      const sessions = (await ab(task, ["session", "list", "--json"], err))?.sessions;
       if (Array.isArray(sessions) && sessions.includes(`herdr-${name}`)) {
+        state = { ...state, closed: false, error: undefined } as typeof state;
         let st = await ab(task, ["stream", "status", "--json"]);
         if (st && !st.enabled) { await ab(task, ["stream", "enable"]); st = await ab(task, ["stream", "status", "--json"]); }
         const port = Number(st?.port);
@@ -65,7 +73,7 @@ export function browserRelay(task: string, page: Page) {
         }
       } else if (!ended) {
         // no session: the window's view says the browser isn't open (its agent opens it when it checks a page)
-        state = { ...state, connected: false, ...(Array.isArray(sessions) ? { closed: true } : { closed: false, error: "agent-browser didn't answer." }) } as typeof state;
+        state = { ...state, connected: false, ...(Array.isArray(sessions) ? { closed: true, error: undefined } : { closed: false, error: noAnswer(err.text) }) } as typeof state;
         show();
       }
       if (Array.isArray(sessions) && sessions.includes(`herdr-${name}`)) state = { ...state, closed: false, error: undefined } as typeof state;
