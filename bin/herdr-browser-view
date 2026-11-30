@@ -155,10 +155,13 @@ function paint() {
       error: [S.why || "The browser didn't answer."],
     }[S.state] ?? [];
     // Each note wraps at word breaks to the pane's width; a lone overlong word is cut.
-    const rows = lines.flatMap((l, i) => wrap(l, Math.max(1, S.cols - 2)).map((t) => [t, i > 0]));
+    // They keep clear of the status bar, and of the Open buttons and the gap above them when shown.
+    const btnsShown = S.state === "closed" || S.state === "error";
+    const room = Math.max(1, r - 1 - (btnsShown ? 2 : 0));
+    const rows = lines.flatMap((l, i) => wrap(l, Math.max(1, S.cols - 2)).map((t) => [t, i > 0])).slice(0, room);
     const top = Math.max(0, Math.floor((r - 1) / 2) - rows.length);
     rows.forEach(([l, dim], j) => { w(`\x1b[${top + j + 1};${Math.max(1, Math.floor((S.cols - l.length) / 2) + 1)}H${dim ? ESC(2) : ""}${l}${ESC(0)}`); });
-    if (S.state === "closed" || S.state === "error") {
+    if (btnsShown) {
       const btns = [[" Open browser ", () => openBrowser(false)], [" Open in a window ", () => openBrowser(true)]];
       const total = btns.reduce((n, [l]) => n + l.length + 2, 0);
       let x = Math.max(0, Math.floor((S.cols - total) / 2));
