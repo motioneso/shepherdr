@@ -780,10 +780,30 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key) if key else \
         (prev["argv"] if keep else worker_argv(s, t, space))
     same = prev and agent_key(argv) == prev.get("agent")
-    res = resume_argv(argv, prev["session"]) if same and prev.get("session") else None
+    wh = t.get("warm_handoff") or {}
+    wh_sids = {wh.get("session"), wh.get("cleared_session")} - {None}
+    has_warm = bool(wh.get("path") and os.path.isfile(wh["path"]) and not wh.get("consumed_at")
+                    and prev and prev.get("session") in wh_sids)
+    if has_warm:
+        from .warm_context import find_session_log, transcript_stats
+        cleared_sid = wh.get("cleared_session")
+        if cleared_sid:
+            c_log = (prev.get("log") if prev.get("session") == cleared_sid else None) or find_session_log(cleared_sid)
+            if c_log and transcript_stats(c_log):
+                has_warm = False  # cleared session already woke and ran real turns
+        if has_warm and prev.get("session") == wh.get("session"):
+            p_log = prev.get("log") or find_session_log(prev.get("session"))
+            p_st = transcript_stats(p_log) if p_log else None
+            cutoff_s = wh.get("pre_api_ts") or ((wh.get("at") or 0) / 1000.0)
+            if p_st and p_st.get("last_real_api_ts") and cutoff_s and p_st["last_real_api_ts"] > cutoff_s:
+                has_warm = False  # old session woke and ran real work after the warm handoff
+    res = None if has_warm else (resume_argv(argv, prev["session"]) if same and prev.get("session") else None)
     if res:
         return launch(s, t, argv, space, message, parent=parent, resume=res), True
-    text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
+    text = handoff(s, t, prev, parent, argv, use_warm=has_warm) + (("\n\n" + message) if message else "")
+    if has_warm:
+        t["warm_handoff"]["consumed_at"] = now()
+        s.dirty = True
     t["review_gate"] = True
     return launch(s, t, argv, space, text, parent=parent), False
 

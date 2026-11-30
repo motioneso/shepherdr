@@ -68,11 +68,22 @@ def bg_hides(task, live):
     return bool(live) and ended > 0 and now() - (task.get("bg_busy") or 0) < BG_BUSY_MS and now() - ended < BG_HIDE_MS
 
 
+WARM_PENDING_MS = 5 * 60_000
+
+
+def warm_handoff_active(task):
+    """True while Herdr's warm-context handoff turn is in flight on this task."""
+    p = task.get("warm_handoff_pending")
+    return isinstance(p, dict) and now() - (p.get("at") or 0) < WARM_PENDING_MS
+
+
 def question_answered(task, live):
     """A flagged question (herdr-task ask) ends once a non-reviewer agent works on the turn ask stored
     (the one after the asking turn) or a later one, or has finished a turn since (its turn count
     passed it), so a reply that came and ended between two ticks still counts. The asking turn's own
     end never does."""
+    if warm_handoff_active(task):
+        return False
     seen = (task.get("question") or {}).get("turns") or {}
     for k in live:
         if (k.get("labels") or {}).get("herdr.role") == "reviewer":
@@ -134,7 +145,8 @@ def status_aside(task, live):
             return "merging", None, "Merges once its checks pass", None
         return "ready", None, None, None
     # An agent that hasn't reported yet is starting: working.
-    if any(x not in ("idle", "done", "blocked") for x in states):
+    # During a warm-context handoff on an idle running task, keep it idle rather than flipping needs -> working -> needs.
+    if not warm_handoff_active(task) and any(x not in ("idle", "done", "blocked") for x in states):
         return "working", None, None, None
     # Just started: its terminal still runs the shell that starts the agent, or the agent is idle
     # before its first message lands. Working, until it ends or STARTING_MS pass.
@@ -170,9 +182,9 @@ def ready_turns(live):
 
 def busy_again(task, live):
     """A Ready task whose agent is at work again since it said ready. Not while it merges as
-    asked (the merge is its work), nor a reviewer's turn. A ready said before turns were kept:
-    any work once STARTING_MS have passed."""
-    if task["state"] != "ready" or task.get("merge_requested"):
+    asked (the merge is its work), nor a reviewer's turn, nor during a warm-context handoff. A
+    ready said before turns were kept: any work once STARTING_MS have passed."""
+    if task["state"] != "ready" or task.get("merge_requested") or warm_handoff_active(task):
         return False
     seen = task.get("ready_turns")
     if seen is None and now() - (task.get("ready_at") or 0) < STARTING_MS:
@@ -298,12 +310,39 @@ def asking_sentence(text):
     return ""
 
 
+def _is_non_user_entry(d, text):
+    if d.get("isMeta") or d.get("isVisibleInTranscriptOnly"):
+        return True
+    return bool(text and (
+        "<herdr-keepwarm" in text
+        or "<herdr-warm-handoff" in text
+        or "<local-command-caveat>" in text
+        or "<local-command-stdout>" in text
+        or "<command-name>/clear</command-name>" in text
+    ))
+
+
+def _effective_log(task, address=None):
+    """When the latest agent matches warm_handoff.cleared_session, return its own log (even None)
+    instead of falling back to an earlier agent's stale log."""
+    agents_list = task.get("agents") or []
+    wh_cleared = (task.get("warm_handoff") or {}).get("cleared_session")
+    if wh_cleared and agents_list:
+        cand = [x for x in agents_list if address is None or x.get("address") == address]
+        if cand and cand[-1].get("session") == wh_cleared:
+            return cand[-1].get("log")
+    return agent_log(task, address)
+
+
 def last_question(task, address=None):
     """Why an agent that ended its turn without saying ready waits: the question its last message
     asks, cut to LINE_MAX (Shepherdr: a "?" anywhere in its last words), "Waits for your reply" when
     no sentence can be told, or None when it didn't ask. Only the log's tail is read."""
-    for d in reversed(log_tail(agent_log(task, address), 65536)):
-        if from_person(d) is not None:
+    for d in reversed(log_tail(_effective_log(task, address), 65536)):
+        p = from_person(d)
+        if p is not None:
+            if _is_non_user_entry(d, p):
+                continue
             return None  # the person wrote after it: no open question
         text = spoken(said(d))
         if not text:
@@ -318,12 +357,19 @@ def last_question(task, address=None):
 def turn_began(task, address=None):
     """When its agent's current turn began: the last time someone wrote to it (its log's
     timestamp, ms), or None when its log doesn't say."""
-    for d in reversed(log_tail(agent_log(task, address), 131072)):
-        if from_person(d) is not None:
+    for d in reversed(log_tail(_effective_log(task, address), 131072)):
+        p = from_person(d)
+        if p is not None and not _is_non_user_entry(d, p):
             try:
                 return int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
             except ValueError:
                 return None
+    wh = task.get("warm_handoff") or {}
+    if wh.get("prev_turn_began") and wh.get("cleared_session"):
+        agents_list = task.get("agents") or []
+        cand = [x for x in agents_list if address is None or x.get("address") == address]
+        if cand and cand[-1].get("session") == wh.get("cleared_session"):
+            return wh["prev_turn_began"]
     return None
 
 
@@ -345,12 +391,18 @@ def last_words(task, address=None):
     """Why an agent that ended its turn without saying ready waits: the question its last message
     asks, else that message's last sentence, cut to LINE_MAX at a word ("Waiting for your go on
     the screenshot…"), else "Waits for your reply" (nothing said since the person last wrote)."""
-    for d in reversed(log_tail(agent_log(task, address), 65536)):
-        if from_person(d) is not None:
+    seen_real_entry = False
+    for d in reversed(log_tail(_effective_log(task, address), 65536)):
+        p = from_person(d)
+        if p is not None:
+            if _is_non_user_entry(d, p):
+                continue
+            seen_real_entry = True
             break
         text = spoken(said(d))
         if not text:
             continue
+        seen_real_entry = True
         q = last_question(task, address)
         if q:
             return q
@@ -361,6 +413,10 @@ def last_words(task, address=None):
             if parts:
                 return fit(parts[-1])
         break
+    if not seen_real_entry:
+        prev_waits = (task.get("warm_handoff") or {}).get("prev_waits")
+        if prev_waits:
+            return prev_waits
     return REASONS["reply"]
 
 

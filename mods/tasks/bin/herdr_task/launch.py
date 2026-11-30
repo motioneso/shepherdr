@@ -359,11 +359,26 @@ def brief(s, task, parent=None, space=None, argv=None):
                                     settings_block(s, task, space, argv)] if x)
 
 
-def handoff(s, task, prev, parent=None, argv=None):
+def handoff(s, task, prev, parent=None, argv=None, use_warm=False):
     lines = [f"You are taking over task {s.ref(task)} \"{task['title']}\" from another agent.", instructions("worker")]
     lines.append(where_line(task))
     lines.append("The task:\n" + ((task.get("prompt") or "").strip() or task["title"]))
-    if prev and prev.get("log"):
+    wh = (task.get("warm_handoff") or {}) if use_warm else {}
+    wh_path = wh.get("path") if isinstance(wh, dict) else None
+    wh_body = ""
+    if wh_path and os.path.isfile(wh_path):
+        try:
+            with open(wh_path, encoding="utf-8", errors="replace") as f:
+                wh_body = f.read().strip()
+        except OSError:
+            wh_body = ""
+    if wh_body:
+        lines.append(
+            f"Before your previous session's prompt cache expired, you wrote a warm handoff at {wh_path}. "
+            f"Continue from it in this fresh session; do not re-read old transcripts:\n\n"
+            f"----- warm handoff ({wh_path}) -----\n{wh_body}\n----- end warm handoff -----"
+        )
+    elif prev and prev.get("log"):
         lines.append(f"The previous agent ({prev.get('agent') or 'agent'}) kept its session log at {prev['log']}: read the recent part to pick up where it left off.")
     elif prev:
         lines.append(f"The previous agent ({prev.get('agent') or 'agent'}) left no session log; check the folder's state (git status, git log) before you continue.")

@@ -488,6 +488,11 @@ def one_pass(report):
             home_pass(report)
         except Exception as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} home: {e}", flush=True)
+        try:
+            from .warm_context import warm_context_pass
+            warm_context_pass(report)
+        except Exception as e:  # never stops the scheduler
+            print(f"{time.strftime('%H:%M:%S')} warm-context: {e}", flush=True)
         tmp = f"{SEEN}.{os.getpid()}.tmp"
         with open(tmp, "w") as f:
             json.dump(seen_all, f)
@@ -539,6 +544,10 @@ def cmd_scheduler(args):
             print(f"{time.strftime('%H:%M:%S')} memory guard: {report['memory_guard']['alert']}", flush=True)
         for f in report.get("autopilot") or []:
             print(f"{time.strftime('%H:%M:%S')} autopilot woke {f['to']} ({f['why']})", flush=True)
+        for f in report.get("warm_pings") or []:
+            print(f"{time.strftime('%H:%M:%S')} warm ping -> {f['address']} ({f['idle_min']}m idle, {f['context_tokens']} tok)", flush=True)
+        for f in report.get("warm_handoffs") or []:
+            print(f"{time.strftime('%H:%M:%S')} warm handoff -> {f['address']} ({f['task']}, {f['context_tokens']} tok)", flush=True)
         if args.once:
             say(args, report, None)
             return

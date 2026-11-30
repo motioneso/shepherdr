@@ -23,6 +23,7 @@ from .automations import auto_list, cmd_auto, cmd_scheduler, cmd_track, EVENTS, 
 from .machines import cmd_assistants, cmd_machines, cmd_sync_auto, cmd_tell
 from .autopilot import cmd_autopilot, cmd_complete, cmd_progress
 from .home import cmd_home
+from .warm_context import cmd_warm_context
 
 
 # ---- another machine ------------------------------------------------------------------------
@@ -434,6 +435,43 @@ def main():
     c.add_argument("--only", help="start: wind down only these terminals (comma list), for a check; needs --dry-reboot")
     c.add_argument("--dry-reboot", action="store_true",
                    help="start: quit the --only agents instead of restarting the box, then resume them")
+    wc = sub.add_parser("warm-context", help="keep idle Coordinators' prompt cache warm and hand off large idle task agents before expiry")
+    wc.set_defaults(fn=cmd_warm_context, warm=None, json=False)
+    wcs = wc.add_subparsers(dest="warm")
+    c = wcs.add_parser("show", help="show warm-context settings and logged totals")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_warm_context)
+    c = wcs.add_parser("on", help="turn warm-context pings and handoffs on")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_warm_context)
+    c = wcs.add_parser("off", help="turn warm-context pings and handoffs off")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_warm_context)
+    c = wcs.add_parser("set", help="change warm-context settings")
+    c.add_argument("--quiet", help="local quiet hours as HH:MM-HH:MM (empty string disables)")
+    c.add_argument("--ping", choices=("on", "off"), help="enable or disable coordinator keep-warm pings")
+    c.add_argument("--handoff", choices=("on", "off"), help="enable or disable task warm handoffs")
+    c.add_argument("--ping-interval", type=int, help="minutes idle before pinging a coordinator (default 55)")
+    c.add_argument("--max-idle-hours", type=float, help="stop pinging after this many hours of no real activity (default 3)")
+    c.add_argument("--ping-min-tokens", type=int, help="skip coordinator sessions smaller than this many tokens (default 20000)")
+    c.add_argument("--handoff-idle", type=int, help="minutes idle before asking a task agent to write a handoff (default 50)")
+    c.add_argument("--handoff-min-tokens", type=int, help="skip task agents smaller than this many tokens (default 100000)")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_warm_context)
+    c = wcs.add_parser("log", help="show recent logged pings and handoffs with token costs")
+    c.add_argument("--limit", type=int, default=30)
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_warm_context)
+    c = wcs.add_parser("pass", help="run one warm-context pass now")
+    c.add_argument("--only", help="limit to these terminal addresses (comma list), for testing")
+    c.add_argument("--folder", help="limit task handoff scan to one folder")
+    c.add_argument("--force-idle-min", type=float, help=argparse.SUPPRESS)
+    c.add_argument("--force-min-tokens", type=int, help=argparse.SUPPRESS)
+    c.add_argument("--force-ttl-min", type=float, help=argparse.SUPPRESS)
+    c.add_argument("--ignore-quiet", action="store_true", help=argparse.SUPPRESS)
+    c.add_argument("--allow-5m", action="store_true", help=argparse.SUPPRESS)
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_warm_context)
     c = sub.add_parser("_allow")  # Codex's PermissionRequest hook (own_argv)
     c.add_argument("--command", required=True)
     c.set_defaults(fn=cmd_allow, json=False)
