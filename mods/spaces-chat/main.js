@@ -669,8 +669,9 @@ export default class Spaces extends View {
       );
   }
 
-  compact({ w, g, name }, t) {
+  compact({ w, g, at, name }, t) {
     const icon = spaceIcon(name, iconOf(w.id));
+    const tip = this.dup?.has(w.id) && at ? `${name} \u00b7 ${tilde(at)}` : name;
     const quiet = muted(w.id);
     const fresh = this.unread.has(w.id);
     const needs = this.needs(w);
@@ -698,7 +699,7 @@ export default class Spaces extends View {
       .justify_center()
       .items_center()
       .cursor_pointer()
-      .tooltip(name)
+      .tooltip(tip)
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
