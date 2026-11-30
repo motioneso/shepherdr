@@ -32,7 +32,8 @@ import { BgJobs } from "./core/bg-jobs.js";
 import { words, howAnswered } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
-import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, localPane, selfNames } from "./core/chat-view.js";
+import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError } from "./core/chat-view.js";
+import { paneOf, loadSelf, learnSelf } from "./own-pane.js";
 // Sending the person's words, as the web app does (core/send.js).
 import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
 import { AskCards, linkCtl } from "./cards.js";
@@ -169,21 +170,10 @@ function parts(text) {
 
 let bound = false;
 
-// This computer's own names on other machines (selfNames), read once; a chat label written there
-// carries one as its prefix (localPane).
-let SELF = [];
-let selfRead = null;
-function readSelf(cx) {
-  selfRead ??= Promise.all([`${home()}/.herdr/shepherdr.json`, `${home()}/.herdr/machine-hold.json`].map((f) => readTextFile(f).catch(() => null)))
-    .then(([s, h]) => { SELF = [...new Set([...SELF, ...selfNames(s, h)])]; cx?.notify(); }, () => {});
-  return selfRead;
-}
-const remoteNames = () => machines().map((m) => m.name).filter(Boolean);
-const paneOf = (label) => localPane(label, SELF, remoteNames());
-
 export default class Chat extends View {
   init(_props, cx) {
-    readSelf(cx);
+    // Labels written on another machine read right once this computer's names are in (own-pane.js).
+    cx.spawn(async (cx) => { await loadSelf(); try { cx.notify(); } catch {} });
     // The Tasks panel's drill-in view (props { panel: true }): its header (props { head: true })
     // and its body, a nested Chat for the task's worker, made with its own props ({ inner: true,
     // thread: true, terminal, ... }).
@@ -949,7 +939,7 @@ export default class Chat extends View {
       const own = this.slot ? this.slotRec()?.pane ?? null : null;
       const local = localAddress(this.addr, { remotes: machines().map((m) => m.name).filter(Boolean), terminals: terminals(), panes: panes(), own });
       if (local !== this.addr) {
-        if (!SELF.includes(this.machine)) SELF = [...SELF, this.machine];
+        learnSelf(this.machine);
         this.addr = local;
         this.machine = null;
         // Its restarts carry the origin on its labels, which the first address didn't find.

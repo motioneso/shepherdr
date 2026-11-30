@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords, localAddress, lookupError, localPane, selfNames } from "./chat-view.js";
+import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords, localAddress, lookupError } from "./chat-view.js";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -166,25 +166,3 @@ describe("a chat whose agent can't be looked up", () => {
   });
 });
 
-describe("a chat label written by a window on another machine", () => {
-  test("drops this computer's own name", () => {
-    expect(localPane("xbmx-1/pecc", ["xbmx-1"])).toBe("pecc");
-  });
-  test("keeps another machine's name and any name it doesn't know", () => {
-    expect(localPane("abl10/pecc", ["xbmx-1"])).toBe("abl10/pecc");
-    expect(localPane("mystery/pecc", [])).toBe("mystery/pecc");
-  });
-  test("keeps a name this window also has as a machine", () => {
-    expect(localPane("xbmx-1/pecc", ["xbmx-1"], ["xbmx-1"])).toBe("xbmx-1/pecc");
-  });
-  test("passes a plain pane id and nothing through", () => {
-    expect(localPane("pecc", ["xbmx-1"])).toBe("pecc");
-    expect(localPane(null, ["xbmx-1"])).toBe(null);
-  });
-  test("learns this computer's names from the settings and hold files", () => {
-    expect(selfNames('{"here":"abl10"}', '{"machine":"xbmx-1","limits":{}}')).toEqual(["abl10", "xbmx-1"]);
-    expect(selfNames('{"everywhere":{}}', '{"machine":null}')).toEqual([]);
-    expect(selfNames(null, "not json")).toEqual([]);
-    expect(selfNames(null, '{"machine":"a/b"}')).toEqual([]);
-  });
-});

@@ -14,6 +14,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { machines, exec, readTextFile, watchFolder, appHome, home, run, theme, nextCommand, shared, setShared, openOverlay, layout } from "herdr";
 import { spaces, panes, agents, terminals, inRender } from "./live.js";
+import { paneOf } from "./own-pane.js";
 // What needs the person, from every space and machine (lib/inbox.js, shared; the tab
 // bar runs its engine): agents asking or waiting, task problems, failed automations, merges.
 import { items as needs, ASKS, toAgent, reasonOf, reqReason, REASONS, fit } from "./inbox.js";
@@ -219,7 +220,7 @@ export default class Tasks extends View {
         const tab = k.labels?.["herdr.tab"];
         // Where it shows: its own pane, else the chat pane it's parked behind (mods/chat).
         const chat = k.labels?.["herdr.chat"];
-        const pane = (f.panes ??= panes()).find((p) => p.terminal === k.address)?.pane ?? (chat ? (m ? `${m}/${chat}` : chat) : null);
+        const pane = (f.panes ??= panes()).find((p) => p.terminal === k.address)?.pane ?? (chat ? (m ? `${m}/${chat}` : paneOf(chat)) : null);
         return { address: k.address, status: st, program: a?.program ?? k.program, tab: tab && m ? `${m}/${tab}` : tab, pane,
           role: k.labels?.["herdr.role"] ?? "worker", turn: k.turn, statusMs: k.status_ms };
       });
