@@ -1974,10 +1974,12 @@ export default class Chat extends View {
   // Scrolls a specific row (e.g. from the pinned user-message bar) to the top of the view and
   // highlights it briefly, using the same native fade as reply-reference jumps.
   jumpToRow(index, id, cx) {
-    if (index < 0) return;
+    const liveRows = this.rowsMemo?.rows ?? [];
+    const targetIdx = liveRows[index]?.id === id ? index : liveRows.findIndex((r) => r.id === id);
+    if (targetIdx < 0) return;
     this.pinned = false;
     this.anchor = { id, until: Date.now() + 1200, jump: true };
-    this.scroll.scroll_to_item(index, "top");
+    this.scroll.scroll_to_item(targetIdx, "top");
     const gen = (this.flashGen = (this.flashGen ?? 0) + 1);
     this.flash = { id, on: true };
     cx.timer.after(80, (cx) => { if (this.flashGen === gen && this.flash) { this.flash.on = false; cx.notify(); } });
@@ -4320,18 +4322,23 @@ export default class Chat extends View {
         .child(v_virtual_list("chat-rows", rows.length, sizes, (i) => rows[i].id, (range) => {
           this.range = range;
           if (rows.length && !(range.end > range.start)) this.blank = true;
-          // Dragging the scrollbar thumb up (without a wheel event) moves range off the bottom
-          // while rows, sizes, and viewport height are unchanged: unpin so the bars appear.
+          // Dragging the scrollbar thumb (without a wheel event) moves range while rows, sizes,
+          // and viewport height are unchanged: sync pinned state and drop jump-anchor on manual drag.
           const atBottom = range.end >= rows.length;
           const prev = this.lastScrollCheck;
-          if (this.pinned && !this.stick && prev && prev.rows === rows && prev.sizes === sizes && prev.listH === this.listH && prev.atBottom && !atBottom) {
-            this.pinned = false;
-            if (!this.pinnedSync) {
-              this.pinnedSync = true;
-              cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); });
+          const sameList = Boolean(prev && prev.rows === rows && prev.sizes === sizes && prev.listH === this.listH);
+          if (sameList && this.anchor?.jump && prev.anchored && range.start !== prev.start) this.anchor = null;
+          if (sameList && !this.stick) {
+            if (this.pinned && prev.atBottom && !atBottom) {
+              this.pinned = false;
+              if (!this.pinnedSync) { this.pinnedSync = true; cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); }); }
+            } else if (!this.pinned && !this.anchor?.jump && !prev.atBottom && atBottom) {
+              this.pinned = true;
+              if (!this.pinnedSync) { this.pinnedSync = true; cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); }); }
             }
           }
-          this.lastScrollCheck = { rows, sizes, listH: this.listH, atBottom };
+          const anchored = Boolean(this.anchor?.jump && rows[range.start]?.id === this.anchor.id);
+          this.lastScrollCheck = { rows, sizes, listH: this.listH, atBottom, start: range.start, anchored };
           // The first row on screen bounds the scroll position: keep the estimate inside it.
           const top = sizes.slice(0, range.start).reduce((a, b) => a + b, 0);
           if ((this.scrollTop ?? 0) < top || (this.scrollTop ?? 0) >= top + (sizes[range.start] ?? 0)) this.scrollTop = top;

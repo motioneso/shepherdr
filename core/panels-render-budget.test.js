@@ -1060,16 +1060,32 @@ describe("Chat pinned user-message bar (GENE-52)", () => {
     syncTimer.fn(fakeCx);
     expect(panel.pinnedSync).toBe(false);
 
-    // 9. Dragging scrollbar up off the bottom (without wheel) unpins so the bar can show.
+    // 9. Dragging scrollbar up off the bottom (without wheel) unpins, and dragging back down re-pins.
     panel.pinned = true;
     panel.stick = false;
     panel.pinnedSync = false;
+    panel.anchor = null;
     vlistRange = { start: a2LastIdx, end: rows.length };
     panel.render(fakeCx);
     expect(panel.pinned).toBe(true);
     vlistRange = { start: a1LastIdx, end: a1LastIdx + 4 };
     panel.render(fakeCx);
     expect(panel.pinned).toBe(false);
+    vlistRange = { start: a2LastIdx, end: rows.length };
+    panel.render(fakeCx);
+    expect(panel.pinned).toBe(true);
+
+    // 10. Stale row index passed to jumpToRow resolves by id, and scrollbar drag after landing clears jump anchor.
+    scrollCalls = [];
+    panel.jumpToRow(0, "u-2", fakeCx);
+    expect(scrollCalls).toContainEqual({ kind: "item", index: u2Idx, align: "top" });
+    expect(panel.anchor?.jump).toBe(true);
+    vlistRange = { start: u2Idx, end: u2Idx + 4 };
+    panel.render(fakeCx);
+    expect(panel.anchor?.jump).toBe(true);
+    vlistRange = { start: u2Idx + 2, end: u2Idx + 6 };
+    panel.render(fakeCx);
+    expect(panel.anchor).toBeNull();
   });
 
   test("render-budget test: 2,400 messages stays under 50ms with zero per-scroll re-indexing", () => {

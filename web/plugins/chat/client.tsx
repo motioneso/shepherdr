@@ -2488,37 +2488,23 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
   // an alert's link: once this chat shows its card, the card comes into view, lit up, its buttons ready
   const jump = useStore((s) => s.ui.jump)
   const msgs = useStore((s) => s.chats[chatKey]?.messages)
+  // Only re-index the person's own messages when their own message ids/lengths change, not on every streamed agent token.
+  const ownSig = useStore((s) =>
+    (s.chats[chatKey]?.messages ?? [])
+      .filter((m) => m.who === 'you' && !m.brief && !m.question && !m.secret && !m.error)
+      .map((m) => `${m.id}:${m.text?.length ?? 0}:${m.images ?? 0}:${m.file?.name ?? ''}`)
+      .join('\n'),
+  )
   const ownPreviews = useMemo(() => {
     const map = new Map<string, string>()
-    for (const m of msgs ?? []) {
+    for (const m of getState().chats[chatKey]?.messages ?? []) {
       if (m.who !== 'you' || m.brief || m.question || m.secret || m.error) continue
       const text = pinnedPreview({ text: m.text, images: m.images, files: m.file ? [m.file] : undefined })
       if (text) map.set(m.id, text)
     }
     return map
-  }, [msgs])
-  const syncPinnedUser = () => {
-    const el = box.current
-    if (!el || pinned.current) {
-      setPinnedUser((prev) => (prev ? null : prev))
-      return
-    }
-    const topEdge = el.getBoundingClientRect().top
-    const nodes = userNodes.current
-    const hit = pinnedUserInBounds(
-      nodes.length,
-      (i) => {
-        const n = nodes[i]
-        if (!n?.el.isConnected) return null
-        const r = n.el.getBoundingClientRect()
-        return { id: n.id, text: n.text, top: r.top, bottom: r.bottom }
-      },
-      topEdge,
-      { pinned: pinned.current },
-    )
-    setPinnedUser((prev) => (prev?.id === hit?.id && prev?.text === hit?.text ? prev : hit))
-  }
-  useLayoutEffect(() => {
+  }, [ownSig, chatKey])
+  const refreshUserNodes = () => {
     const el = box.current
     if (!el) return
     const list: { id: string; text: string; el: HTMLElement }[] = []
@@ -2528,8 +2514,44 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
       if (id && text) list.push({ id, text, el: node })
     }
     userNodes.current = list
+  }
+  const syncPinnedUser = () => {
+    const el = box.current
+    if (!el || pinned.current) {
+      setPinnedUser((prev) => (prev ? null : prev))
+      return
+    }
+    const topEdge = el.getBoundingClientRect().top
+    const lookup = () => {
+      let stale = false
+      const nodes = userNodes.current
+      const hit = pinnedUserInBounds(
+        nodes.length,
+        (i) => {
+          const n = nodes[i]
+          if (!n?.el.isConnected) { stale = true; return null }
+          const r = n.el.getBoundingClientRect()
+          return { id: n.id, text: n.text, top: r.top, bottom: r.bottom }
+        },
+        topEdge,
+        { pinned: pinned.current },
+      )
+      return { hit, stale }
+    }
+    let { hit, stale } = lookup()
+    if (stale) {
+      refreshUserNodes()
+      hit = lookup().hit
+    }
+    setPinnedUser((prev) => (prev?.id === hit?.id && prev?.text === hit?.text ? prev : hit))
+  }
+  useLayoutEffect(() => {
+    refreshUserNodes()
     syncPinnedUser()
-  }, [ownPreviews, chatKey, away])
+  }, [ownPreviews, chatKey])
+  useLayoutEffect(() => {
+    syncPinnedUser()
+  }, [away])
   useEffect(() => {
     const m = jump ? msgs?.find((x) => x.id === jump || x.question?.id === jump) : undefined
     if (!m) return
