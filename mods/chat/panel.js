@@ -137,7 +137,7 @@ export class PanelHost {
     if (this.cur !== cur) return;
     // Where the task's side views look (taskwhere.js): its worktree, else its list's folder.
     if (this.head) {
-      const w = rec ? { terminal: addr, ref: rec.ref, folder: rec.worktree || rec.folder || null, machine: rec.machine ?? null,
+      const w = rec ? { terminal: addr, ref: rec.ref, slug: k?.slug ?? null, id: k?.id ?? null, folder: rec.worktree || rec.folder || null, machine: rec.machine ?? null,
         branch: rec.branch ?? null, base: rec.base ?? null, start: rec.start ?? null, pr: rec.pr ?? null } : null;
       if (JSON.stringify(w) !== JSON.stringify(shared("tasks.thread.where") ?? null)) setShared("tasks.thread.where", w);
     }
@@ -313,6 +313,7 @@ export class PanelHost {
     if (wantId(want) !== wantId(this.cur)) {
       this.cur = want;
       this.rec = null;
+      if (shared("tasks.thread.where") !== null) setShared("tasks.thread.where", null);
       cx.timer.after(0, (cx) => cx.spawn(async (cx) => this.loadTask(want?.terminal, cx)));
     }
     // The task's record, again every 3 s while a worker shows (12 s on another machine).

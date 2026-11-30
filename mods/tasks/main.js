@@ -21,11 +21,11 @@ import { items as needs, ASKS, toAgent, reasonOf, reqReason, REASONS, fit } from
 import { words } from "./core/asks.js";
 import { taskDot, ownProgress } from "./dot.js";
 // The rules for a task's status, order and words: shared with the web app (core/tasks.js).
-import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, autoPrefix, place,
+import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, scopeLists, scopeLabel, autoPrefix, place,
   queueReason, reportOf as report, secondLine, leftOf, order, matches, day, ago, capital, short } from "./core/tasks.js";
 import { providerOf } from "./core/providers.js";
 import { READ_LISTS, taskLists } from "./core/tasklists.js";
-import { button, TEXT, H, RADIUS, red, amber } from "./ui.js";
+import { button, pillToggle, TEXT, H, RADIUS, red, amber } from "./ui.js";
 
 const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 const SEPARATOR = "#9db0d0"; // the To do / Done lines: a light bluish white
@@ -67,11 +67,10 @@ async function cli(machine, [command, ...args], folder) {
 // Used when the setting is absent (the app rewrites shared.json, so a hand edit does not last).
 const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
 
-function inThisSpace(folder) {
-  const a = spaces().find((s) => s.active);
-  if (!a) return true;
+function inThisSpace(folder, machine = null) {
+  const a = spaces().find((s) => s.active) ?? null;
   const extra = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
-  return folder === a.folder || (extra && Array.isArray(extra[a.name]) ? extra[a.name] : []).includes(folder);
+  return inSpace({ folder, machine }, a, extra);
 }
 
 export { GROUP_BY };
@@ -89,9 +88,16 @@ export default class Tasks extends View {
     this.shutKeys = saved("shut");
     // The filter row's choice: "all" (grouped) or one status, flat.
     try { this.filter = localStorage.getItem("filter") ?? "all"; } catch { this.filter = "all"; }
+    // Header "All" toggle: off = current space only (default), on = tasks from every space. Remembered across restarts.
+    try { this.allSpaces = localStorage.getItem("allSpaces") === "1"; } catch { this.allSpaces = false; }
+    // In All mode, optional subset of space keys ("<machine>:<folder>") picked in the Spaces filter menu.
+    this.spaceFilter = saved("spaceFilter");
     this.filterAt = shared("tasks.filterreq")?.at ?? 0;
+    const sp0 = shared("tasks.spacereq");
+    this.spaceAt = sp0?.at ? `${sp0.at}:${sp0.seq ?? 0}` : "";
     this.searchAt = shared("tasks.searchreq")?.at ?? 0;
     if (shared("tasks.menuopen")) setShared("tasks.menuopen", null); // left over if the app quit with More open
+    if (shared("tasks.spacemenuopen")) setShared("tasks.spacemenuopen", null); // left over if the app quit with Spaces open
     this.allDone = saved("alldone");
     this.asks = new Map(); // an ask's id -> its words (asks.js), read from the hook's request
     this.reading = new Set();
@@ -256,6 +262,16 @@ export default class Tasks extends View {
     // A pick from the filter row's More (mods/tasks-menu).
     const fq = shared("tasks.filterreq");
     if (fq?.at && fq.at !== this.filterAt) { this.filterAt = fq.at; this.pickFilter(fq.key); }
+    // A pick from the filter row's Spaces picker (mods/tasks-menu, All mode).
+    // Authoritative full selection set with monotonic seq so rapid picks never desync.
+    const spq = shared("tasks.spacereq");
+    const spStamp = spq?.at ? `${spq.at}:${spq.seq ?? 0}` : "";
+    if (spStamp && spStamp !== this.spaceAt) {
+      this.spaceAt = spStamp;
+      if (Array.isArray(spq.selected)) this.setSpaceFilter(spq.selected);
+      else if (spq.key === null) this.clearSpaceFilter();
+      else if (spq.key) this.toggleSpaceFilter(spq.key);
+    }
     // Ctrl+K's jump (mods/jump) to a task with no chat to open: the list, searched for it, all statuses.
     const sq = shared("tasks.searchreq");
     if (sq?.at && sq.at !== this.searchAt) { this.searchAt = sq.at; this.pickFilter("all"); this.archivedOpen = false; this.query.set_value(String(sq.q ?? "")); }
@@ -266,15 +282,48 @@ export default class Tasks extends View {
       this.orderAt = oq.at;
       if (Date.now() - oq.at < 10000) cx.spawn(async (cx) => this.moveTask(oq.key, oq.how, cx));
     }
-    let placed = this.lists.filter((l) => inThisSpace(l.folder)).flatMap((l) => l.tasks.map((task) => this.place(l, task)));
+    // Prune pins against ALL loaded non-archived tasks across every space so toggling All off or
+    // narrowing by space never drops pins for tasks in hidden spaces.
+    this.prunePins(cx);
+    // In the sidebar's order: each list as its space, a list no space works in after its machine's
+    // spaces, by name.
+    const activeSpace = spaces().find((s) => s.active) ?? null;
+    const extraFolders = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
+    const allLists = [...this.lists].sort((a, b) => spaceOf(a).at - spaceOf(b).at || this.lists.indexOf(a) - this.lists.indexOf(b));
+    const modeLists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders });
+    const activeSpaceKeys = this.allSpaces ? modeLists.filter((l) => this.spaceFilter.has(listKey(l))).map(listKey) : [];
+    const lists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders, selectedSpaces: this.spaceFilter });
+    const scopedKeys = new Set(lists.map(listKey));
+    const allMulti = new Set(modeLists.filter((l) => l.tasks.length || l.automations?.length).map((l) => l.machine ?? "")).size > 1;
+    const spaceItems = this.allSpaces
+      ? modeLists.map((l) => {
+          const activeCount = l.tasks.filter((task) => !this.shelved({ list: l, task })).length;
+          return { key: listKey(l), label: allMulti ? `${placeName(l)} · ${machineName(l.machine)}` : placeName(l), count: activeCount };
+        })
+      : [];
+    const selectedSpaceNames = activeSpaceKeys.map((k) => {
+      const l = modeLists.find((x) => listKey(x) === k);
+      return l ? placeName(l) : k;
+    });
+    const scopeText = scopeLabel({
+      allSpaces: this.allSpaces,
+      activeSpaceName: activeSpace?.name ?? (modeLists[0] ? placeName(modeLists[0]) : ""),
+      selectedNames: selectedSpaceNames,
+    });
+    let placed = lists.flatMap((l) => l.tasks.map((task) => this.place(l, task)));
     // Archived tasks (herdr-task: Done ones archive themselves after a while) leave every list and
     // count: only the Archived view and a search show them, the latest archived first.
     const archived = placed.filter((p) => this.shelved(p)).sort((a, b) => (b.task.archived ?? 0) - (a.task.archived ?? 0));
     placed = placed.filter((p) => !archived.includes(p));
-    this.prunePins(placed, cx);
     // Needs you: asks, stuck agents, problems, failed automations (a task ready to merge is in Ready).
     // A layout with an Inbox panel (mods/inbox) shows these there, so Needs you stays empty.
-    let inbox = JSON.stringify(layout() ?? {}).includes('"mod":"inbox"') ? [] : needs().filter((x) => inThisSpace(x.folder));
+    const needInScope = (x) => {
+      if (this.allSpaces && !activeSpaceKeys.length) return true;
+      const w = this.needWhere(x);
+      if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(w.folder, w.machine);
+      return !this.allSpaces ? false : !activeSpaceKeys.length;
+    };
+    let inbox = JSON.stringify(layout() ?? {}).includes('"mod":"inbox"') ? [] : needs().filter(needInScope);
     this.readAsks(inbox, cx);
     this.readPrefixes(inbox, cx);
     // What the search field holds: only what matches it shows, in its group, every Done one too.
@@ -294,20 +343,17 @@ export default class Tasks extends View {
     const pinNeed = (x) => pinNamed.has(`${x.machine ?? ""}:${x.folder}:${x.ref}`) || Boolean(x.terminal && pinLive.has(x.terminal));
     // Ids sit in a column as wide as the longest one anywhere here, so every title lines up.
     // Automations go by name, with no id (their own group).
-    const ids = [...this.lists.flatMap((l) => l.tasks.map((x) => refOf(l, x))),
+    const ids = [...lists.flatMap((l) => l.tasks.map((x) => refOf(l, x))),
       ...inbox.map((x) => x.ref ?? (x.terminal && this.taskRef(x.terminal)) ?? "")];
     this.idWidth = Math.ceil(Math.max(0, ...ids.map((x) => String(x).length)) * ID_CHAR) + 1;
-    // In the sidebar's order: each list as its space, a list no space works in after its machine's
-    // spaces, by name.
-    const lists = [...this.lists].sort((a, b) => spaceOf(a).at - spaceOf(b).at || this.lists.indexOf(a) - this.lists.indexOf(b));
     // Group by (the ⋯ menu): by machine only while more than one machine has tasks; Machine › Space
     // is then by space.
-    const multi = new Set(this.lists.filter((l) => l.tasks.length || l.automations?.length).map((l) => l.machine ?? "")).size > 1;
+    const multi = new Set(lists.filter((l) => l.tasks.length || l.automations?.length).map((l) => l.machine ?? "")).size > 1;
     const chosen = groupBy(shared("tasks.groupby"));
     const by = multi || !chosen.startsWith("machine") ? chosen : chosen === "machine" ? "status" : "space";
     this.names = { machine: true, space: true };
 
-    // Needs you: everything that needs the person (inbox.js), from every space and machine. A task
+    // Needs you: everything that needs the person (inbox.js), in scope. A task
     // in it isn't shown again further down.
     const named = new Set(inbox.filter((x) => x.ref && x.folder).map((x) => `${x.machine ?? ""}:${x.folder}:${x.ref}`));
     const asking = new Set(inbox.filter((x) => x.terminal).map((x) => x.terminal));
@@ -318,7 +364,7 @@ export default class Tasks extends View {
     const sorted = (ps) => [...ps].sort((a, b) => RANK_OF[a.section] - RANK_OF[b.section] || order(a.section)(a, b));
 
     const needList = [...inbox.map((x) => ({ row: this.needRow(x, t), pin: pinNeed(x) })),
-      ...extra.map((p) => ({ row: this.row(p, t), pin: isPin(p) }))].filter((n) => n.row);
+      ...extra.map((p) => ({ row: this.row(p, t, { machine: true, space: true }), pin: isPin(p) }))].filter((n) => n.row);
     const needRows = needList.map((n) => n.row);
     // Each status's tasks, in its order (Done newest first), and the automations.
     const tasksOf = {};
@@ -327,20 +373,25 @@ export default class Tasks extends View {
       .map((a) => [l, a]));
     // The filter row: All, then a chip for each status that holds something now.
     const count = (k) => (k === "needs" ? needRows.length : k === "automations" ? autos.length : tasksOf[k].length);
-    // Shepherdr settings' "Status filters" off (shared "tasks.filters" false): no row, all shown.
+    // Shepherdr settings' "Status filters" off (shared "tasks.filters" false): no status chips, all shown.
     const filters = shared("tasks.filters") !== false;
     // A chip picked stays picked while searching, even with nothing matching (its list says so).
     const keep = filters && Boolean(q) && ORDER.includes(this.filter);
     const chips = ORDER.filter((k) => count(k) || (keep && k === this.filter));
     const filter = filters && chips.includes(this.filter) ? this.filter : "all";
     // What rows say of where they are: all of it in a flat list or by status; by machine, the
-    // space; by space, nothing (the headings say it).
+    // space; by space, nothing inside a space's own group (the headings say it).
     this.names = filter !== "all" || by === "status" ? { machine: true, space: true }
       : by === "machine" ? { machine: false, space: true } : { machine: false, space: false };
-    // Shepherdr settings' "Where on task rows" off (shared "tasks.place" false): rows say none.
-    if (shared("tasks.place") === false) this.names = { machine: false, space: false };
+    // Shepherdr settings' "Where on task rows" off (shared "tasks.place" false): rows say none
+    // in single-space mode; in All mode rows always show their space so keys from different spaces
+    // can't be confused.
+    if (shared("tasks.place") === false && !this.allSpaces) this.names = { machine: false, space: false };
+    // Rows sitting outside space-grouped headings (Pinned, Needs you, Automations, Archived) always
+    // identify their space in All mode.
+    const alwaysNames = this.allSpaces ? { machine: true, space: true } : this.names;
     // A status's rows, made only when shown (by status, or its chip).
-    const rowsOf = { needs: needRows, automations: autos.map(([l, a]) => this.autoRow(l, a, placed, t)) };
+    const rowsOf = { needs: needRows, automations: autos.map(([l, a]) => this.autoRow(l, a, placed, t, alwaysNames)) };
     const rowsFor = (s) => (rowsOf[s] ??= tasksOf[s].map((p) => this.row(p, t)));
     // Searching, every group shows whole and open (folded or not).
     const open = Boolean(q);
@@ -354,7 +405,7 @@ export default class Tasks extends View {
     }
     else {
       // Pinned first, whatever the grouping, in status order; every one shows (Done ones too).
-      if (pinned.length) body.push(this.group("pinned", "Pinned", sorted(pinned).map((p) => this.row(p, t)), t, { open }));
+      if (pinned.length) body.push(this.group("pinned", "Pinned", sorted(pinned).map((p) => this.row(p, t, alwaysNames)), t, { open }));
       const ownNeeds = needList.filter((n) => !n.pin).map((n) => n.row);
       if (ownNeeds.length) body.push(this.group("needs", STATUS.needs, ownNeeds, t, { open }));
       const rest = placed.filter((p) => !isPin(p));
@@ -384,7 +435,7 @@ export default class Tasks extends View {
           return ps.length ? this.group(`folder:${l.machine ?? ""}:${l.folder}`, placeName(l), rows, t, { open, note, count: ps.length,
             hint: l.machine ? `${l.machine}:${l.folder}` : tilde(l.folder, home()), done: ps.filter((p) => p.section === "done").length }) : null;
         };
-        const machinesOf = [...new Set(this.lists.map((l) => l.machine ?? null))];
+        const machinesOf = [...new Set(lists.map((l) => l.machine ?? null))];
         if (by === "space") body.push(...lists.map((l) => spaceGroup(l, multi ? machineName(l.machine) : null)).filter(Boolean));
         else for (const [i, mc] of machinesOf.entries()) {
           const ps = sorted(rest.filter((p) => (p.list.machine ?? null) === mc));
@@ -401,17 +452,21 @@ export default class Tasks extends View {
       // Automations: their own group, last.
       if (rowsOf.automations.length) body.push(this.group("automations", "Automations", rowsOf.automations, t, { open }));
       // Nothing at all to show: say so once (never "yet").
-      if (!body.length && this.ready && !q) body.push(note(this.emptyLine()));
+      if (!body.length && this.ready && !q) body.push(note(this.emptyLine(lists, activeSpaceKeys)));
       // Searching, the archived tasks that match come last, as a group; else a row opens them.
       if (q && found.length) { this.names = { machine: true, space: true }; body.push(this.group("archived", "Archived", found.map((p) => this.row(p, t)), t, { open })); }
       else if (!q && archived.length) body.push(this.archivedLink(archived.length, t));
       if (q && !body.length && this.ready) body.push(note(`No tasks match “${q}”.`));
     }
 
+    const showSpacePicker = this.allSpaces && spaceItems.length > 0;
+    const showFilterRow = !this.archivedOpen && (filters || showSpacePicker);
     return v_flex().id("tasks").size_full().min_h(0).on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } }).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(6).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Tasks"))
-        .child(div().flex_1())
+        .child(div().id("task-scope").flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(scopeText))
+        .child(pillToggle("task-all", "All", this.allSpaces, () => this.setAllSpaces(!this.allSpaces),
+          { tip: this.allSpaces ? "Showing all spaces" : "Show tasks from all spaces" }))
         .child(h_flex().id("task-add").size(H.sm).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
           .text_color(this.adding ? t.foreground : t.muted).when(this.adding, (el) => el.bg(t.hover))
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Add a task")
@@ -424,7 +479,10 @@ export default class Tasks extends View {
           .child(svg("mods/tasks/more.svg").size(14).flex_none())))
       .when(this.adding, (el) => el.child(this.addForm(t)))
       .child(this.searchField(t))
-      .when(!this.archivedOpen && filters, (el) => el.child(this.filterRow(chips, count, filter, t)))
+      .when(showFilterRow, (el) => el.child(this.filterRow(chips, count, filter, t, {
+        statusOn: filters,
+        spacePicker: showSpacePicker ? { items: spaceItems, selected: activeSpaceKeys, names: selectedSpaceNames } : null,
+      })))
       // A press in the list gives it the keyboard: F then goes to the search field.
       .child(v_flex().id("task-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(6)
         .track_focus(this.listFocus)
@@ -444,17 +502,21 @@ export default class Tasks extends View {
         .children(body));
   }
 
-  // The filter row: All statuses (not the header's All, which is folders), a chip for each status that wants a look (Needs you, Working, Ready) as
-  // far as the panel's width allows, and the rest (and any that don't fit) behind More, a menu.
+  // The filter row: All statuses (not the header's All, which is spaces), a chip for each status that wants a look (Needs you, Working, Ready) as
+  // far as the panel's width allows, the rest behind More, and (in All mode) a Spaces picker at the right.
   // It never wraps and never scrolls. Widths are estimated: about 7px a character at 12px.
-  filterRow(chips, count, filter, t) {
+  filterRow(chips, count, filter, t, { statusOn = true, spacePicker = null } = {}) {
     const label = (k) => (k === "automations" ? "Automations" : STATUS[k]);
     const est = (text, n) => 16 + text.length * 7 + (n > 0 ? 5 + String(n).length * 7 : 0) + 2;
     const MORE = 62;
-    let room = (this.width ?? 360) - 12 - est("All statuses", 0);
+    const spaceLabel = spacePicker
+      ? (!spacePicker.selected.length ? "Spaces" : spacePicker.names.length === 1 ? spacePicker.names[0] : `${spacePicker.selected.length} spaces`)
+      : null;
+    const spaceWidth = spaceLabel ? Math.min(128, 30 + spaceLabel.length * 7) + 6 : 0;
+    let room = (this.width ?? 360) - 12 - (statusOn ? est("All statuses", 0) : 0) - spaceWidth;
     const shown = [];
-    const primary = ["needs", "working", "ready"].filter((k) => chips.includes(k));
-    const others = chips.length > primary.length;
+    const primary = statusOn ? ["needs", "working", "ready"].filter((k) => chips.includes(k)) : [];
+    const others = statusOn && chips.length > primary.length;
     for (const [i, k] of primary.entries()) {
       const w = est(label(k), count(k));
       // Room for More too, unless this is the last chip and nothing else goes in it.
@@ -462,13 +524,41 @@ export default class Tasks extends View {
       shown.push(k);
       room -= w;
     }
-    const inMore = chips.filter((k) => !shown.includes(k));
+    const inMore = statusOn ? chips.filter((k) => !shown.includes(k)) : [];
     const picked = inMore.includes(filter) ? filter : null;
     const items = inMore.map((k) => ({ key: k, label: label(k), count: count(k) }));
-    return h_flex().id("task-filter").flex_none().px(6).pt(6).gap(2).overflow_hidden()
-      .child(this.chip("all", "All statuses", 0, filter, t))
-      .children(shown.map((k) => this.chip(k, label(k), count(k), filter, t)))
-      .when(inMore.length > 0, (el) => el.child(this.moreChip(picked, picked ? label(picked) : "More", picked ? count(picked) : 0, items, filter, t)));
+    return h_flex().id("task-filter").flex_none().px(6).pt(6).gap(2).items_center().overflow_hidden()
+      .when(statusOn, (el) => el
+        .child(this.chip("all", "All statuses", 0, filter, t))
+        .children(shown.map((k) => this.chip(k, label(k), count(k), filter, t)))
+        .when(inMore.length > 0, (el) => el.child(this.moreChip(picked, picked ? label(picked) : "More", picked ? count(picked) : 0, items, filter, t))))
+      .when(Boolean(spacePicker), (el) => el
+        .child(div().flex_1().min_w(2))
+        .child(this.spaceChip(spaceLabel, spacePicker, t)));
+  }
+
+  // The Spaces filter chip (All mode): opens a multi-select popup menu of spaces to narrow the list.
+  spaceChip(text, spacePicker, t) {
+    const picked = spacePicker.selected.length > 0;
+    const open = Boolean(shared("tasks.spacemenuopen"));
+    const lit = picked ? t.selected : open ? t.hover : t.background;
+    const rows = 1 + spacePicker.items.length; // "All spaces" + each space
+    const h = Math.min(360, 8 + 28 + rows * 32);
+    return h_flex().id("chip-spaces").h(H.sm).max_w(136).pl(8).pr(6).gap(4).flex_none().items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.label)
+      .bg(lit).text_color(picked || open ? t.foreground : t.muted)
+      .hover((s) => s.bg(picked ? t.selected : t.hover).text_color(t.foreground))
+      .tooltip(picked ? `Filtered to ${spacePicker.names.join(", ")}` : "Filter by space")
+      .on_mouse_down("left", (e) => { this.spacesAt = e.bounds; })
+      .on_click(() => {
+        const b = this.spacesAt;
+        const w = 220;
+        const x = b ? Math.max(8, Math.round(b.x + b.width - w)) : undefined;
+        openOverlay({ mod: "tasks-menu", kind: "popup", width: w, height: h,
+          at: b ? { x, y: b.y + b.height + 4 } : "pointer",
+          props: { menu: "spaces", items: spacePicker.items, selected: spacePicker.selected } });
+      })
+      .child(div().min_w(0).truncate().child(text))
+      .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none().text_color(open ? t.muted : t.dim));
   }
 
   // The More chip: a chip like the others with a chevron. Its menu (mods/tasks-menu) opens under it, left edges
@@ -506,6 +596,60 @@ export default class Tasks extends View {
     try { localStorage.setItem("filter", key); } catch {}
   }
 
+  setAllSpaces(on) {
+    this.allSpaces = Boolean(on);
+    try { localStorage.setItem("allSpaces", this.allSpaces ? "1" : "0"); } catch {}
+  }
+
+  setSpaceFilter(keys) {
+    this.spaceFilter = new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === "string") : []);
+    try { localStorage.setItem("spaceFilter", JSON.stringify([...this.spaceFilter])); } catch {}
+  }
+
+  toggleSpaceFilter(key) {
+    if (this.spaceFilter.has(key)) this.spaceFilter.delete(key);
+    else this.spaceFilter.add(key);
+    try { localStorage.setItem("spaceFilter", JSON.stringify([...this.spaceFilter])); } catch {}
+  }
+
+  clearSpaceFilter() {
+    this.spaceFilter.clear();
+    try { localStorage.setItem("spaceFilter", "[]"); } catch {}
+  }
+
+  // Resolve a Needs-you item's { machine, folder, name } from its folder, its terminal's task or
+  // space labels (covering pane-less task workers and parked Coordinators), or agents().
+  needWhere(x) {
+    const m = x.machine ?? (x.terminal ? machineOf(x.terminal) : null);
+    if (x.folder) {
+      const list = this.lists.find((l) => (l.machine ?? null) === m && l.folder === x.folder);
+      const sp = spaces().find((s) => (s.machine ?? null) === m && s.folder === x.folder);
+      const fallback = String(x.folder).split("/").filter(Boolean).pop() ?? null;
+      return { machine: m, folder: x.folder, name: x.name ?? (list ? placeName(list) : sp?.name ?? fallback) };
+    }
+    if (x.terminal) {
+      const k = terminals().find((t) => t.address === x.terminal);
+      const labels = k?.labels ?? {};
+      const taskLabel = labels["herdr.task"];
+      if (taskLabel) {
+        const slug = String(taskLabel).split("#")[0];
+        const list = slug ? this.listOf(slug, m) : null;
+        if (list) return { machine: m, folder: list.folder, name: placeName(list) };
+      }
+      const sid = labels["herdr.coordinator.space"] ?? labels["herdr.space"] ?? labels["herdr.task.space"];
+      if (sid) {
+        const full = m && !String(sid).includes("/") ? `${m}/${sid}` : String(sid);
+        const sp = spaces().find((s) => s.id === full || s.id === sid);
+        if (sp) return { machine: sp.machine ?? m, folder: sp.folder ?? null, name: sp.name };
+      }
+      const ag = agents().find((a) => a.address === x.terminal);
+      const sp = ag?.space ? spaces().find((s) => s.id === ag.space) : null;
+      if (sp) return { machine: sp.machine ?? m, folder: sp.folder ?? null, name: sp.name };
+      if (ag?.space_name) return { machine: m, folder: null, name: ag.space_name };
+    }
+    return { machine: m, folder: null, name: x.name ?? null };
+  }
+
   // A row's second line (row()): Needs you and Merging, why; Working, what its agent says it's
   // doing (or a provider retry's line); Queued, what it waits for; Ready, when it got there (its
   // summary is the Accept card's, never this line's).
@@ -532,9 +676,9 @@ export default class Tasks extends View {
   needFound(x, q) {
     const ref = x.ref ?? (x.terminal ? this.taskRef(x.terminal) : null);
     const title = x.title ?? (x.terminal ? this.taskTitle(x.terminal) ?? agentName(x.terminal) : null);
-    const space = x.terminal ? agents().find((a) => a.address === x.terminal)?.space_name : null;
+    const w = this.needWhere(x);
     return matches(q, ref, title, reasonOf(x), x.kind === "ask" ? this.asks.get(x.id)?.reason : null,
-      x.name, space, machineName(x.machine ?? machineOf(x.terminal)));
+      x.name, w.name, machineName(w.machine));
   }
 
   // The search field, as Shepherdr's FilterBox: a magnifier, the box, and at its end F (its key)
@@ -563,10 +707,11 @@ export default class Tasks extends View {
     const title = String(this.addTitle.value() ?? "").trim();
     if (!title || this.addBusy) return;
     const desc = String(this.addDesc.value() ?? "").trim();
-    const list = this.lists.find((l) => inThisSpace(l.folder));
-    const folder = list?.folder ?? spaces().find((s) => s.active)?.folder;
+    const active = spaces().find((s) => s.active) ?? null;
+    const list = this.lists.find((l) => inThisSpace(l.folder, l.machine));
+    const folder = list?.folder ?? active?.folder;
     if (!folder) { this.error = "Couldn't add the task: no folder for this space."; cx.notify(); return; }
-    const machine = list?.machine ?? null;
+    const machine = list ? (list.machine ?? null) : (active?.machine ?? null);
     this.addBusy = true; cx.notify();
     try {
       await cli(machine, ["add", "--here", ...(desc ? ["--prompt", desc] : []), title], folder);
@@ -632,7 +777,9 @@ export default class Tasks extends View {
 
   // The list's line when it shows nothing at all: how tasks come, unless there are some (all
   // archived, say).
-  emptyLine() {
+  emptyLine(scopedLists = this.lists, activeSpaceKeys = []) {
+    if (this.allSpaces && activeSpaceKeys.length) return scopedLists.some((l) => l.tasks.length) ? "Nothing to do." : "No tasks in the selected spaces.";
+    if (!this.allSpaces) return scopedLists.some((l) => l.tasks.length) ? "Nothing to do." : "No tasks in this space.";
     return this.lists.some((l) => l.tasks.length) ? "Nothing to do." : "No tasks on any machine. Ask a Coordinator to plan some.";
   }
 
@@ -716,7 +863,7 @@ export default class Tasks extends View {
 
   // An automation (herdr-task auto), by its name (no id), and on the right when it runs next
   // ("Didn't start" in red, the error on the title's hover). A click opens its last task.
-  autoRow(list, a, placed, t) {
+  autoRow(list, a, placed, t, whereNames = null) {
     const last = list.tasks.find((x) => `${list.prefix}-${x.id}` === a.last_task);
     const p = last && (placed.find((q) => q.task === last) ?? this.place(list, last));
     const go = p ? this.target(p) : null;
@@ -726,15 +873,16 @@ export default class Tasks extends View {
     const when = !err && !a.paused && a.next_run ? day(a.next_run) : null;
     return this.line(`auto-${list.machine ?? ""}:${list.folder}#${a.id}`, {
       go, why: err, glyph: svg("mods/tasks/repeat.svg").size(14).flex_none().text_color(err ? red() : t.dim),
-      ref: null, title: a.title, dim: a.paused, sub, meta: when, where: this.whereOf(list.machine, placeName(list)),
+      ref: null, title: a.title, dim: a.paused, sub, meta: when, where: this.whereOf(list.machine, placeName(list), whereNames),
     }, t);
   }
 
   // A "Needs you" item: which task (or agent) on its first line, and on the second why, in at
   // most 40 characters (inbox.js reasonOf: a standard reason or its own question, cut to fit).
   needRow(x, t) {
-    // Where it is: a task's folder, an agent's space (and its machine, when not this computer).
-    const at = this.whereOf(x.machine ?? machineOf(x.terminal), x.name ?? (x.terminal ? agents().find((a) => a.address === x.terminal)?.space_name : null), true);
+    // Where it is: its task list, space or folder (and its machine, when not this computer).
+    const w = this.needWhere(x);
+    const at = this.whereOf(w.machine, w.name, true);
     const v = (glyph, title, go, why, ref = x.ref, sub = reasonOf(x)) => this.line(`need-${x.key}`, { glyph, ref, title, go, why, where: at, sub }, t);
     // An agent's item: its task's title when it works on one, else its name.
     const who = (address) => this.taskTitle(address) ?? agentName(address);
@@ -817,9 +965,9 @@ export default class Tasks extends View {
 
   // What a row says of where it is, on its right, as far as its group doesn't say it already
   // (this.names, set by render()): its machine (not this computer) and its space or folder.
-  // need: a Needs you row, under no grouping but status.
-  whereOf(machine, name, need = false) {
-    const n = need ? { machine: true, space: true } : this.names ?? { machine: true, space: true };
+  // override: true (a Needs you row) or explicit { machine, space }.
+  whereOf(machine, name, override = null) {
+    const n = override === true ? { machine: true, space: true } : override ?? this.names ?? { machine: true, space: true };
     return [n.machine ? machine : null, n.space ? name : null].filter(Boolean).join(" · ") || null;
   }
 
@@ -864,7 +1012,7 @@ export default class Tasks extends View {
     return open(null, { note: p.section === "queued" ? capital(this.queueReason(list, task)) : "This task hasn't started." });
   }
 
-  row(p, t) {
+  row(p, t, whereNames = null) {
     const { list, task, live, section } = p;
     const shown = this.frame ? (this.frame.agents ??= new Map(agents().map((a) => [a.address, a]))) : new Map(agents().map((a) => [a.address, a]));
     const focused = live.some((a) => shown.get(a.address)?.focused);
@@ -879,7 +1027,7 @@ export default class Tasks extends View {
     return this.line(`task-${key}`, {
       go: this.target(p), glyph: section === "todo" ? this.doneButton(p, key, this.glyph(p, w)) : this.glyph(p, w), ref: refOf(list, task), title: task.title, sub, left,
       provider: section === "working" ? providerOf(task) : null,
-      dim: section === "done", selected: focused, where: this.whereOf(list.machine, placeName(list)),
+      dim: section === "done", selected: focused, where: this.whereOf(list.machine, placeName(list), whereNames),
       action: section === "ready" ? this.acceptButton(p, t) : null,
       pin: this.shelved(p) ? null : { key, on: this.pins().has(key), place: section === "todo" ? this.todoPlace(list, task) : null },
     }, t);
@@ -957,12 +1105,19 @@ export default class Tasks extends View {
   }
 
   // A pinned task that's archived or deleted drops out, once its list is read (a list not read yet,
-  // on a machine out of reach or caught mid-write, keeps its pins).
-  prunePins(placed, cx) {
+  // on a machine out of reach or caught mid-write, keeps its pins). Checked against all loaded lists
+  // so toggling All off or narrowing by space never drops pins in other spaces.
+  prunePins(cx) {
     const pins = pinnedKeys();
     if (!pins.length) return;
-    const have = new Set(placed.map((p) => taskKey(p.list, p.task)));
-    const read = new Set(this.lists.map((l) => `${l.machine ?? ""}:${l.folder}`));
+    const have = new Set();
+    const read = new Set();
+    for (const l of this.lists) {
+      read.add(listKey(l));
+      for (const task of l.tasks) {
+        if (!this.shelved({ list: l, task })) have.add(taskKey(l, task));
+      }
+    }
     const gone = new Set(pins.filter((k) => !have.has(k) && read.has(k.slice(0, k.lastIndexOf("#")))));
     if (gone.size) cx.timer.after(0, () => setShared(PINS, pinnedKeys().filter((k) => !gone.has(k))));
   }
@@ -1015,7 +1170,7 @@ export default class Tasks extends View {
       .when(idCol, (el) => el.child(div().flex_none().w(this.idWidth).font_family(ID_FONT).text_size(ID_SIZE).text_color(t.dim).child(ref)))
       .child(div().id(`${id}-title`).flex_auto().min_w(64).truncate().text_color(dim ? t.muted : t.foreground).when(Boolean(tip), (el) => el.tooltip(tip)).child(title))
       .when(Boolean(meta), (el) => el.child(div().flex_none().pl(4).text_size(TEXT.id).text_color(metaColor ?? t.dim).child(meta)))
-      .when(!two && Boolean(where), (el) => el.child(place().flex_shrink(1000).when(!meta, (el) => el.pl(4))));
+      .when(!two && Boolean(where), (el) => el.child((this.allSpaces ? place().flex_none().max_w(130) : place().flex_shrink(1000)).when(!meta, (el) => el.pl(4))));
     // To do rows get a grip at the left edge. While one is dragged, rows of its list follow the pointer and
     // show a thin line at the boundary it is over.
     const drag = this.drag, canDrag = Boolean(pin?.place) && pin.place.of > 1;
@@ -1047,7 +1202,8 @@ export default class Tasks extends View {
         .child(svg(`mods/tasks/core/logos/${provider.logo}.svg`).size(12).flex_none().text_color(provider.color))))
       .when(Boolean(shown), (el) => el.child(div().id(`${id}-sub`).flex_shrink_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.muted)
         .when(shown !== said, (el) => el.tooltip(said)).child(shown)))
-      .child(h_flex().flex_1().min_w(0).justify_end().when(Boolean(where), (el) => el.child(place())))
+      .when(this.allSpaces, (el) => el.child(div().flex_1().min_w(4)).when(Boolean(where), (r) => r.child(place().flex_none().max_w(130))))
+      .when(!this.allSpaces, (el) => el.child(h_flex().flex_1().min_w(0).justify_end().when(Boolean(where), (r) => r.child(place()))))
       .when(Boolean(action), (el) => el.child(action));
     return row.py(6).items_start()
       // The glyph sits level with the title; the minutes level with the second line.

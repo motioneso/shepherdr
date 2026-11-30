@@ -160,6 +160,23 @@ class Repo(unittest.TestCase):
         self.assertIn("const ALL = 'shepherdr.artifactsAllFolders'", web)
         self.assertIn("localStorage.getItem(ALL) !== '0'", web)
 
+    def test_tasks_all_toggle_reuses_artifacts_toggle(self):
+        """Tasks and Artifacts share the same All toggle helper on both sides (lib/ui.js pillToggle in Herdr,
+        web/src/ui.tsx AllToggle in Web Shepherdr), and Tasks defaults off and remembers the choice."""
+        art_win = open(J("mods", "artifacts", "main.js"), encoding="utf-8").read()
+        tasks_win = open(J("mods", "tasks", "main.js"), encoding="utf-8").read()
+        self.assertIn('pillToggle("art-all"', art_win)
+        self.assertIn('pillToggle("task-all"', tasks_win)
+        self.assertIn('localStorage.getItem("allSpaces") === "1"', tasks_win)
+        self.assertIn('localStorage.setItem("allSpaces"', tasks_win)
+        art_web = open(J("web", "plugins", "artifacts", "client.tsx"), encoding="utf-8").read()
+        app_web = open(J("web", "src", "App.tsx"), encoding="utf-8").read()
+        kernel_web = open(J("web", "src", "kernel.ts"), encoding="utf-8").read()
+        self.assertIn("<AllToggle ", art_web)
+        self.assertIn("<AllToggle ", app_web)
+        self.assertIn("const TASKS_ALL = 'shepherdr.tasksAllSpaces'", kernel_web)
+        self.assertIn("localStorage.getItem(TASKS_ALL) === '1'", kernel_web)
+
     def test_parity_has_no_open_rows(self):
         """docs/parity/: every element of every surface matches the window (✓) or is a web-only form with its reason
         (◇); a row still marked ✗ fails, and every surface in docs/parity.md has its page."""

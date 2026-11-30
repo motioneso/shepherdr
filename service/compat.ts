@@ -68,7 +68,13 @@ function headerPilot(a: any) {
 
 
 export const placeKey = (spaceId: string) => `p:${spaceId.replace("/", ":")}`;
-export const taskId = (r: Row) => (r.machine ? `${r.machine}:${r.ref}` : r.ref);
+export const taskId = (r: Row, disambiguate = false) => {
+  const ref = disambiguate && r.slug ? `${r.slug}:${r.ref}` : r.ref;
+  return r.machine ? `${r.machine}:${ref}` : ref;
+};
+
+// Default extra folders shown under a space (matching mods/tasks/main.js EXTRA_FOLDERS).
+const EXTRA_FOLDERS: Record<string, string[]> = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
 
 /** What a space's tasks give its Coordinator's news lines (newsTimeline: their status, ready and done): a chat is only
  *  read again when its conversation moves, so a task accepted or done since shows by this changing (SHEP-29: a
@@ -121,19 +127,27 @@ export async function activity(reader: any, id: string): Promise<ActivityAnswer>
  *  here), and whether the web can draw it (a recipe) or only the window (an older GPUI one). */
 /** herdr-task's automations as each space's (by its folder): the window's row words, its name, Paused or Didn't
  *  start, and when it runs next */
-function automationsBySpace(list: any[], spaces: Space[], spaceName: (s: Space) => string = (s) => s.name) {
+function automationsBySpace(
+  list: any[],
+  spaces: Space[],
+  spaceName: (s: Space) => string = (s) => s.name,
+  extraFolders: Record<string, string[]> = EXTRA_FOLDERS,
+  rowIds: Map<string, string> = new Map(),
+) {
   const out: Record<string, any[]> = {};
   for (const a of list) {
     // a list no space works in: under its folder's own key, named by its list (as the window's row)
-    const s = spaces.find((x) => (x.machine ?? null) === (a.machine ?? null) && x.folder === a.folder);
+    const s = spaces.find((x) => (x.machine ?? null) === (a.machine ?? null)
+      && (x.folder === a.folder || (Array.isArray(extraFolders?.[x.name]) && extraFolders[x.name].includes(a.folder))));
     const next = !a.last_error && !a.paused && a.next_run ? [new Date(a.next_run).toLocaleString("en", { weekday: "short", hour: "numeric", minute: "2-digit" })] : [];
     // as the window's automation row (mods/tasks autoRow): its name, why it won't run as planned, when it runs next,
     // its last task (a tap opens it), where it is
     const ref = typeof a.last_task === "string" ? a.last_task : null;
+    const resolvedTask = ref ? (rowIds.get(`${a.machine ?? ""}:${a.folder}:${ref}`) ?? (a.machine ? `${a.machine}:${ref}` : ref)) : null;
     (out[s?.id ?? `${a.machine ?? ""}:${a.folder}`] ??= []).push({ name: a.title ?? a.id, when: a.last_error ? "Didn't start" : a.paused ? "Paused" : a.when ?? "", what: a.title ?? "", on: !a.paused, next,
       ...(a.last_error ? { error: String(a.last_error.message ?? ""), failed: a.last_error.kind === "fire" ? "fire" : "start" } : {}),
       ...(!a.last_error && !a.paused && a.next_run ? { nextAt: a.next_run } : {}),
-      ...(ref ? { task: a.machine ? `${a.machine}:${ref}` : ref } : {}),
+      ...(resolvedTask ? { task: resolvedTask } : {}),
       listName: s ? spaceName(s) : a.list ?? a.folder, machine: a.machine ?? null });
   }
   return out;
@@ -196,7 +210,7 @@ export class Compat {
 
   /** The tasks a chat's messages can mention (#HAT-1): its folder's, on its machine, as the window's chat has them. */
   tasksFor(chatKey: string) {
-    const t = chatKey.endsWith("/worker") ? this.rows.find((r) => taskId(r) === chatKey.slice(0, -7)) : null;
+    const t = chatKey.endsWith("/worker") ? this.taskOf(chatKey.slice(0, -7)) : null;
     const s = !t ? this.spaceList.find((x) => placeKey(x.id) === chatKey) : null;
     const machine = t ? t.machine ?? null : s?.machine ?? null, folder = t ? t.folder : s?.folder;
     return this.rows.filter((r) => (r.machine ?? null) === machine && r.folder === folder)
@@ -281,10 +295,13 @@ export class Compat {
       const key = m.here ? host : m.name, look = (this.shared?.value("spaces-chat") ?? {}).machines?.[m.here ? "" : m.name] ?? {};
       return { id: `m:${key}`, machine: key, name: machineLabel(m.here ? null : m.name, look.name), ownName: m.here ? "This computer" : m.name, ...(look.icon ? { emoji: look.icon } : {}), status: m.state === "connected" ? "idle" : "off", ...(m.here ? { here: true } : {}), ...(m.state === "connecting" ? { connecting: true } : {}), ...(this.machineStats?.(m.here ? null : m.name) ?? {}) } as Machine;
     });
-    // a task's space: the one that started it (herdr-task keeps it), else the one in its folder, as the window places it
+  // a task's space: the one that started it (herdr-task keeps it), else the one in its folder (or extraFolders), as the window places it
     // what its row says it is in, as the window's Tasks: the space working in its list's folder, else the list's name
+    const extraFolders = (this.shared?.value("tasks.extraFolders") as Record<string, string[]> | null) ?? EXTRA_FOLDERS;
     const placeName = (r: Row) => places.find((p) => spaces.find((s) => s.id === p.id && (s.machine ?? null) === (r.machine ?? null) && s.folder === r.folder))?.name ?? r.list ?? "";
-    const placeOf = (r: Row) => (r.space && spaces.some((s) => s.id === r.space) ? r.space : spaces.find((s) => (s.machine ?? null) === (r.machine ?? null) && s.folder === r.folder)?.id ?? "");
+    const placeOf = (r: Row) => (r.space && spaces.some((s) => s.id === r.space)
+      ? r.space
+      : spaces.find((s) => (s.machine ?? null) === (r.machine ?? null) && (s.folder === r.folder || (Array.isArray(extraFolders?.[s.name]) && extraFolders[s.name].includes(r.folder))))?.id ?? "");
 
     const places: Place[] = spaces.map((s) => {
       const key = placeKey(s.id);
@@ -330,13 +347,19 @@ export class Compat {
       return { id: s.id, name, ...(!s.name || s.name === "~" ? { unnamed: true } : {}), ...(s.icon ? { emoji: s.icon } : {}),...(s.git ? { git: s.git.linked ? "linked" : "main", repo: s.git.repo, gitName: s.git.name, branch: s.git.branch ?? null, ahead: s.git.ahead ?? 0, behind: s.git.behind ?? 0 } : {}), ...(s.git?.linked ? { worktree: true } : {}), machine: s.machine ?? host, level: 0, status: AGENT[s.assistantStatus] ?? "idle", mode: s.autopilot ? "autopilot" : "regular", chat: key, header, where, ...(cwd ? { cwd } : {}), assistantTab, ...(s.pilot ? { pilot: headerPilot(s.pilot) } : {}),store: artifactStore(s as any), ...((s as any).changedAt ? { changedAt: (s as any).changedAt } : {}),...(tabs.length ? { tabs } : {}) };
     });
 
-    this.tasks = new Map(rows.map((r) => [taskId(r), { ref: r.ref, folder: r.folder, machine: r.machine ?? null, key: `${r.slug}#${r.id}`, pin: r.key,
+    // Disambiguate when two folders on the same machine share the same task ref (e.g. GENE-1 in two spaces),
+    // so clicking or accepting a task in All mode always acts on its own folder.
+    const baseCounts = new Map<string, number>();
+    for (const r of rows) { const k = taskId(r, false); baseCounts.set(k, (baseCounts.get(k) ?? 0) + 1); }
+    const idOf = (r: Row) => taskId(r, (baseCounts.get(taskId(r, false)) ?? 0) > 1);
+    (this as any).rowIds = new Map(rows.map((r) => [`${r.machine ?? ""}:${r.folder}:${r.ref}`, idOf(r)]));
+    this.tasks = new Map(rows.map((r) => [idOf(r), { ref: r.ref, folder: r.folder, machine: r.machine ?? null, key: `${r.slug}#${r.id}`, pin: r.key,
       where: { folder: r.worktree, machine: r.machine ?? null, base: r.base, start: r.start, branch: r.branch, pr: r.pr } }]));
     // one older than 10 minutes was left by a quit (as the window reads it)
     const acc = this.shared?.value("tasks.accepting") ?? {};
     const accepting = (r: Row) => { const at = acc?.[`${r.machine ?? ""}:${r.folder}:${r.ref}`]; return typeof at === "number" && Date.now() - at < 600000; };
     const tasks: Task[] = rows.filter((r) => r.section !== "done" || (r.done_at && Date.now() - r.done_at < 7 * 86400000)).map((r) => {
-      const id = taskId(r);
+      const id = idOf(r);
       if (r.worker) chats.set(`${id}/worker`, r.worker);
       else if (r.lastLog) chats.set(`${id}/worker`, `log:${r.machine ?? ""}|${r.lastLog.kind}|${r.lastLog.path}`);
       const t: Task = {
@@ -371,7 +394,7 @@ export class Compat {
     });
 
     const needs: Need[] = [
-      ...rows.filter((r) => r.section === "needs" && !r.archived).map((r) => ({ id: "attention", chat: `${taskId(r)}/worker`, place: placeOf(r), task: taskId(r), at: r.started ?? Date.now(), text: r.sub ?? "" })),
+      ...rows.filter((r) => r.section === "needs" && !r.archived).map((r) => ({ id: "attention", chat: `${idOf(r)}/worker`, place: placeOf(r), task: idOf(r), at: r.started ?? Date.now(), text: r.sub ?? "" })),
       ...spaces.filter((s) => s.assistantStatus === "blocked").map((s) => ({ id: "attention", chat: placeKey(s.id), place: s.id, at: Date.now(), text: "Waits for you" })),
     ];
 
@@ -436,7 +459,7 @@ export class Compat {
 
     this.chats = chats;
     this.last = {
-      terminalTransport: "core", name: "Shepherdr", host, user: input.user, places, machines, tasks, automations: automationsBySpace(input.automations ?? [], spaces, (s) => places.find((p) => p.id === s.id)?.name ?? s.name), asks: {}, needs, settings: [...(input.settings ?? []), ...notify],
+      terminalTransport: "core", name: "Shepherdr", host, user: input.user, places, machines, tasks, automations: automationsBySpace(input.automations ?? [], spaces, (s) => places.find((p) => p.id === s.id)?.name ?? s.name, extraFolders, (this as any).rowIds), asks: {}, needs, settings: [...(input.settings ?? []), ...notify],
       artifacts: (input.artifacts ?? []).map((a) => artifactOf(a, spaces, (addr) => { const k = kindOfTerm((this as any).terminalsOf?.(addr)); return k ? CLI_NAMES[k] ?? k : null; })),
       sections, last, read, off: input.offPlugins ?? [],
       // the Window page's look switches (shared keys the window reads too): the web follows the same ones
@@ -494,7 +517,8 @@ export class Compat {
     const sender = (from: string, text: string) => senderName(from, text, { find: term, machine, taskOf: (a: string) => workerOf.get(a) ?? null });
     const news = space ? newsTimeline(items, new Map(spaceRows.map((r) => [r.ref, { ...r, status: r.section }])), { start: reader.start }) : [];
     const newsLine = (e: any): Message => {
-      const task = machine ? `${machine}:${e.ref}` : e.ref;
+      const matched = spaceRows.find((r) => r.ref === e.ref);
+      const task = (matched && (this as any).rowIds?.get(`${matched.machine ?? ""}:${matched.folder}:${matched.ref}`)) ?? (machine ? `${machine}:${e.ref}` : e.ref);
       return { id: e.id, who: "agent", at: e.at, news: { task, ref: e.ref, mark: e.mark, what: e.what, text: e.text, ...(e.live ? { live: true } : {}), ...(e.accept ? { accept: true } : {}) } };
     };
     const inline = new Map(news.filter((e: any) => !e.made).map((e: any) => [e.id, e]));
@@ -532,7 +556,7 @@ export class Compat {
         const cid = sentCid ? { cid: sentCid } : {};
         // the tasks it mentions, as chips under it (core/send.js: the same matching as the window's)
         const chips = x.text ? mentionedIn(x.text, mentionable) : [];
-        const mentions = chips.length ? { mentions: chips.map((r: any) => ({ task: machine ? `${machine}:${r.ref}` : r.ref, ref: r.ref ?? `#${r.id}`, title: r.title })) } : {};
+        const mentions = chips.length ? { mentions: chips.map((r: any) => ({ task: (this as any).rowIds?.get(`${machine ?? ""}:${r.folder}:${r.ref}`) ?? (machine ? `${machine}:${r.ref}` : r.ref), ref: r.ref ?? `#${r.id}`, title: r.title })) } : {};
         // what it replies to: the message it names, which a press on its line brings into view (the window's goTo)
         const to = x.replyTo ? items.slice(0, i).reverse().find((y: any) => (y.kind === "user" || y.kind === "agent") && y.text && names(y.text, String(x.replyTo).slice(0, 60))) : null;
         if (x.text) messages.push({ id: x.id, who: "you", text: x.text, at: x.at, ...cid, ...(x.replyTo ? { reply: { text: x.replyTo, ...(to ? { id: to.id, who: to.kind === "user" ? "you" : "agent" } : {}) } } : {}), ...reactions, ...mentions } as Message);
@@ -599,7 +623,8 @@ export class Compat {
     // a Coordinator's chat: its tasks' workers' asks on their own cards, headed by their task (one per task, its oldest),
     // their secrets, their start screens, and how each closed
     if (space) for (const r of spaceRows.filter((r) => r.worker)) {
-      const by = { ref: r.ref, title: r.title, chat: `${taskId(r)}/worker` };
+      const id = (this as any).rowIds?.get(`${r.machine ?? ""}:${r.folder}:${r.ref}`) ?? taskId(r);
+      const by = { ref: r.ref, title: r.title, chat: `${id}/worker` };
       const a = (this.asks?.of(r.worker) ?? []).sort((p: any, q: any) => p.at - q.at)[0];
       if (a) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: { ...this.question(a, key), by } as any });
       else for (const s of (this.secrets?.asks() ?? []).filter((x) => x.address === r.worker)) messages.push({ id: `secret:${s.address}:${s.name}`, who: "agent", at: Date.now(), secret: { ...this.secretAsk(s), by } } as Message);

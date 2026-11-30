@@ -124,7 +124,7 @@ export function AcceptCard() {
   }
 
   // as the window's card: "Accept HERD-4?" while it can be accepted, only its ref once settled; its name under it
-  const ref = t?.ref ?? task
+  const ref = t?.ref ?? task.slice(task.lastIndexOf(':') + 1)
   const settled = !!t && !ready
   const w = A.words(e) as { summary: string; details: string }
   // Escape over the proof (the viewer sits over this card) closes the proof, back to the card as it was

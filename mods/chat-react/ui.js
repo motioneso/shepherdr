@@ -71,6 +71,18 @@ export function link(id, label, onClick) {
     .child(label);
 }
 
+// A quiet pill toggle in a panel header (Artifacts' and Tasks' "All"): 24 tall, soft selected fill when on.
+export function pillToggle(id, label, on, onClick, { tip = null } = {}) {
+  const t = theme();
+  return h_flex().id(id).h(H.sm).px(8).flex_none().items_center().rounded(RADIUS.control).cursor_pointer()
+    .text_size(TEXT.label).font_medium()
+    .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted)
+    .hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
+    .when(Boolean(tip), (el) => el.tooltip(tip))
+    .on_click((e, cx) => { cx.stop_propagation(); onClick(e, cx); cx.notify(); })
+    .child(label);
+}
+
 // Switch ---------------------------------------------------------------------
 // On: the accent track, the knob at the right. 36 × 20.
 export function toggleSwitch(id, on, onToggle, { disabled = false } = {}) {

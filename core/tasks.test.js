@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
+import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -137,5 +137,49 @@ describe("shared task-status cases", () => {
     const t = (text) => ({ id: 1, state: "running", started: 0, question: { text, at: 1, turns: { t1: 3 } } });
     expect(place(list([t("Ship to prod?")]), t("Ship to prod?"), { live, now: NOW }).why).toBe("Ship to prod?");
     expect(place(list([t("")]), t(""), { live, now: NOW }).why).toBe(REASONS.flagged);
+  });
+});
+
+describe("Tasks All-spaces toggle and space scoping", () => {
+  const gen = { slug: "general", folder: "/work/general", machine: null, prefix: "GENE", tasks: [] };
+  const ranger = { slug: "ranger", folder: "/work/ranger", machine: null, prefix: "RANG", tasks: [] };
+  const rangerGame = { slug: "ranger-game", folder: "/projects/ranger-game", machine: null, prefix: "RG", tasks: [] };
+  const macGen = { slug: "general", folder: "/work/general", machine: "laptop", prefix: "GENE", tasks: [] };
+  const all = [gen, ranger, rangerGame, macGen];
+  const extras = { Ranger: ["/projects/ranger-game"] };
+
+  test("listKey distinguishes identical folder paths across machines", () => {
+    expect(listKey(gen)).toBe(":/work/general");
+    expect(listKey(macGen)).toBe("laptop:/work/general");
+  });
+
+  test("inSpace matches active folder, configured extraFolders, and same machine only", () => {
+    const activeGen = { name: "General", folder: "/work/general", machine: null };
+    const activeRanger = { name: "Ranger", folder: "/work/ranger", machine: null };
+    expect(inSpace(gen, activeGen, extras)).toBe(true);
+    expect(inSpace(macGen, activeGen, extras)).toBe(false);
+    expect(inSpace(ranger, activeGen, extras)).toBe(false);
+    expect(inSpace(ranger, activeRanger, extras)).toBe(true);
+    expect(inSpace(rangerGame, activeRanger, extras)).toBe(true);
+  });
+
+  test("scopeLists shows current space when All is off, all spaces when on, and narrows to picked spaces", () => {
+    const activeGen = { name: "General", folder: "/work/general", machine: null };
+    expect(scopeLists(all, { allSpaces: false, activeSpace: activeGen, extraFolders: extras })).toEqual([gen]);
+    expect(scopeLists(all, { allSpaces: true, activeSpace: activeGen, extraFolders: extras })).toEqual(all);
+    // Narrow to two picked spaces in All mode
+    const picked = new Set([listKey(ranger), listKey(macGen)]);
+    expect(scopeLists(all, { allSpaces: true, activeSpace: activeGen, extraFolders: extras, selectedSpaces: picked })).toEqual([ranger, macGen]);
+    // Stale selection (no matching list) falls back to all spaces rather than blanking the panel
+    expect(scopeLists(all, { allSpaces: true, activeSpace: activeGen, extraFolders: extras, selectedSpaces: new Set([":/gone"]) })).toEqual(all);
+    // Selected spaces are ignored while All is off
+    expect(scopeLists(all, { allSpaces: false, activeSpace: activeGen, extraFolders: extras, selectedSpaces: picked })).toEqual([gen]);
+  });
+
+  test("scopeLabel formats header subtitle cleanly for both modes", () => {
+    expect(scopeLabel({ allSpaces: false, activeSpaceName: "General" })).toBe("General");
+    expect(scopeLabel({ allSpaces: true, activeSpaceName: "General", selectedNames: [] })).toBe("All spaces");
+    expect(scopeLabel({ allSpaces: true, activeSpaceName: "General", selectedNames: ["Ranger"] })).toBe("Ranger");
+    expect(scopeLabel({ allSpaces: true, activeSpaceName: "General", selectedNames: ["General", "Ranger"] })).toBe("2 spaces");
   });
 });

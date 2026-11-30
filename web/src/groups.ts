@@ -86,8 +86,8 @@ export function saveShut(keys: string[]) {
 
 /** the ways a list's tasks can be grouped, by its level (0 more machines', 1 one machine's, 2 one space's) */
 export function groupChoices(level: number): GroupBy[] {
-  // 3.0's Group by: Status, Space, then Machine and Machine › Space while more than one machine has tasks
-  return level === 0 ? ['status', 'project', 'machine', 'machine-project'] : level === 1 ? ['status', 'project'] : ['status']
+  // 3.0's Group by: Status and Space in both modes, plus Machine and Machine › Space while more than one machine has tasks
+  return level === 0 ? ['status', 'project', 'machine', 'machine-project'] : ['status', 'project']
 }
 
 export function groupFor(groups: Groups, level: number): GroupBy {
@@ -124,8 +124,9 @@ export function groupTasks(places: Place[], machineList: Machine[], ts: Task[], 
   const top: TaskGroup[] = pinned.length ? [{ key: 'pinned', label: 'Pinned', tasks: pinned, names: namesFor(level) }] : []
   let rest = all.filter((t) => !t.pinned)
   const machineOf = new Map(places.map((p) => [p.id, p.machine]))
+  const taskMachine = (t: Task) => machineOf.get(t.place) ?? t.on
   const machines = machineList
-  const onMachine = (m: Machine) => rest.filter((t) => machineOf.get(t.place) === m.machine)
+  const onMachine = (m: Machine) => rest.filter((t) => taskMachine(t) === m.machine)
   // as 3.0's: a group shows only when it holds something (To do too)
   if (by === 'status') return [...top, ...GROUPS.map(([s, label]) => ({ key: s, label, tasks: rest.filter((t) => t.status === s), names: namesFor(level) })).filter((g) => g.tasks.length)]
   // 3.0: whatever the grouping, Needs you comes first (after Pinned), and its tasks aren't shown again below
@@ -134,7 +135,7 @@ export function groupTasks(places: Place[], machineList: Machine[], ts: Task[], 
   rest = rest.filter((t) => t.status !== 'need')
   if (by === 'machine' && level === 0) {
     // one on no machine in the list (none should be) still shows, last, as by status
-    const lost = rest.filter((t) => !machines.some((m) => m.machine === machineOf.get(t.place)))
+    const lost = rest.filter((t) => !machines.some((m) => m.machine === taskMachine(t)))
     return [
       ...top,
       ...machines.map((m) => ({ key: m.id, label: m.name, kind: 'machine' as const, tasks: onMachine(m), names: { machine: false, project: true } })).filter((g) => g.tasks.length),
@@ -145,7 +146,7 @@ export function groupTasks(places: Place[], machineList: Machine[], ts: Task[], 
     return [
       ...top,
       ...machines.flatMap((m) => projectGroups(places, machines, onMachine(m), 1).map((g) => ({ ...g, key: `${m.id}|${g.key}`, machine: { id: m.id, name: m.name } }))),
-      ...projectGroups(places, machines, rest.filter((t) => !machines.some((m) => m.machine === machineOf.get(t.place))), 1),
+      ...projectGroups(places, machines, rest.filter((t) => !machines.some((m) => m.machine === taskMachine(t))), 1),
     ]
   return [...top, ...projectGroups(places, machines, rest, level)]
 }
