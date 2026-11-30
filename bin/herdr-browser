@@ -65,7 +65,9 @@ if [ -z "$bin" ]; then
   done
 fi
 if [ -z "$bin" ]; then
-  echo "herdr-browser: agent-browser isn't installed here. Install it: npm i -g agent-browser@$PIN, then agent-browser install (Chrome)." >&2
+  more=", then agent-browser install (Chrome)"
+  [ -x "${HERDR_BROWSER_CHROME:-/opt/google/chrome/chrome}" ] && more=" (it uses the installed Google Chrome)"
+  echo "herdr-browser: agent-browser isn't installed here. Install it: npm i -g agent-browser@$PIN$more." >&2
   exit 127
 fi
 mkdir -p "$root" 2>/dev/null && chmod 700 "$root" 2>/dev/null
