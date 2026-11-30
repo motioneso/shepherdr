@@ -18,6 +18,37 @@ case "$1" in --version) echo "agent-browser {PIN}" ;; *) echo '{{"success":true,
 """
 
 
+ECHO = f"""#!/bin/sh
+case "$1" in --version) echo "agent-browser {PIN}" ;; *) printf 'chrome=%s\\n' "${{AGENT_BROWSER_EXECUTABLE_PATH-unset}}" ;; esac
+"""
+SYSTEM_CHROME = "/opt/google/chrome/chrome"
+
+
+class UsesTheSystemChrome(unittest.TestCase):
+    """agent-browser's own Chrome has no usable sandbox on Ubuntu 23.10+; the installed Google Chrome does."""
+
+    def run_with(self, **extra):
+        with tempfile.TemporaryDirectory() as d:
+            stub = os.path.join(d, "agent-browser")
+            with open(stub, "w") as f:
+                f.write(ECHO)
+            os.chmod(stub, 0o755)
+            env = {"HOME": d, "PATH": SHORT_PATH, "HERDR_BROWSER_BIN": stub, **extra}
+            r = subprocess.run([SCRIPT, "--own", "--task", "test#1", "get", "url"], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+
+    def test_default(self):
+        want = SYSTEM_CHROME if os.access(SYSTEM_CHROME, os.X_OK) else "unset"
+        self.assertEqual(self.run_with(), f"chrome={want}")
+
+    def test_switch_back_to_agent_browsers_own(self):
+        self.assertEqual(self.run_with(HERDR_BROWSER_CHROME="none"), "chrome=unset")
+
+    def test_a_chrome_set_for_agent_browser_wins(self):
+        self.assertEqual(self.run_with(AGENT_BROWSER_EXECUTABLE_PATH="/x/chrome"), "chrome=/x/chrome")
+
+
 class FindsAgentBrowser(unittest.TestCase):
     def run_in(self, home):
         env = {"HOME": home, "PATH": SHORT_PATH, "HERDR_BROWSER_BIN": ""}
