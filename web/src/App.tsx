@@ -351,7 +351,7 @@ function unreachable(p: Place, snap: Snapshot) {
 
 // as 3.0's message box: "Message SHEP-7" (an ended agent's box says so itself)
 function agentPlaceholder(t: Task, _finished: boolean | undefined) {
-  return `Message ${t.id}`
+  return `Message ${t.id.slice(t.id.lastIndexOf(':') + 1)}`
 }
 
 /** The right-hand column: a place's tasks or its artifacts, and the open task's agent chat pushed over them (pinned,

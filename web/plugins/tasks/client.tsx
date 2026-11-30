@@ -326,8 +326,8 @@ function spaceOptions(snap: Snapshot): SpaceOption[] {
 function autoInScope(snap: Snapshot, chips: string[], spaceKey: string, a: Automation) {
   if (!chips.length) return true
   const on = a.machine || snap.host
-  const p = snap.places.find((x) => x.id === spaceKey) ?? snap.places.find((x) => x.machine === on && x.name === a.listName)
-  return inList(snap, chips, p?.id ?? spaceKey, `list:${on}|${a.listName}`)
+  const p = snap.places.find((x) => x.id === spaceKey)
+  return inList(snap, chips, p?.id ?? '', `list:${on}|${a.listName}`)
 }
 
 /** Flatten snap.automations entries with their space key. */

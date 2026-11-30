@@ -123,7 +123,17 @@ describe("Compat cross-space task disambiguation", () => {
         },
       ],
     });
-    const chat = await compat.chat("p:sp-b", { conv: { items: [] } }, null);
+    const chat = await compat.chat("p:sp-b", {
+      conv: {
+        items: [
+          { id: "u1", kind: "user", at: 900, text: "Check #GENE-1 please" },
+        ],
+      },
+    }, null);
+    const userMsg = chat.messages.find((m: any) => m.id === "u1") as any;
+    expect(userMsg?.mentions).toEqual([
+      { task: "beta-general:GENE-1", ref: "GENE-1", title: "Beta task" },
+    ]);
     const askMsg = chat.messages.find((m: any) => m.id === "ask:ask-1") as any;
     expect(askMsg).toBeTruthy();
     expect(askMsg.question.by).toEqual({

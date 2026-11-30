@@ -9,7 +9,7 @@
 //   "spaces"  the filter row's Spaces picker (multi-select in All mode):
 //             props().items = [{ key, label, count }], props().selected = [key, ...].
 //             "__all__" clears the filter (closes menu); a space key toggles it in place
-//             via shared "tasks.spacereq" = { key, at } (key: null clears).
+//             via shared "tasks.spacereq" = { selected, at, seq } (empty array clears).
 //   "row"     a task row's right-click: Pin or Unpin (props().on) the task props().key, in shared
 //             "tasks.pinned" (mods/tasks keeps the same list). A To do task (props().place =
 //             { at, of }) also offers Move to top, up, down and bottom: a pick goes to the panel as
