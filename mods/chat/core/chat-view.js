@@ -318,6 +318,25 @@ export function localAddress(addr, { remotes = [], terminals = [], panes = [], o
   return panes.some((p) => p.pane === pane && p.mod === "chat") ? id : addr;
 }
 
+// A herdr.chat label as this window's pane id. A window that sees this computer as another machine
+// writes "<its name for us>/<pane>". Only a prefix in `self` (this computer's own names elsewhere)
+// is dropped; any other machine's, or a name this window has as a machine of its own, stays.
+export function localPane(label, self = [], remotes = []) {
+  const at = typeof label === "string" ? label.indexOf("/") : -1;
+  if (at < 0) return label;
+  const machine = label.slice(0, at);
+  return self.includes(machine) && !remotes.includes(machine) ? label.slice(at + 1) : label;
+}
+
+// This computer's names as other machines know it, from the text of ~/.herdr/shepherdr.json (a
+// pushed copy's "here") and of ~/.herdr/machine-hold.json (the machine the last tick ran as).
+export function selfNames(settingsText, holdText) {
+  const field = (text, key) => {
+    try { const v = JSON.parse(text ?? "")?.[key]; return typeof v === "string" && v && !v.includes("/") ? [v] : []; } catch { return []; }
+  };
+  return [...new Set([...field(settingsText, "here"), ...field(holdText, "machine")])];
+}
+
 // The notice for a chat whose agent hc get keeps failing on (its parsed --json output, or null,
 // and its stderr).
 export function lookupError(addr, out, stderr = "") {
