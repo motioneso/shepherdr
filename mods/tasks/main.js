@@ -695,7 +695,13 @@ export default class Tasks extends View {
 
   async complete(p, cx) {
     const machine = p.list.machine ?? null, ref = refOf(p.list, p.task);
-    try { await cli(machine, ["done", ref], p.list.folder); }
+    try {
+      await cli(machine, ["done", ref], p.list.folder);
+      // Show the row as Done now; the read below confirms it.
+      p.task.state = "done";
+      p.task.done_at = new Date().toISOString();
+      cx.notify();
+    }
     catch (e) { this.error = `Couldn't complete ${ref}: ${e?.message ?? e}`; cx.notify(); }
     await this.load(cx, machine);
   }
