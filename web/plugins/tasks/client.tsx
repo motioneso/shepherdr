@@ -75,6 +75,17 @@ import * as TK from '@core/tasks.js'
 import * as ND from '@core/needs.js'
 import { providerFor } from '@core/providers.js'
 
+// the provider logos (core/logos), drawn as a mask in the provider's colour; the hover names who it runs on
+const LOGOS = import.meta.glob('../../../core/logos/*.svg', { query: '?url', import: 'default', eager: true }) as Record<string, string>
+const logoUrl = (name: string) => LOGOS[`../../../core/logos/${name}.svg`]
+function ProviderLogo({ p }: { p: Provider }) {
+  const url = `url(${logoUrl(p.logo)})`
+  return (
+    <span title={`Runs on ${p.full}`} role="img" aria-label={p.full} className="block h-3 w-3 phone:h-3.5 phone:w-3.5"
+      style={{ backgroundColor: p.color, mask: `${url} center / contain no-repeat`, WebkitMask: `${url} center / contain no-repeat` }} />
+  )
+}
+
 // the window's words for a row (core/tasks.js, core/needs.js): every second line starts with a capital and is at most
 // 40 characters, cut at a word (the whole of it on hover); an automation's next run as "9:00", "Tue 9:00", "Nov 12 9:00"
 const capital = TK.capital as (s: string) => string
@@ -115,7 +126,7 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
   const menu = useRowMenu()
   const busy = useAccepting(t.id) || !!t.accepting
   // a working task's provider: its name under the task number, in its colour, and the dot's hover
-  const provider = t.status === 'work' && !t.archived ? providerFor(t.provider) : null
+  const provider = t.status === 'work' && !t.archived ? providerFor(t.provider, t.model) : null
   // as 3.0's row (mods/tasks row()): Accept, the compact one, on a Ready row's second line; "Accepting…" while its
   // accept runs
   const accept =
@@ -204,8 +215,8 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
           </span>
           {two ? (
             <span className="flex h-5 min-w-0 items-center gap-2 phone:h-7">
-              {/* a working row's provider name sits under its task number, in the provider's colour */}
-              {idCol ? <span style={idCol} className="shrink-0 truncate font-mono text-[0.75rem] phone:text-[0.8125rem]">{provider ? <span style={{ color: provider.color }} className="text-[0.6875rem] phone:text-[0.75rem]">{provider.name}</span> : null}</span> : null}
+              {/* a working row's provider logo sits under its task number, in the provider's colour */}
+              {idCol ? <span style={idCol} className="shrink-0 truncate font-mono text-[0.75rem] phone:text-[0.8125rem]">{provider ? <ProviderLogo p={provider} /> : null}</span> : null}
               {shown ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg2 phone:text-[0.8125rem]">{shown}</span> : null}
               {/* where it is takes the room the status line leaves; on a phone whole or not at all (it drops under the
                   line, out of sight: the empty first item keeps the line its height), never a cut "shep…" */}
@@ -403,8 +414,7 @@ function AutoRow({ a, where }: { a: Automation; where?: string }) {
 function TaskList(props: { placeId: string }) {
   const snap = useSnap()!
   // ids sit in a column as wide as the longest one anywhere here, so every title lines up (the window's idWidth)
-  // (a working task's provider name sits in the same column, so it counts too)
-  const idCh = Math.max(0, ...snap.tasks.map((t) => Math.max(refOf(t.id).length, t.status === 'work' && !t.archived ? (providerFor(t.provider)?.name.length ?? 0) : 0)))
+  const idCh = Math.max(0, ...snap.tasks.map((t) => refOf(t.id).length))
   return (
     <IdWidth.Provider value={idCh}>
       <TaskListBody {...props} />

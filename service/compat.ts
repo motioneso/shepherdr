@@ -357,6 +357,7 @@ export class Compat {
         ...(r.pinned ? { pinned: 1 } : {}),
         // the CLI its agent runs (claude, agy, codex, ...): a working row names it, in its colour
         ...(r.provider ? { provider: r.provider } : {}),
+        ...(r.model ? { model: r.model } : {}),
         ...(r.archived ? { archived: r.done_at ?? 1 } : {}),
         // what its agent last said, as the window's task header (mods/chat/panel.js reportLine): working, its words (a
         // provider retry's line first) and minutes left; needing you, frozen with the % it stopped at

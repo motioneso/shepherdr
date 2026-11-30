@@ -53,3 +53,15 @@ addons.js: chat pane-chat shepherdr-settings tabs-tasks
 live.js: chat coordinator jump menu-tasks new-menu-tasks newspace pane-chat shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
 core/bg-jobs.js: chat
 bridge-merge.js: tabs-tasks
+core/logos/antigravity.svg: tasks
+core/logos/claude.svg: tasks
+core/logos/codex.svg: tasks
+core/logos/deepseek.svg: tasks
+core/logos/gemini.svg: tasks
+core/logos/kimi.svg: tasks
+core/logos/mimo.svg: tasks
+core/logos/minimax.svg: tasks
+core/logos/muse.svg: tasks
+core/logos/opencode.svg: tasks
+core/logos/qwen.svg: tasks
+core/logos/zai.svg: tasks

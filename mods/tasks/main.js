@@ -294,8 +294,6 @@ export default class Tasks extends View {
     // Ids sit in a column as wide as the longest one anywhere here, so every title lines up.
     // Automations go by name, with no id (their own group).
     const ids = [...this.lists.flatMap((l) => l.tasks.map((x) => refOf(l, x))),
-      // a working task's provider name sits in this column too
-      ...placed.filter((p) => p.section === "working").map((p) => providerOf(p.task)?.name ?? ""),
       ...inbox.map((x) => x.ref ?? (x.terminal && this.taskRef(x.terminal)) ?? "")];
     this.idWidth = Math.ceil(Math.max(0, ...ids.map((x) => String(x).length)) * ID_CHAR) + 1;
     // In the sidebar's order: each list as its space, a list no space works in after its machine's
@@ -1034,9 +1032,10 @@ export default class Tasks extends View {
     const shown = said ? fit(said) : null;
     // The status line keeps its words: the folder takes only the room left after it (none on a
     // narrow panel), and the button never gives way. The button (20) overflows the 16 line evenly.
-    // A working row's provider name sits under its task number, in the provider's colour.
+    // A working row's provider logo sits under its task number, in the provider's colour; its name is the hover.
     const second = h_flex().h(16).gap(8).items_center().when(idCol && !provider, (el) => el.pl(this.idWidth + 8))
-      .when(idCol && Boolean(provider), (el) => el.child(div().flex_none().w(this.idWidth).truncate().font_family(ID_FONT).text_size(TEXT.id).text_color(provider.color).child(provider.name)))
+      .when(idCol && Boolean(provider), (el) => el.child(div().id(`${id}-logo`).flex_none().w(this.idWidth).h(16).flex().items_center().tooltip(`Runs on ${provider.full}`)
+        .child(svg(`mods/tasks/core/logos/${provider.logo}.svg`).size(12).flex_none().text_color(provider.color))))
       .when(Boolean(shown), (el) => el.child(div().id(`${id}-sub`).flex_shrink_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.muted)
         .when(shown !== said, (el) => el.tooltip(said)).child(shown)))
       .child(h_flex().flex_1().min_w(0).justify_end().when(Boolean(where), (el) => el.child(place())))
