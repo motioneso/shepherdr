@@ -211,12 +211,39 @@ export default class Tasks extends View {
   }
 
   // A task's agents now: live terminals labelled with its key, on the folder's machine.
+  // Indexed once per render in this.frame.liveByTask so All mode (1,000+ tasks across spaces)
+  // stays O(1) per task and never hits QuickJS's render budget ("interrupted").
   live(list, task) {
-    const key = `${list.slug}#${task.id}`;
     const m = list.machine ?? null;
-    const f = this.frame ?? {};
-    const shown = f.agents ??= new Map(agents().map((a) => [a.address, a]));
-    return (f.terminals ??= terminals()).filter((k) => k.state === "live" && k.labels?.["herdr.task"] === key && machineOf(k.address) === m)
+    const f = this.frame;
+    if (f) {
+      if (!f.liveByTask) {
+        const shown = (f.agents ??= new Map(agents().map((a) => [a.address, a])));
+        const paneByTerm = (f.paneByTerm ??= new Map(panes().filter((p) => p.terminal).map((p) => [p.terminal, p.pane])));
+        const byTask = new Map();
+        for (const k of (f.terminals ??= terminals())) {
+          const tk = k.labels?.["herdr.task"];
+          if (!tk || k.state !== "live" || k.program?.key === "shell" || k.program?.shell) continue;
+          const km = machineOf(k.address);
+          const a = shown.get(k.address);
+          const st = a?.status ?? (RANK[k.status] ? k.status : null);
+          const tab = k.labels?.["herdr.tab"];
+          const chat = k.labels?.["herdr.chat"];
+          const pane = paneByTerm.get(k.address) ?? (chat ? (km && !chat.includes("/") ? `${km}/${chat}` : paneOf(chat)) : null);
+          const entry = { address: k.address, status: st, program: a?.program ?? k.program, tab: tab && km ? `${km}/${tab}` : tab, pane,
+            role: k.labels?.["herdr.role"] ?? "worker", turn: k.turn, statusMs: k.status_ms };
+          const mk = `${km ?? ""}\0${tk}`;
+          let arr = byTask.get(mk);
+          if (!arr) { arr = []; byTask.set(mk, arr); }
+          arr.push(entry);
+        }
+        f.liveByTask = byTask;
+      }
+      return f.liveByTask.get(`${m ?? ""}\0${list.slug}#${task.id}`) ?? [];
+    }
+    const key = `${list.slug}#${task.id}`;
+    const shown = new Map(agents().map((a) => [a.address, a]));
+    return terminals().filter((k) => k.state === "live" && k.labels?.["herdr.task"] === key && machineOf(k.address) === m)
       .filter((k) => k.program?.key !== "shell" && !k.program?.shell)
       .map((k) => {
         // agents() knows when someone looked at a finished agent (done -> idle), as Herdr shows it.
@@ -226,7 +253,7 @@ export default class Tasks extends View {
         const tab = k.labels?.["herdr.tab"];
         // Where it shows: its own pane, else the chat pane it's parked behind (mods/chat).
         const chat = k.labels?.["herdr.chat"];
-        const pane = (f.panes ??= panes()).find((p) => p.terminal === k.address)?.pane ?? (chat ? (m && !chat.includes("/") ? `${m}/${chat}` : paneOf(chat)) : null);
+        const pane = panes().find((p) => p.terminal === k.address)?.pane ?? (chat ? (m && !chat.includes("/") ? `${m}/${chat}` : paneOf(chat)) : null);
         return { address: k.address, status: st, program: a?.program ?? k.program, tab: tab && m ? `${m}/${tab}` : tab, pane,
           role: k.labels?.["herdr.role"] ?? "worker", turn: k.turn, statusMs: k.status_ms };
       });
@@ -237,7 +264,8 @@ export default class Tasks extends View {
   place(list, task) {
     const st = task.state;
     const live = st === "running" || st === "ready" ? this.live(list, task) : [];
-    const loaded = machines().find((m) => (m.name ?? null) === (list.machine ?? null))?.layout !== "loading";
+    const ms = this.frame ? (this.frame.machines ??= machines()) : machines();
+    const loaded = ms.find((m) => (m.name ?? null) === (list.machine ?? null))?.layout !== "loading";
     return place(list, task, { live, loaded });
   }
 
@@ -289,7 +317,8 @@ export default class Tasks extends View {
     // spaces, by name.
     const activeSpace = spaces().find((s) => s.active) ?? null;
     const extraFolders = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
-    const allLists = [...this.lists].sort((a, b) => spaceOf(a).at - spaceOf(b).at || this.lists.indexOf(a) - this.lists.indexOf(b));
+    const listIdx = new Map(this.lists.map((l, i) => [l, i]));
+    const allLists = [...this.lists].sort((a, b) => spaceOf(a).at - spaceOf(b).at || listIdx.get(a) - listIdx.get(b));
     const modeLists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders });
     const activeSpaceKeys = this.allSpaces ? modeLists.filter((l) => this.spaceFilter.has(listKey(l))).map(listKey) : [];
     const lists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders, selectedSpaces: this.spaceFilter });
@@ -310,11 +339,19 @@ export default class Tasks extends View {
       activeSpaceName: activeSpace?.name ?? (modeLists[0] ? placeName(modeLists[0]) : ""),
       selectedNames: selectedSpaceNames,
     });
-    let placed = lists.flatMap((l) => l.tasks.map((task) => this.place(l, task)));
     // Archived tasks (herdr-task: Done ones archive themselves after a while) leave every list and
     // count: only the Archived view and a search show them, the latest archived first.
-    const archived = placed.filter((p) => this.shelved(p)).sort((a, b) => (b.task.archived ?? 0) - (a.task.archived ?? 0));
-    placed = placed.filter((p) => !archived.includes(p));
+    // Partition in one O(N) pass so All mode across 1,000+ tasks stays fast.
+    const archived = [];
+    let placed = [];
+    for (const l of lists) {
+      for (const task of l.tasks) {
+        const p = this.place(l, task);
+        if (this.shelved(p)) archived.push(p);
+        else placed.push(p);
+      }
+    }
+    archived.sort((a, b) => (b.task.archived ?? 0) - (a.task.archived ?? 0));
     // Needs you: asks, stuck agents, problems, failed automations (a task ready to merge is in Ready).
     // A layout with an Inbox panel (mods/inbox) shows these there, so Needs you stays empty.
     const needInScope = (x) => {
@@ -343,9 +380,10 @@ export default class Tasks extends View {
     const pinNeed = (x) => pinNamed.has(`${x.machine ?? ""}:${x.folder}:${x.ref}`) || Boolean(x.terminal && pinLive.has(x.terminal));
     // Ids sit in a column as wide as the longest one anywhere here, so every title lines up.
     // Automations go by name, with no id (their own group).
-    const ids = [...lists.flatMap((l) => l.tasks.map((x) => refOf(l, x))),
-      ...inbox.map((x) => x.ref ?? (x.terminal && this.taskRef(x.terminal)) ?? "")];
-    this.idWidth = Math.ceil(Math.max(0, ...ids.map((x) => String(x).length)) * ID_CHAR) + 1;
+    let maxIdLen = 0;
+    for (const l of lists) for (const x of l.tasks) { const n = String(refOf(l, x)).length; if (n > maxIdLen) maxIdLen = n; }
+    for (const x of inbox) { const n = String(x.ref ?? (x.terminal && this.taskRef(x.terminal)) ?? "").length; if (n > maxIdLen) maxIdLen = n; }
+    this.idWidth = Math.ceil(maxIdLen * ID_CHAR) + 1;
     // Group by (the ⋯ menu): by machine only while more than one machine has tasks; Machine › Space
     // is then by space.
     const multi = new Set(lists.filter((l) => l.tasks.length || l.automations?.length).map((l) => l.machine ?? "")).size > 1;
@@ -390,18 +428,36 @@ export default class Tasks extends View {
     // Rows sitting outside space-grouped headings (Pinned, Needs you, Automations, Archived) always
     // identify their space in All mode.
     const alwaysNames = this.allSpaces ? { machine: true, space: true } : this.names;
-    // A status's rows, made only when shown (by status, or its chip).
+    // A status's rows, built lazily (only the visible slice) so picking To do / Done in All mode
+    // with hundreds of tasks never exceeds QuickJS's render budget.
     const rowsOf = { needs: needRows, automations: autos.map(([l, a]) => this.autoRow(l, a, placed, t, alwaysNames)) };
-    const rowsFor = (s) => (rowsOf[s] ??= tasksOf[s].map((p) => this.row(p, t)));
     // Searching, every group shows whole and open (folded or not).
     const open = Boolean(q);
     const note = (text) => div().px(18).py(28).text_center().text_size(TEXT.label).text_color(t.dim).child(text);
     const body = [];
     if (this.archivedOpen) { this.names = { machine: true, space: true }; body.push(this.archivedView(found, q, t)); }
     else if (filter !== "all") {
-      const rows = rowsFor(filter);
+      const flatKey = `flat:${filter}`;
+      const showAllFlat = open || this.allDone.has(flatKey);
+      const raw = filter === "needs" || filter === "automations" ? rowsOf[filter] : tasksOf[filter];
+      const total = raw.length;
+      const cut = !showAllFlat && total > ROWS_SHOWN ? total - ROWS_SHOWN : 0;
+      const slice = cut ? raw.slice(0, ROWS_SHOWN) : raw;
+      const rows = filter === "needs" || filter === "automations" ? slice : slice.map((p) => this.row(p, t));
       const what = filter === "needs" ? "tasks that need you" : filter === "automations" ? "automations" : `${STATUS[filter]} tasks`;
-      body.push(rows.length ? v_flex().flex_none().gap(1).children(rows) : note(`No ${what} match “${q}”.`));
+      if (rows.length) {
+        body.push(v_flex().flex_none().gap(1).children(rows)
+          .when(cut > 0 || (!open && showAllFlat && total > ROWS_SHOWN), (el) => el.child(h_flex().id(`more-${flatKey}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+            .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => {
+              if (showAllFlat) this.allDone.delete(flatKey); else this.allDone.add(flatKey);
+              try { localStorage.setItem("alldone", JSON.stringify([...this.allDone])); } catch {}
+              cx.notify();
+            })
+            .child(showAllFlat ? "Show less" : `Show ${cut} more`))));
+      } else {
+        body.push(note(`No ${what} match “${q}”.`));
+      }
     }
     else {
       // Pinned first, whatever the grouping, in status order; every one shows (Done ones too).
@@ -759,9 +815,14 @@ export default class Tasks extends View {
   }
 
   // The Archived view: back to the tasks, its heading and count, then the archived tasks, the
-  // latest archived first (the search narrows them too).
+  // latest archived first (the search narrows them too). Capped at ROWS_SHOWN before "Show N more"
+  // so opening Archived in All mode (hundreds of tasks) stays within QuickJS's render budget.
   archivedView(ps, q, t) {
     const note = (text) => div().px(8).py(8).text_size(TEXT.label).text_color(t.dim).child(text);
+    const key = "flat:archived";
+    const showAll = Boolean(q) || this.allDone.has(key);
+    const cut = !showAll && ps.length > ROWS_SHOWN ? ps.length - ROWS_SHOWN : 0;
+    const shown = cut ? ps.slice(0, ROWS_SHOWN) : ps;
     return v_flex().flex_none().gap(1)
       .child(h_flex().h(30).pl(2).pr(8).gap(6).items_center().text_size(TEXT.label)
         .child(h_flex().id("task-archived-back").size(H.sm).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
@@ -770,7 +831,15 @@ export default class Tasks extends View {
           .child(svg("mods/workspace-chrome/chevron-left.svg").size(14).flex_none()))
         .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.dim).child("Archived"))
         .child(div().flex_none().text_color(t.dim).child(ps.length ? String(ps.length) : "")))
-      .children(ps.map((p) => this.row(p, t)))
+      .children(shown.map((p) => this.row(p, t)))
+      .when(cut > 0 || (!q && showAll && ps.length > ROWS_SHOWN), (el) => el.child(h_flex().id(`more-${key}`).h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+        .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => {
+          if (showAll) this.allDone.delete(key); else this.allDone.add(key);
+          try { localStorage.setItem("alldone", JSON.stringify([...this.allDone])); } catch {}
+          cx.notify();
+        })
+        .child(showAll ? "Show less" : `Show ${cut} more`)))
       .when(!ps.length, (el) => el.child(note(q ? `No archived tasks match “${q}”.` : "No archived tasks. Done tasks come here on their own.")))
       .child(note("Archived tasks keep their chat and summary. Search finds them too."));
   }
@@ -1000,7 +1069,8 @@ export default class Tasks extends View {
   // alone too); else its last agent's conversation, read from that agent's own log, with Resume
   // (mods/chat); a task that never started says why it waits. Nowhere in a layout without the view.
   target(p) {
-    if (!threads()) return null;
+    const has = this.frame ? (this.frame.threads ??= threads()) : threads();
+    if (!has) return null;
     const { list, task } = p;
     const m = list.machine ?? null;
     const key = { machine: m, folder: list.folder, slug: list.slug, id: task.id };
