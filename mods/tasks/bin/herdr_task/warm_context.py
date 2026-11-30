@@ -12,7 +12,7 @@ import time
 from .base import Fail, hc_json, HOME, now, STORE
 from .agents import (
     agent_running, bg_hides, detail, from_person, held_ask, last_words, live_agents,
-    log_tail, own_line, status_word,
+    log_tail, own_line, status_word, turn_began,
 )
 from .launch import closing_line, settings_block, where_line
 from .news import news_read, news_send, READ, typing
@@ -410,7 +410,7 @@ def _task_context_footer(folder, task_id, addr):
         return ""
 
 
-def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
+def _clear_and_arm_handoff(addr, warm_path, k, task_footer="", expected_old_sid=None):
     """Write hc-<addr>.md (worker's warm handoff + task commands/settings footer), arm the .warm
     marker for session-note.sh, send /clear, and wait until a NEW session id is observed.
     Returns (cleared: bool, final_k: dict, new_sid: str | None, new_log: str | None)."""
@@ -432,7 +432,13 @@ def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
 
     old_turn = k.get("turn") or 0
     pid = (k.get("foreground") or {}).get("pid")
-    old_sid = session_of(pid)[0] if pid else None
+    old_sid = (session_of(pid)[0] if pid else None) or expected_old_sid
+    if not old_sid:
+        try:
+            os.remove(marker)
+        except OSError:
+            pass
+        return False, k, None, None
     if not news_send(addr, "/clear", check=False):
         try:
             os.remove(marker)
@@ -477,6 +483,7 @@ def _clear_and_arm_handoff(addr, warm_path, k, task_footer=""):
 
 def _update_task_after_handoff(folder, task_id, addr, sid, warm_path, ctx_before, cleared,
                                final_k, cleared_sid=None, cleared_log=None, prev_waits=None,
+                               prev_turn_began=None, pre_api_ts=None,
                                failed=False, interrupted=False):
     """Clear warm_handoff_pending on the task store, record warm_handoff when written, sync
     t['agents'] to the cleared session/log, and bump turn guards (unless interrupted)."""
@@ -498,11 +505,14 @@ def _update_task_after_handoff(folder, task_id, addr, sid, warm_path, ctx_before
                     "cleared_session": cleared_sid if cleared else None,
                     "address": addr,
                     "at": now(),
+                    "pre_api_ts": pre_api_ts,
                     "context_tokens": ctx_before,
                     "cleared": bool(cleared),
                 }
                 if prev_waits:
                     wh["prev_waits"] = prev_waits
+                if prev_turn_began:
+                    wh["prev_turn_began"] = prev_turn_began
                 t["warm_handoff"] = wh
             if cleared and cleared_sid:
                 for a in reversed(t.get("agents") or []):
@@ -608,7 +618,9 @@ def finalize_pending(state, report, now_ms=None):
                         final_k = k_now or k
                     elif k_now and k_now.get("state") == "live" and agent_running(k_now):
                         footer = _task_context_footer(item.get("task_folder"), item.get("task_id"), addr)
-                        cleared, final_k, cleared_sid, cleared_log = _clear_and_arm_handoff(addr, warm_path, k_now, footer)
+                        cleared, final_k, cleared_sid, cleared_log = _clear_and_arm_handoff(
+                            addr, warm_path, k_now, footer, expected_old_sid=item.get("session"),
+                        )
                 if interrupted_late:
                     if warm_path and os.path.isfile(warm_path):
                         try:
@@ -634,7 +646,8 @@ def finalize_pending(state, report, now_ms=None):
                         item.get("task_folder"), item.get("task_id"), addr,
                         item.get("session"), warm_path, item.get("context_before"),
                         cleared, final_k, cleared_sid=cleared_sid, cleared_log=cleared_log,
-                        prev_waits=item.get("prev_waits"), failed=not wrote_ok,
+                        prev_waits=item.get("prev_waits"), prev_turn_began=item.get("prev_turn_began"),
+                        pre_api_ts=item.get("pre_api_ts"), failed=not wrote_ok,
                     )
                     report.setdefault("warm_handoffs_done", []).append({
                         "address": addr, "task": item.get("task"), "wrote": wrote_ok, "cleared": cleared,
@@ -747,6 +760,9 @@ def ping_coordinators(cfg, state, report, now_ms=None, only_addrs=None,
         if now_ms - (sess.get("last_ping_sent") or 0) < cooldown_ms:
             continue
         if typing(addr, k):
+            continue
+        k = hc_json("get", addr)
+        if not k or k.get("state") != "live" or not agent_running(k) or status_word(k) in ("working", "blocked"):
             continue
 
         if news_send(addr, PING_MSG, check=False):
@@ -867,11 +883,15 @@ def handoff_tasks(cfg, state, report, now_ms=None, only_addrs=None, only_folder=
                 continue
             if typing(addr, k):
                 continue
+            k = hc_json("get", addr)
+            if not k or k.get("state") != "live" or not agent_running(k) or status_word(k) in ("working", "blocked"):
+                continue
 
             cdir = checkpoints_dir()
             os.makedirs(cdir, exist_ok=True)
             warm_path = os.path.join(cdir, f"warm-{sid}.md")
             prev_waits = (own_line(t) or last_words(t)) if t.get("state") == "running" else None
+            prev_turn_began = turn_began(t) if t.get("state") == "running" else None
 
             # Phase 2: short locked write to commit warm_handoff_pending BEFORE waking the agent
             stamped = False
@@ -924,6 +944,7 @@ def handoff_tasks(cfg, state, report, now_ms=None, only_addrs=None, only_folder=
                 "context_before": stats["context_tokens"],
                 "handoff_path": warm_path,
                 "prev_waits": prev_waits,
+                "prev_turn_began": prev_turn_began,
             })
             report.setdefault("warm_handoffs", []).append({
                 "address": addr, "task": task_ref, "idle_min": round(idle_sec / 60.0, 1),

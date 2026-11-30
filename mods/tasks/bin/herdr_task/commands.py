@@ -794,8 +794,8 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
         if has_warm and prev.get("session") == wh.get("session"):
             p_log = prev.get("log") or find_session_log(prev.get("session"))
             p_st = transcript_stats(p_log) if p_log else None
-            wh_at_s = (wh.get("at") or 0) / 1000.0
-            if p_st and p_st.get("last_real_api_ts") and wh_at_s and p_st["last_real_api_ts"] > wh_at_s:
+            cutoff_s = wh.get("pre_api_ts") or ((wh.get("at") or 0) / 1000.0)
+            if p_st and p_st.get("last_real_api_ts") and cutoff_s and p_st["last_real_api_ts"] > cutoff_s:
                 has_warm = False  # old session woke and ran real work after the warm handoff
     res = None if has_warm else (resume_argv(argv, prev["session"]) if same and prev.get("session") else None)
     if res:

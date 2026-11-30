@@ -595,6 +595,29 @@ class WarmContextTests(unittest.TestCase):
             wc.ping_coordinators(wc.warm_settings(), st_keep, {}, now_ms=int(datetime.datetime(2026, 11, 30, 12, 0).timestamp() * 1000))
             self.assertIn("t1", st_keep["sessions"])
 
+        # 5) Round 3: stale earlier-turn progress is NOT resurrected after /clear (prev_turn_began)
+        task_stale_prog = {
+            "id": 3, "state": "running",
+            "progress": {"text": "Old stale status from turn 1", "set": int((t0 - 100) * 1000)},
+            "warm_handoff": {"path": "/tmp/w.md", "session": "sid-old", "cleared_session": "sid-new",
+                             "prev_waits": "Need approval?", "prev_turn_began": int(t0 * 1000)},
+            "agents": [{"address": "t1", "agent": "claude", "session": "sid-new", "log": None}],
+        }
+        self.assertEqual(agents.turn_began(task_stale_prog), int(t0 * 1000))
+        self.assertIsNone(agents.own_line(task_stale_prog))
+        self.assertEqual(agents.last_words(task_stale_prog), "Need approval?")
+
+        # 6) Round 3: _clear_and_arm_handoff uses expected_old_sid when session_of returns None transiently
+        k_same = {"address": "t7w", "state": "live", "turn": 3, "status": {"app": "claude-code", "state": "done"}, "foreground": {"pid": 1}}
+        with mock.patch.object(wc, "news_send", return_value=True), \
+             mock.patch.object(wc, "hc_json", return_value=k_same), \
+             mock.patch.object(wc, "session_of", side_effect=[(None, None), ("sid-old2", "/tmp/x.jsonl")]), \
+             mock.patch.object(wc.time, "sleep"), \
+             mock.patch.object(wc.time, "time", side_effect=[0.0, 1.0, 20.0]):
+            ok, _, new_sid, _ = wc._clear_and_arm_handoff("t7w", warm_path, k_same, expected_old_sid="sid-old2")
+            self.assertFalse(ok)
+            self.assertIsNone(new_sid)
+
 
 if __name__ == "__main__":
     unittest.main()

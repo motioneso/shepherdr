@@ -364,6 +364,12 @@ def turn_began(task, address=None):
                 return int(datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
             except ValueError:
                 return None
+    wh = task.get("warm_handoff") or {}
+    if wh.get("prev_turn_began") and wh.get("cleared_session"):
+        agents_list = task.get("agents") or []
+        cand = [x for x in agents_list if address is None or x.get("address") == address]
+        if cand and cand[-1].get("session") == wh.get("cleared_session"):
+            return wh["prev_turn_began"]
     return None
 
 
