@@ -298,5 +298,23 @@ class Repo(unittest.TestCase):
                 self.assertFalse(bad, f"{os.path.relpath(path, ROOT)}:{note.lineno}: X | Y annotation needs "
                                       "from __future__ import annotations on Python 3.9")
 
+    def test_desktop_sends_go_through_person_send(self):
+        # Desktop chat, secrets and inbox never invoke hc(["send", ...]) directly: inherited
+        # HC_TERMINAL_ID (or ppid across machines) would tag the person's text as another agent.
+        for rel in (("mods", "chat", "main.js"), ("lib", "secrets.js"), ("ben", "mods", "inbox", "main.js")):
+            text = open(J(*rel), encoding="utf-8").read()
+            self.assertNotIn('hc(["send"', text, f"{os.path.join(*rel)} still calls hc(['send', ...]) directly")
+        self.assertEqual(
+            open(J("core", "person-send.js"), encoding="utf-8").read(),
+            open(J("ben", "mods", "inbox", "person-send.js"), encoding="utf-8").read(),
+            "ben/mods/inbox/person-send.js drifted from core/person-send.js",
+        )
+        guard = open(J("guard", "herdr-app"), encoding="utf-8").read()
+        self.assertIn("unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_CORE_ID", guard)
+        ps = open(J("core", "person-send.js"), encoding="utf-8").read()
+        m = re.search(r"export const SEND_SCRIPT = String\.raw`([\s\S]*?)`;", ps)
+        self.assertIsNotNone(m, "SEND_SCRIPT missing in core/person-send.js")
+        ast.parse(m.group(1), "core/person-send.js:SEND_SCRIPT", feature_version=(3, 9))
+
 if __name__ == "__main__":
     unittest.main()

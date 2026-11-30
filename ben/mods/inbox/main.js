@@ -5,8 +5,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { spaces, agents, exec, hc, theme, shared, setShared } from "herdr";
+import { spaces, agents, exec, theme, shared, setShared } from "herdr";
 import { button, plainError, TEXT, RADIUS } from "./ui.js";
+import { sendAsPerson } from "./person-send.js";
 import { openCards, doneCards, badgeCount, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
@@ -95,12 +96,12 @@ export default class Inbox extends View {
       const line = replyLine(card, text);
       let sentTo = null;
       try {
-        if (addr && (await hc(["send", addr, line])).code === 0) sentTo = addr;
+        if (addr && (await sendAsPerson(exec, addr, line)).code === 0) sentTo = addr;
       } catch {}
       if (!sentTo) {
         const alt = fallbackTarget(agents(), card.machine, card);
         try {
-          if (alt && (await hc(["send", alt, line])).code === 0) sentTo = alt;
+          if (alt && (await sendAsPerson(exec, alt, line)).code === 0) sentTo = alt;
         } catch {}
       }
       if (!sentTo) {

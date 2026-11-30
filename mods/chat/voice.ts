@@ -21,6 +21,8 @@ import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, mkdirSync, 
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { API, agentSpec, opening, replyLine, statusLine, envLines, apiError } from "./core/voice.js";
+import { sendAsPerson } from "./core/person-send.js";
+import { refusal } from "./core/send.js";
 
 const [dir, addr, name] = process.argv.slice(2);
 if (!dir || !addr) { console.error("usage: bun voice.ts <call folder> <agent address> <agent name>"); process.exit(2); }
@@ -171,12 +173,14 @@ async function startMic() {
 // ---- the chat -----------------------------------------------------------------------------
 
 async function sendToAgent(text: string) {
-  const env = { ...process.env };
-  // Sent as the person's own message, not tagged as from another terminal.
-  delete env.HC_TERMINAL_ID; delete env.HC_TERMINAL_SOCKET; delete env.HC_SCOPE;
-  const p = Bun.spawn(["hc", "send", addr, text], { env, stdout: "pipe", stderr: "pipe" });
-  const code = await p.exited;
-  if (code !== 0) throw new Error((await new Response(p.stderr).text()).trim() || "It didn't go through.");
+  // Sent as the person's own message (no caller), locally and across machines.
+  const runExec = async (cmd: string, args: string[]) => {
+    const p = Bun.spawn([cmd, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    return { code: await p.exited, stdout, stderr };
+  };
+  const r = await sendAsPerson(runExec, addr, text);
+  if (r.code !== 0) throw new Error(refusal(r).message);
   return "Sent to the coding agent.";
 }
 

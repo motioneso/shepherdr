@@ -367,11 +367,48 @@ async function workerState() {
   const g = json((await run("hc", ["get", worker, "--json"])).stdout);
   return g ? { working: g.status?.state === "working", claude: g.status?.app === "claude-code" || g.labels?.["herdr.agent"] === "claude" } : null;
 }
+function sendAsPerson(target, text) {
+  return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.HC_TERMINAL_ID; delete env.HC_TERMINAL_SOCKET; delete env.HC_SCOPE; delete env.HC_CORE_ID;
+    const p = spawn(process.env.SHEPHERDR_HC || "hc", ["connect"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    let buf = "", done = false;
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { p.stdin.end(); } catch {}
+      try { p.kill(); } catch {}
+      resolve({ code });
+    };
+    const timer = setTimeout(() => finish(1), 30000);
+    p.on("error", () => finish(1));
+    p.on("close", () => finish(1));
+    p.stdout.on("data", (chunk) => {
+      buf += String(chunk);
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        let msg;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg.id === 1) {
+          if (msg.error) return finish(1);
+          p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "terminal.send", params: { terminal: target, text } }) + "\n");
+        } else if (msg.id === 2) {
+          return finish(msg.error ? 1 : 0);
+        }
+      }
+    });
+    p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "hello", params: { generation: 1 } }) + "\n");
+  });
+}
 function tell(text, onlyIfWorking) {
   telling = telling.then(async () => {
     const ws = await workerState();
     if (!ws || (onlyIfWorking && !ws.working)) return false;
-    const r = await run("hc", ["send", worker, text]);
+    const r = await sendAsPerson(worker, text);
     if (r.code !== 0) return false;
     // Mid-turn, Claude Code's "send now" so it takes the words at once.
     if (ws.claude && ws.working) {

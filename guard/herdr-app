@@ -31,4 +31,5 @@ if [ -n "$why" ]; then
   echo "herdr-app: refusing to open a window: $why. A window with another home or core session can overwrite every machine's spaces. Open it with the real environment." >&2
   exit 1
 fi
+unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_CORE_ID
 exec "$REAL"
