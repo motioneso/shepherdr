@@ -491,7 +491,9 @@ const server = Bun.serve<{ who: string }>({
         try {
           const card = body.card && typeof body.card.chat === "string" ? { address: compat.addrOf(body.card.chat) ?? "" } : undefined;
           if (card && !card.address) throw new Error("That agent isn't here any more.");
-          await secrets.keep(body.level, body.name, typeof body.value === "string" ? body.value : null, card);
+          // only an explicit null declines or removes; a missing or odd value is a failed request, never a "declined"
+          if (body.value !== null && typeof body.value !== "string") throw new Error("No value came with that. Nothing was kept.");
+          await secrets.keep(body.level, body.name, body.value, card);
           await refreshSecrets();
           return json({ ok: true });
         } catch (err) { return new Response((err as Error).message, { status: 400 }); }
