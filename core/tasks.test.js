@@ -58,6 +58,9 @@ test("why a queued task waits", () => {
   expect(queueReason(l, { id: 4, state: "queued", held: "vm-a's memory is 92% full" }, 0)).toBe("Waits: vm-a's memory is 92% full");
   expect(queueReason(l, { id: 4, state: "queued" }, 0)).toBe("Starts soon");
   expect(queueReason(l, { id: 4, state: "running", restart_paused: "r1" }, 0)).toBe("Paused for a box restart");
+  // Pre-indexed _byId avoids rebuilding Map(list.tasks) per queued row
+  const indexed = { ...l, _byId: new Map(l.tasks.map((x) => [x.id, x])) };
+  expect(queueReason(indexed, l.tasks[1], 1)).toBe("after X-1");
 });
 
 test("what the agent last said, with minutes from its very first estimate", () => {
