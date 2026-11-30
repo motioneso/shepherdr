@@ -224,6 +224,34 @@ class Call(unittest.TestCase):
                     deploy.call(None, {"op": "look", "layouts": []})
 
 
+class Card(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="shepherdr-deploy-card-")
+        self.p = [mock.patch.object(deploy, "CONF", self.dir), mock.patch.object(deploy, "say", lambda *a: None)]
+        for p in self.p:
+            p.start()
+
+    def tearDown(self):
+        for p in self.p:
+            p.stop()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_a_problem_goes_to_the_coordinator_once_and_never_the_inbox(self):
+        calls = []
+        done = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        with mock.patch.object(deploy.subprocess, "run", lambda args, **k: calls.append(args) or done):
+            st = {}
+            deploy.card(st, "x", "Title", "body")
+            deploy.card(st, "x", "Title", "body")
+        self.assertEqual(calls, [["hc", "send", "t29h", "Shepherdr deploy: Title\nbody"]])
+
+    def test_an_unreachable_coordinator_is_logged_not_raised(self):
+        def gone(*a, **k):
+            raise FileNotFoundError("hc")
+        with mock.patch.object(deploy.subprocess, "run", gone):
+            deploy.card({}, "x", "Title", "body")
+
+
 class Drift(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="shepherdr-deploy-home-")

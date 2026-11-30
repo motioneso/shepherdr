@@ -13,7 +13,8 @@ Config ~/.config/shepherdr-deploy/devices.json:
 State ~/.config/shepherdr-deploy/state.json. Each commit is exported (git archive, web app built) to
 ~/.local/share/shepherdr-src/<commit>/ and sent there on each device as one tar in one ssh call, then
 installed with bin/ben-install --replace-changed. Layouts changed by the app on any machine are
-committed back first. Problems go to the Inbox.
+committed back first. Problems go to the coordinator's terminal (devices.json "notify", default t29h)
+and the log, never to Ben's Inbox.
 
 The deployer itself runs from the last deployed commit (~/.local/bin/shepherdr-deploy links to
 ~/.local/share/shepherdr-src/current/). A commit that breaks it: run the checkout's copy by hand.
@@ -170,14 +171,24 @@ def tip(c):
     return git(c["repo"], "rev-parse", f"refs/heads/{c['branch']}")
 
 
+NOTIFY = "t29h"  # the general coordinator's terminal
+
+
 def card(st, key, title, body):
-    """One Inbox card per problem (key), until it clears."""
+    """One message per problem (key), until it clears: to the coordinator by hc send, else the log only."""
     if st.setdefault("cards", {}).get(key) == body:
         return
     st["cards"][key] = body
     say(f"card: {title}\n{body}")
-    subprocess.run(["herdr-inbox", "post", "--kind", "answer", "--title", title, "--body", body],
-                   capture_output=True, stdin=subprocess.DEVNULL)
+    to = (load(os.path.join(CONF, "devices.json"), None) or {}).get("notify", NOTIFY)
+    try:
+        p = subprocess.run(["hc", "send", to, f"Shepherdr deploy: {title}\n{body}"],
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        ok = p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        say(f"couldn't reach {to}; this problem is in the log only")
 
 
 def clear(st, key):
