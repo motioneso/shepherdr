@@ -9,7 +9,7 @@ import { useMotion } from './motion.ts'
 import { useStore } from './kernel.ts'
 
 /** a provider as core/providers.js gives it */
-export type Provider = { key: string; name: string; full: string; color: string }
+export type Provider = { key: string; name: string; full: string; color: string; logo: string }
 
 export {
   AdjustmentsHorizontalIcon as ModeIcon,

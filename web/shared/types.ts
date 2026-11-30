@@ -320,6 +320,8 @@ export interface Task {
   plan?: string[]
   /** the CLI its latest agent runs (claude, agy, codex, opencode, muse): a working row names it, in its colour (core/providers.js) */
   provider?: string
+  /** the model its latest agent runs, when known: an OpenCode row shows its maker's logo (core/providers.js makerOf) */
+  model?: string
   /** none until the task's agent starts */
   agent?: TaskAgent
   desc?: string

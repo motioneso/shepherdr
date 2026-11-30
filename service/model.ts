@@ -16,6 +16,7 @@ const { spacesFromDoc, sidebarOf, assistantOf, isUnread } = S as any;
 import * as N from "../core/notify.js";
 const { spaceLevel } = N as any;
 import * as AP from "../core/autopilot.js";
+import { modelOf as providerModel } from "../core/providers.js";
 const { everywhereOf, pilotFor, STARTER } = AP as any;
 
 const SHARED = join(HOME, ".config", "herdr-app", "shared.json");
@@ -208,7 +209,7 @@ export class Model {
         started: task.started ?? null, ready_at: task.ready_at ?? null, done_at: task.done_at ?? null,
         summary: task.summary ?? null, pr: task.pr ?? null, prompt: String(task.prompt ?? "").slice(0, 500), why: p.why ?? null,
         worktree: task.worktree ?? list.folder, base: task.base ?? null, start: task.start ?? null, branch: task.branch ?? null,
-        provider: last?.agent ?? null,
+        provider: last?.agent ?? null, model: providerModel(task),
         lastLog: !worker && last?.log ? { path: last.log, kind: last.agent ?? "claude" } : null,
       };
     }));
