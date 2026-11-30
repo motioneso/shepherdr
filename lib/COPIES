@@ -57,7 +57,6 @@ core/logos/antigravity.svg: tasks
 core/logos/claude.svg: tasks
 core/logos/codex.svg: tasks
 core/logos/deepseek.svg: tasks
-core/logos/gemini.svg: tasks
 core/logos/kimi.svg: tasks
 core/logos/mimo.svg: tasks
 core/logos/minimax.svg: tasks

@@ -25,11 +25,10 @@ when the task itself names one.
 | opencode.svg | opencode, fallback | CodexBar `ProviderIcon-opencode.svg` | MIT, Peter Steinberger |
 | deepseek.svg | DeepSeek models | CodexBar `ProviderIcon-deepseek.svg` | MIT, Peter Steinberger |
 | zai.svg | GLM / Zhipu models | CodexBar `ProviderIcon-zai.svg` | MIT, Peter Steinberger |
-| kimi.svg | Kimi / Moonshot models | CodexBar `ProviderIcon-kimi.svg` | MIT, Peter Steinberger |
-| minimax.svg | MiniMax models | CodexBar `ProviderIcon-minimax.svg` | MIT, Peter Steinberger |
+| kimi.svg | Kimi / Moonshot models | lobe-icons Kimi (matches the Qwen source) | MIT |
+| minimax.svg | MiniMax models | lobe-icons MiniMax (matches the Qwen source) | MIT |
 | mimo.svg | MiMo models | CodexBar `ProviderIcon-mimo.svg` | MIT, Peter Steinberger |
 | qwen.svg | Qwen models | lobe-icons `packages/static-svg/icons/qwen.svg` | MIT, LobeHub |
-| gemini.svg | not used yet | CodexBar `ProviderIcon-gemini.svg` | MIT, Peter Steinberger |
 
 CodexBar files were read from `/Applications/CodexBar.app/Contents/Resources/` on abl10 (read only; v0.85.0), and its
 licence is github.com/steipete/CodexBar `LICENSE`. CodexBar's own Qwen icon (`ProviderIcon-qwencloud.svg`) is not

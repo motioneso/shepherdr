@@ -17,7 +17,7 @@ export const PROVIDERS = {
 // OpenCode row), so Claude, OpenAI and Gemini ids fall back to OpenCode's own logo.
 export const MAKERS = [
   { re: /deepseek/i, name: "DeepSeek", logo: "deepseek", color: "#4d6bfe" },
-  { re: /glm|zhipu|z-?ai/i, name: "GLM (Zhipu)", logo: "zai", color: "#e85a6a" },
+  { re: /glm|zhipu|(^|[/-])z-?ai/i, name: "GLM (Zhipu)", logo: "zai", color: "#e85a6a" },
   { re: /kimi|moonshot/i, name: "Kimi (Moonshot)", logo: "kimi", color: "#fe603c" },
   { re: /qwen/i, name: "Qwen", logo: "qwen", color: "#615ced" },
   { re: /minimax|abab/i, name: "MiniMax", logo: "minimax", color: "#fe603c" },
