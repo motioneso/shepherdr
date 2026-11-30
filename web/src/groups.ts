@@ -86,8 +86,8 @@ export function saveShut(keys: string[]) {
 
 /** the ways a list's tasks can be grouped, by its level (0 more machines', 1 one machine's, 2 one space's) */
 export function groupChoices(level: number): GroupBy[] {
-  // 3.0's Group by: Status, Space, then Machine and Machine › Space while more than one machine has tasks
-  return level === 0 ? ['status', 'project', 'machine', 'machine-project'] : level === 1 ? ['status', 'project'] : ['status']
+  // 3.0's Group by: Status and Space in both modes, plus Machine and Machine › Space while more than one machine has tasks
+  return level === 0 ? ['status', 'project', 'machine', 'machine-project'] : ['status', 'project']
 }
 
 export function groupFor(groups: Groups, level: number): GroupBy {

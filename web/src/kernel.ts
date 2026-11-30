@@ -260,6 +260,10 @@ export interface UI {
   /** the Tasks panel's status filter, as 3.0's chips: all, needs, working, merging, ready, queued, todo, done or
    *  automations; kept on this device */
   taskFilter: string
+  /** the Tasks panel's header "All" toggle: off = current space only (default), on = every space; kept on this device */
+  tasksAll: boolean
+  /** in All mode, optional subset of space/list keys picked in the Spaces filter; kept on this device */
+  tasksSpaces: string[]
   /** what each list is filtered by, while typed: "place|tasks", "place|artifacts" (*pinned for the pinned chips) */
   filter: Record<string, string>
   /** message id with the reaction bar open */
@@ -325,6 +329,36 @@ function loadTaskFilter(): string {
 export function setTaskFilter(f: string) {
   try { localStorage.setItem(TASK_FILTER, f) } catch { /* private window: All statuses next time */ }
   setUI({ taskFilter: f, cur: 0 })
+}
+
+const TASKS_ALL = 'shepherdr.tasksAllSpaces'
+const TASKS_SPACES = 'shepherdr.tasksSpaces'
+function loadTasksAll(): boolean {
+  try { return localStorage.getItem(TASKS_ALL) === '1' } catch { return false }
+}
+function loadTasksSpaces(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(TASKS_SPACES) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string') : []
+  } catch {
+    return []
+  }
+}
+/** toggle the Tasks panel's All spaces mode, remembered on this device (off = current space only) */
+export function setTasksAll(on: boolean) {
+  try { localStorage.setItem(TASKS_ALL, on ? '1' : '0') } catch { /* private window */ }
+  setUI({ tasksAll: on, cur: 0, archived: null })
+}
+/** set the Tasks panel's by-space filter (used in All mode), remembered on this device */
+export function setTasksSpaces(spaces: string[]) {
+  const next = [...new Set(spaces)]
+  try { localStorage.setItem(TASKS_SPACES, JSON.stringify(next)) } catch { /* private window */ }
+  setUI({ tasksSpaces: next, cur: 0, archived: null })
+}
+/** toggle one space in the Tasks panel's by-space filter (All mode) */
+export function toggleTasksSpace(key: string) {
+  const cur = state.ui.tasksSpaces
+  setTasksSpaces(cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key])
 }
 
 function deviceFor(w: number): Device {
@@ -429,6 +463,8 @@ let state: State = {
     shut: loadShut(),
     archived: null,
     taskFilter: loadTaskFilter(),
+    tasksAll: loadTasksAll(),
+    tasksSpaces: loadTasksSpaces(),
     filter: {},
     pick: null,
     pickChat: null,
@@ -665,7 +701,7 @@ function forgetJump() {
 }
 if (state.ui.jump) forgetJump()
 
-addEventListener('popstate', (e) => {
+function onPopState(e: Event) {
   const st = (e as PopStateEvent).state as Entry | null
   if (backing) {
     // the step back the app asked for: the screen already shows it, and what changed meanwhile goes in now
@@ -702,7 +738,16 @@ addEventListener('popstate', (e) => {
   }
   watchVisible()
   emit()
-})
+}
+let popTarget: EventTarget | null = null
+function bindPopState() {
+  const target = typeof window !== 'undefined' ? window : globalThis
+  if (popTarget === target) return
+  popTarget?.removeEventListener('popstate', onPopState)
+  popTarget = target
+  target.addEventListener('popstate', onPopState)
+}
+bindPopState()
 
 addEventListener('resize', () => {
   const d = deviceFor(innerWidth)
@@ -737,6 +782,7 @@ let pruned = false
 let tried = 0
 
 export function connect() {
+  bindPopState()
   if (retrying) clearTimeout(retrying)
   retrying = null
   const url = new URL('api/ws', location.href)
@@ -1034,14 +1080,19 @@ export function ladder(snap: Snapshot, id: string) {
   return manyMachines(snap) ? `${p.name} · ${machineName(snap.machines, p.machine)}` : p.name
 }
 
+/** canonical space/list key for a task: its open space id, else a synthetic list key */
+export function taskSpaceKey(snap: Snapshot, t: Pick<Task, 'place' | 'on' | 'listName'>) {
+  return t.place && snap.places.some((p) => p.id === t.place) ? t.place : `list:${t.on}|${t.listName ?? ''}`
+}
+
 /** a list's tasks: archived ones are left out of every list and count */
 export function tasksIn(snap: Snapshot, list: Pick<ListView, 'chips'>) {
-  return snap.tasks.filter((t) => inList(snap, list.chips, t.place) && !t.archived)
+  return snap.tasks.filter((t) => inList(snap, list.chips, t.place, taskSpaceKey(snap, t)) && !t.archived)
 }
 
 /** a list's archived tasks, for its Archived view: the latest archived first */
 export function archivedIn(snap: Snapshot, list: Pick<ListView, 'chips'>) {
-  return snap.tasks.filter((t) => inList(snap, list.chips, t.place) && t.archived).sort((a, b) => b.archived! - a.archived!)
+  return snap.tasks.filter((t) => inList(snap, list.chips, t.place, taskSpaceKey(snap, t)) && t.archived).sort((a, b) => b.archived! - a.archived!)
 }
 
 /** archive a task (its agent stops first) or bring it back; only Done tasks' own archiving, and plugins, still put one away */
@@ -1135,9 +1186,9 @@ export function toggleAllDone(listKey: string, key: string) {
   setUI((ui) => ({ allDone: ui.allDone.includes(k) ? ui.allDone.filter((x) => x !== k) : [...ui.allDone, k] }))
 }
 
-/** how lists of this level group their tasks (a place's level: 0 more machines', 1 one machine's) */
+/** how lists of this level group their tasks (a place's level: 0 more machines', 1 one machine's, 2 one space's) */
 export function setGroup(level: number, by: GroupBy) {
-  setUI((ui) => ({ groups: { ...ui.groups, [level === 0 ? 'all' : 'machine']: by }, lists: { ...ui.lists, chips: state.snap ? listChips(ui, state.snap) : [], at: ui.place }, cur: 0 }))
+  setUI((ui) => ({ groups: { ...ui.groups, [level === 0 ? 'all' : 'machine']: by }, cur: 0 }))
 }
 
 /** whether every word typed is in one of these, any case: ⌘K's search and the lists' filters */
@@ -1235,27 +1286,33 @@ export interface ListView {
 
 const machineChip = (c: string) => c.startsWith('m:')
 
-/** a place is in a list with these chips: one of them is it or its machine, or there are none (everything) */
-export function inList(snap: Snapshot, chips: string[], placeId: string) {
-  if (!chips.length || chips.includes(placeId)) return true
-  const p = snap.places.find((x) => x.id === placeId)
+/** a place (or orphan task list) is in a list with these chips: one of them is it or its machine, or there are none (everything) */
+export function inList(snap: Snapshot, chips: string[], placeId: string, listChip?: string) {
+  if (!chips.length) return true
+  if (placeId && chips.includes(placeId)) return true
+  if (listChip && chips.includes(listChip)) return true
+  const p = placeId ? snap.places.find((x) => x.id === placeId) : undefined
   return !!p && chips.includes(`m:${p.machine}`)
 }
 
-/** a chip for a space or machine still listed (or just connecting) */
+/** a chip for a space, machine or orphan task list still present (or just connecting) */
 function known(snap: Snapshot, c: string) {
-  return machineChip(c) ? (snap.machines ?? []).some((m) => m.id === c) : snap.places.some((p) => p.id === c) || !!awaited(snap, c)
+  if (machineChip(c)) return (snap.machines ?? []).some((m) => m.id === c)
+  if (c.startsWith('list:')) return snap.tasks.some((t) => taskSpaceKey(snap, t) === c)
+  return snap.places.some((p) => p.id === c) || !!awaited(snap, c)
 }
 
-/** The chips the lists show: pinned, theirs; following, the place picked's own, or what was made of them there. Pinned
- *  chips all gone, they follow again. */
+/** The chips the Tasks list shows: when All is off, the current space only; when All is on,
+ *  every space (empty chips), or narrowed to the spaces picked in tasksSpaces. */
 export function listChips(ui: UI, snap: Snapshot): string[] {
-  const l = ui.lists
-  if (l.pinned || l.at === ui.place) {
-    const chips = l.chips.filter((c) => known(snap, c))
-    if (chips.length || !l.chips.length) return chips
+  if (!ui.tasksAll) {
+    const here = placeOf(snap, ui.place)
+    return here ? [here.id] : []
   }
-  // As Shepherdr 3's Tasks panel: every task of every space and machine until a filter narrows it
+  if (ui.tasksSpaces.length) {
+    const valid = ui.tasksSpaces.filter((c) => known(snap, c))
+    if (valid.length) return valid
+  }
   return []
 }
 
@@ -1265,13 +1322,13 @@ export function listOf(snap: Snapshot, chips: string[]): Omit<ListView, 'search'
   return { key: chips.length ? [...chips].sort().join('+') : '*', chips, level }
 }
 
-let lastList: { snap: Snapshot; lists: Lists; place: string; view: ListView } | null = null
+let lastList: { snap: Snapshot; lists: Lists; place: string; tasksAll: boolean; tasksSpaces: string[]; view: ListView } | null = null
 
 /** the lists as they show now: the same object while nothing they hang on changes, so a part can pick it */
 export function listView(ui: UI, snap: Snapshot): ListView {
-  if (lastList && lastList.snap === snap && lastList.lists === ui.lists && lastList.place === ui.place) return lastList.view
+  if (lastList && lastList.snap === snap && lastList.lists === ui.lists && lastList.place === ui.place && lastList.tasksAll === ui.tasksAll && lastList.tasksSpaces === ui.tasksSpaces) return lastList.view
   const view = { ...listOf(snap, listChips(ui, snap)), search: listsPinned(ui, snap) ? '*pinned' : ui.place, attention: false }
-  lastList = { snap, lists: ui.lists, place: ui.place, view }
+  lastList = { snap, lists: ui.lists, place: ui.place, tasksAll: ui.tasksAll, tasksSpaces: ui.tasksSpaces, view }
   return view
 }
 
@@ -1426,7 +1483,7 @@ export function openTask(id: string) {
     pick: null,
     cur: 0,
     drawer: false,
-    place: t && !panesHere(ui).length && t.place !== ui.place && !inList(snap!, listChips(ui, snap!), t.place) ? t.place : ui.place,
+    place: t && !panesHere(ui).length && t.place && t.place !== ui.place && !inList(snap!, listChips(ui, snap!), t.place, taskSpaceKey(snap!, t)) ? t.place : ui.place,
   }))
 }
 

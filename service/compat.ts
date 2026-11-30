@@ -68,7 +68,13 @@ function headerPilot(a: any) {
 
 
 export const placeKey = (spaceId: string) => `p:${spaceId.replace("/", ":")}`;
-export const taskId = (r: Row) => (r.machine ? `${r.machine}:${r.ref}` : r.ref);
+export const taskId = (r: Row, disambiguate = false) => {
+  const ref = disambiguate && r.slug ? `${r.slug}:${r.ref}` : r.ref;
+  return r.machine ? `${r.machine}:${ref}` : ref;
+};
+
+// Default extra folders shown under a space (matching mods/tasks/main.js EXTRA_FOLDERS).
+const EXTRA_FOLDERS: Record<string, string[]> = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
 
 /** What a space's tasks give its Coordinator's news lines (newsTimeline: their status, ready and done): a chat is only
  *  read again when its conversation moves, so a task accepted or done since shows by this changing (SHEP-29: a
@@ -281,10 +287,13 @@ export class Compat {
       const key = m.here ? host : m.name, look = (this.shared?.value("spaces-chat") ?? {}).machines?.[m.here ? "" : m.name] ?? {};
       return { id: `m:${key}`, machine: key, name: machineLabel(m.here ? null : m.name, look.name), ownName: m.here ? "This computer" : m.name, ...(look.icon ? { emoji: look.icon } : {}), status: m.state === "connected" ? "idle" : "off", ...(m.here ? { here: true } : {}), ...(m.state === "connecting" ? { connecting: true } : {}), ...(this.machineStats?.(m.here ? null : m.name) ?? {}) } as Machine;
     });
-    // a task's space: the one that started it (herdr-task keeps it), else the one in its folder, as the window places it
+  // a task's space: the one that started it (herdr-task keeps it), else the one in its folder (or extraFolders), as the window places it
     // what its row says it is in, as the window's Tasks: the space working in its list's folder, else the list's name
+    const extraFolders = (this.shared?.value("tasks.extraFolders") as Record<string, string[]> | null) ?? EXTRA_FOLDERS;
     const placeName = (r: Row) => places.find((p) => spaces.find((s) => s.id === p.id && (s.machine ?? null) === (r.machine ?? null) && s.folder === r.folder))?.name ?? r.list ?? "";
-    const placeOf = (r: Row) => (r.space && spaces.some((s) => s.id === r.space) ? r.space : spaces.find((s) => (s.machine ?? null) === (r.machine ?? null) && s.folder === r.folder)?.id ?? "");
+    const placeOf = (r: Row) => (r.space && spaces.some((s) => s.id === r.space)
+      ? r.space
+      : spaces.find((s) => (s.machine ?? null) === (r.machine ?? null) && (s.folder === r.folder || (Array.isArray(extraFolders?.[s.name]) && extraFolders[s.name].includes(r.folder))))?.id ?? "");
 
     const places: Place[] = spaces.map((s) => {
       const key = placeKey(s.id);
@@ -330,13 +339,19 @@ export class Compat {
       return { id: s.id, name, ...(!s.name || s.name === "~" ? { unnamed: true } : {}), ...(s.icon ? { emoji: s.icon } : {}),...(s.git ? { git: s.git.linked ? "linked" : "main", repo: s.git.repo, gitName: s.git.name, branch: s.git.branch ?? null, ahead: s.git.ahead ?? 0, behind: s.git.behind ?? 0 } : {}), ...(s.git?.linked ? { worktree: true } : {}), machine: s.machine ?? host, level: 0, status: AGENT[s.assistantStatus] ?? "idle", mode: s.autopilot ? "autopilot" : "regular", chat: key, header, where, ...(cwd ? { cwd } : {}), assistantTab, ...(s.pilot ? { pilot: headerPilot(s.pilot) } : {}),store: artifactStore(s as any), ...((s as any).changedAt ? { changedAt: (s as any).changedAt } : {}),...(tabs.length ? { tabs } : {}) };
     });
 
-    this.tasks = new Map(rows.map((r) => [taskId(r), { ref: r.ref, folder: r.folder, machine: r.machine ?? null, key: `${r.slug}#${r.id}`, pin: r.key,
+    // Disambiguate when two folders on the same machine share the same task ref (e.g. GENE-1 in two spaces),
+    // so clicking or accepting a task in All mode always acts on its own folder.
+    const baseCounts = new Map<string, number>();
+    for (const r of rows) { const k = taskId(r, false); baseCounts.set(k, (baseCounts.get(k) ?? 0) + 1); }
+    const idOf = (r: Row) => taskId(r, (baseCounts.get(taskId(r, false)) ?? 0) > 1);
+    (this as any).rowIds = new Map(rows.map((r) => [`${r.machine ?? ""}:${r.folder}:${r.ref}`, idOf(r)]));
+    this.tasks = new Map(rows.map((r) => [idOf(r), { ref: r.ref, folder: r.folder, machine: r.machine ?? null, key: `${r.slug}#${r.id}`, pin: r.key,
       where: { folder: r.worktree, machine: r.machine ?? null, base: r.base, start: r.start, branch: r.branch, pr: r.pr } }]));
     // one older than 10 minutes was left by a quit (as the window reads it)
     const acc = this.shared?.value("tasks.accepting") ?? {};
     const accepting = (r: Row) => { const at = acc?.[`${r.machine ?? ""}:${r.folder}:${r.ref}`]; return typeof at === "number" && Date.now() - at < 600000; };
     const tasks: Task[] = rows.filter((r) => r.section !== "done" || (r.done_at && Date.now() - r.done_at < 7 * 86400000)).map((r) => {
-      const id = taskId(r);
+      const id = idOf(r);
       if (r.worker) chats.set(`${id}/worker`, r.worker);
       else if (r.lastLog) chats.set(`${id}/worker`, `log:${r.machine ?? ""}|${r.lastLog.kind}|${r.lastLog.path}`);
       const t: Task = {
@@ -371,7 +386,7 @@ export class Compat {
     });
 
     const needs: Need[] = [
-      ...rows.filter((r) => r.section === "needs" && !r.archived).map((r) => ({ id: "attention", chat: `${taskId(r)}/worker`, place: placeOf(r), task: taskId(r), at: r.started ?? Date.now(), text: r.sub ?? "" })),
+      ...rows.filter((r) => r.section === "needs" && !r.archived).map((r) => ({ id: "attention", chat: `${idOf(r)}/worker`, place: placeOf(r), task: idOf(r), at: r.started ?? Date.now(), text: r.sub ?? "" })),
       ...spaces.filter((s) => s.assistantStatus === "blocked").map((s) => ({ id: "attention", chat: placeKey(s.id), place: s.id, at: Date.now(), text: "Waits for you" })),
     ];
 
@@ -494,7 +509,8 @@ export class Compat {
     const sender = (from: string, text: string) => senderName(from, text, { find: term, machine, taskOf: (a: string) => workerOf.get(a) ?? null });
     const news = space ? newsTimeline(items, new Map(spaceRows.map((r) => [r.ref, { ...r, status: r.section }])), { start: reader.start }) : [];
     const newsLine = (e: any): Message => {
-      const task = machine ? `${machine}:${e.ref}` : e.ref;
+      const matched = spaceRows.find((r) => r.ref === e.ref);
+      const task = (matched && (this as any).rowIds?.get(`${matched.machine ?? ""}:${matched.folder}:${matched.ref}`)) ?? (machine ? `${machine}:${e.ref}` : e.ref);
       return { id: e.id, who: "agent", at: e.at, news: { task, ref: e.ref, mark: e.mark, what: e.what, text: e.text, ...(e.live ? { live: true } : {}), ...(e.accept ? { accept: true } : {}) } };
     };
     const inline = new Map(news.filter((e: any) => !e.made).map((e: any) => [e.id, e]));

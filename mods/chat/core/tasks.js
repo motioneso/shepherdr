@@ -22,6 +22,36 @@ export const machineName = (m) => m ?? "This computer";
 export const refOf = (list, task) => `${list.prefix}-${task.id}`;
 // A task's pin key (shared "tasks.pinned"): "<machine, empty here>:<folder>#<id>".
 export const taskKey = (list, task) => `${list.machine ?? ""}:${list.folder}#${task.id}`;
+// A task list's unique key across machines and folders: "<machine, empty here>:<folder>".
+export const listKey = (list) => `${list.machine ?? ""}:${list.folder}`;
+
+// Whether a list (or folder + machine) belongs to the active space, including any extraFolders configured for it.
+export function inSpace(list, activeSpace, extraFolders = null) {
+  if (!activeSpace) return true;
+  if ((list.machine ?? null) !== (activeSpace.machine ?? null)) return false;
+  if (list.folder === activeSpace.folder) return true;
+  const extras = extraFolders && Array.isArray(extraFolders[activeSpace.name]) ? extraFolders[activeSpace.name] : [];
+  return extras.includes(list.folder);
+}
+
+// Lists in view for the Tasks panel: when allSpaces is off, the active space's lists only; when on,
+// every list, narrowed to selectedSpaces (listKey strings) if any picked keys match a known list.
+export function scopeLists(lists, { allSpaces = false, activeSpace = null, extraFolders = null, selectedSpaces = null } = {}) {
+  const base = allSpaces ? lists : lists.filter((l) => inSpace(l, activeSpace, extraFolders));
+  if (!allSpaces || !selectedSpaces) return base;
+  const picked = selectedSpaces instanceof Set ? selectedSpaces : new Set(selectedSpaces);
+  if (!picked.size) return base;
+  const narrowed = base.filter((l) => picked.has(listKey(l)));
+  return narrowed.length ? narrowed : base;
+}
+
+// Short header subtitle next to "Tasks": the active space's name when All is off, else "All spaces"
+// or the narrowed space pick(s).
+export function scopeLabel({ allSpaces = false, activeSpaceName = "", selectedNames = [] } = {}) {
+  if (!allSpaces) return activeSpaceName || "";
+  if (!selectedNames.length) return "All spaces";
+  return selectedNames.length === 1 ? selectedNames[0] : `${selectedNames.length} spaces`;
+}
 
 // herdr-task's auto_prefix: the initials of the folder name's words (herdr-app-ttt -> HAT, up to
 // 5), or a single word's first 4 letters (shepherdr -> SHEP); at least 2 letters.

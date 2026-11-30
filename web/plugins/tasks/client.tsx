@@ -11,11 +11,15 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import {
   archivedIn,
   definePlugin,
+  inList,
   matches,
   filteredGroups,
   goChat,
   setTaskFilter,
+  setTasksSpaces,
   tasksIn,
+  taskSpaceKey,
+  toggleTasksSpace,
   namesFor,
   filterOf,
   getState,
@@ -77,7 +81,9 @@ import * as ND from '@core/needs.js'
 import { providerFor } from '@core/providers.js'
 
 // the provider logos (core/logos), drawn as a mask in the provider's colour; the hover names who it runs on
-const LOGOS = import.meta.glob('../../../core/logos/*.svg', { query: '?url', import: 'default', eager: true }) as Record<string, string>
+const LOGOS: Record<string, string> = typeof import.meta.glob === 'function'
+  ? (import.meta.glob('../../../core/logos/*.svg', { query: '?url', import: 'default', eager: true }) as Record<string, string>)
+  : {}
 const logoUrl = (name: string) => LOGOS[`../../../core/logos/${name}.svg`]
 function ProviderLogo({ p }: { p: Provider }) {
   const url = `url(${logoUrl(p.logo)})`
@@ -118,7 +124,7 @@ function RepeatIcon({ className }: { className?: string }) {
  * left sit small under it. Every row shows its age (how long it has been as it is) at its end, like the rows around it;
  * waiting on you, its frozen status line stays in its chat's header.
  */
-function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
+function TaskRow({ t, ix, where, keepWhere }: { t: Task; ix: number; where?: string[]; keepWhere?: boolean }) {
   // the open task, or the focused pane's in split view
   const sel = useUI((u) => u.task === t.id || (panesHere(u)[u.split.pane]?.kind === 'task' && panesHere(u)[u.split.pane].id === t.id))
   const kb = useUI((u) => u.kb && !u.task && u.cur === ix)
@@ -151,6 +157,7 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
       left={t.status === 'work' && !t.archived ? t.left : undefined}
       dim={t.status === 'done'}
       where={where?.join(' · ')}
+      keepWhere={keepWhere}
       action={accept}
       // with ⌘ (Ctrl off a Mac), beside the focused pane in split view
       onOpen={(e) => !menu.held() && (splitClick(e) ? openSplit({ kind: 'task', id: t.id }) : openTask(t.id))}
@@ -169,15 +176,15 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
  * at its end. `meta`: a short note at the first line's end (an automation's next run). `left`: the minutes left, small
  * under the glyph. `tip`: the title's hover (an automation's error).
  */
-function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub, left, dim, meta, where, action, tip, onOpen, menu, children }: {
+function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub, left, dim, meta, where, keepWhere, action, tip, onOpen, menu, children }: {
   flip?: string; sel?: boolean; kb?: boolean; glyph: ReactNode; ref_?: string; provider?: Provider | null; title: string; sub?: string; left?: string; dim?: boolean; meta?: string
-  where?: string; action?: ReactNode; tip?: string; onOpen?: (e: MouseEvent) => void; menu?: RowMenuState; children?: ReactNode
+  where?: string; keepWhere?: boolean; action?: ReactNode; tip?: string; onOpen?: (e: MouseEvent) => void; menu?: RowMenuState; children?: ReactNode
 }) {
   const idCh = useContext(IdWidth)
   const said = sub ? capital(sub) : undefined
   const shown = said ? fit(said) : undefined
   const two = !!shown || !!action || (!!ref_ && !!idCh && !!provider)
-  const place = where ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg3 phone:text-[0.8125rem]">{where}</span> : null
+  const place = where ? <span className={clsx('min-w-0 truncate text-[0.75rem] text-fg3 phone:text-[0.8125rem]', keepWhere ? 'max-w-36 shrink-0 phone:max-w-28' : 'shrink')}>{where}</span> : null
   // the id column: as wide as the longest id in the list (the second line starts under the title too)
   const idCol = ref_ && idCh ? { width: `${idCh}ch` } : undefined
   return (
@@ -205,13 +212,16 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
             {ref_ ? <span style={idCol} className="shrink-0 font-mono text-[0.75rem] text-fg3 phone:text-[0.8125rem]">{ref_}</span> : null}
             <span className={clsx('min-w-16 flex-auto truncate', dim ? 'text-fg2' : 'text-fg')}>{title}</span>
             {meta ? <span className="shrink-0 pl-1 text-[0.75rem] text-fg3 tabular-nums phone:text-[0.8125rem]">{meta}</span> : null}
-            {/* one line: where it is at the end; it gives way before the title is cut */}
-            {/* on a phone whole or not at all, as on the second line */}
+            {/* one line: where it is at the end; in All mode keep the space visible (capped & truncated) */}
             {!two && place ? (
-              <span className={clsx('flex h-full min-w-0 shrink-[1000] items-center justify-end phone:flex-wrap phone:content-start phone:overflow-hidden', !meta && 'pl-1')}>
-                <span className="h-full grow" />
-                <span className="flex h-full min-w-0 items-center phone:shrink-0">{place}</span>
-              </span>
+              keepWhere ? (
+                <span className={clsx('flex h-full shrink-0 items-center justify-end', !meta && 'pl-1')}>{place}</span>
+              ) : (
+                <span className={clsx('flex h-full min-w-0 shrink-[1000] items-center justify-end phone:flex-wrap phone:content-start phone:overflow-hidden', !meta && 'pl-1')}>
+                  <span className="h-full grow" />
+                  <span className="flex h-full min-w-0 items-center phone:shrink-0">{place}</span>
+                </span>
+              )
             ) : null}
           </span>
           {two ? (
@@ -219,12 +229,18 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
               {/* a working row's provider logo sits under its task number, in the provider's colour */}
               {idCol ? <span style={idCol} className="shrink-0 truncate font-mono text-[0.75rem] phone:text-[0.8125rem]">{provider ? <ProviderLogo p={provider} /> : null}</span> : null}
               {shown ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg2 phone:text-[0.8125rem]">{shown}</span> : null}
-              {/* where it is takes the room the status line leaves; on a phone whole or not at all (it drops under the
-                  line, out of sight: the empty first item keeps the line its height), never a cut "shep…" */}
-              <span className="flex h-full min-w-0 flex-1 items-center justify-end phone:flex-wrap phone:content-start phone:overflow-hidden">
-                {place ? <span className="h-full grow" /> : null}
-                {place ? <span className="flex h-full min-w-0 items-center phone:shrink-0">{place}</span> : null}
-              </span>
+              {/* where it is takes the room the status line leaves; in All mode keep the space visible */}
+              {keepWhere ? (
+                <>
+                  <span className="min-w-1 flex-1" />
+                  {place}
+                </>
+              ) : (
+                <span className="flex h-full min-w-0 flex-1 items-center justify-end phone:flex-wrap phone:content-start phone:overflow-hidden">
+                  {place ? <span className="h-full grow" /> : null}
+                  {place ? <span className="flex h-full min-w-0 items-center phone:shrink-0">{place}</span> : null}
+                </span>
+              )}
               {action}
             </span>
           ) : null}
@@ -260,12 +276,14 @@ function TaskMenu({ t, menu }: { t: Task; menu: RowMenuState }) {
 
 /** where a task is, as its row says it: its machine and space, each only where neither the view nor its group's
  *  heading says it ("vm-str · gtm") */
-function whereOf(snap: Snapshot, t: Task, names: TaskGroup['names']) {
-  const p = placeOf(snap, t.place)
-  const m = names.machine && p.machine !== snap.host ? snap.machines?.find((x) => x.machine === p.machine) : undefined
-  // Settings › Window › Show space on task rows off: no place on the right
-  if (snap.look?.place === false) return []
-  return [m?.name, names.project ? (t.listName || p.name) : undefined].filter((x): x is string => !!x)
+function whereOf(snap: Snapshot, t: Task, names: TaskGroup['names'], forceSpace = false) {
+  const p = snap.places.find((x) => x.id === t.place)
+  const on = p?.machine ?? t.on
+  const m = names.machine && on !== snap.host ? snap.machines?.find((x) => x.machine === on) : undefined
+  // Settings › Window › Show space on task rows off: no place on the right in single-space mode;
+  // in All mode rows always show their space so tasks from different spaces can't be confused.
+  if (!forceSpace && snap.look?.place === false) return []
+  return [m?.name, names.project ? (t.listName || p?.name) : undefined].filter((x): x is string => !!x)
 }
 
 /** 3.0's statuses (core/tasks.js ORDER) as the web's task statuses, and their words */
@@ -275,31 +293,71 @@ const FILTER_ORDER = ['needs', 'ready', 'merging', 'working', 'queued', 'todo', 
 /** the chips that show beside All statuses before More, as far as there is room (3.0's filterRow) */
 const PRIMARY = ['needs', 'working', 'ready']
 
+type SpaceOption = { key: string; label: string; shortName: string; count: number }
+
+/** Every space (plus any orphan task list without an open space) in sidebar order, with active task counts. */
+function spaceOptions(snap: Snapshot): SpaceOption[] {
+  const multi = (snap.machines?.length ?? 0) > 1
+  const active = snap.tasks.filter((t) => !t.archived)
+  const counts = new Map<string, number>()
+  for (const t of active) {
+    const k = taskSpaceKey(snap, t)
+    counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  const seen = new Set<string>()
+  const out: SpaceOption[] = []
+  for (const p of snap.places) {
+    seen.add(p.id)
+    const m = multi ? machineName(snap.machines, p.machine) : ''
+    out.push({ key: p.id, label: m ? `${p.name} · ${m}` : p.name, shortName: p.name, count: counts.get(p.id) ?? 0 })
+  }
+  for (const t of active) {
+    const k = taskSpaceKey(snap, t)
+    if (seen.has(k)) continue
+    seen.add(k)
+    const name = t.listName || k.slice(k.indexOf('|') + 1)
+    const m = multi ? machineName(snap.machines, t.on) : ''
+    out.push({ key: k, label: m ? `${name} · ${m}` : name, shortName: name, count: counts.get(k) ?? 0 })
+  }
+  return out
+}
+
+/** Whether an automation belongs to the currently scoped spaces/lists. */
+function autoInScope(snap: Snapshot, chips: string[], a: Automation) {
+  if (!chips.length) return true
+  const on = a.machine || snap.host
+  const p = snap.places.find((x) => x.machine === on && x.name === a.listName)
+  return inList(snap, chips, p?.id ?? '', `list:${on}|${a.listName}`)
+}
+
 /** what needs you that is no task's: an agent asking (a Coordinator's question, a secret, its turn waiting), or an
  *  automation that didn't run or didn't start its task (the window's inbox items) */
 type AgentNeed = { id: string; chat?: string; who: string; why: string; where?: string; auto?: Automation }
-function agentNeeds(snap: Snapshot): AgentNeed[] {
+function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
   const where = (machine: string | null | undefined, name?: string) => {
     const m = machine && machine !== snap.host ? snap.machines?.find((x) => x.machine === machine)?.name ?? machine : undefined
     return [m, name].filter(Boolean).join(' · ') || undefined
   }
-  const asks = snap.needs.filter((n) => !n.task && n.chat).map((n) => {
-    const p = snap.places.find((x) => x.id === n.place)
-    // why, in the window's words (core/needs.js REASONS, reqReason): a plan, a permission's own words, a question
-    const q = n.question
-    const why = q ? (q.kind === 'Plan' ? REASONS.plan : fit(q.title) || (q.choices?.[0]?.label === 'Allow' ? REASONS.permission : REASONS.question))
-      : n.secret ? fit(`Wants the secret ${n.secret.name}`) : REASONS.question
-    // an agent's item: its name (a space's agent is its Coordinator), where it is: its machine and space
-    return { id: n.id, chat: n.chat, who: 'Coordinator', why, where: where(p?.machine, p?.name) }
-  })
+  const asks = snap.needs
+    .filter((n) => !n.task && n.chat && (!chips.length || inList(snap, chips, n.place)))
+    .map((n) => {
+      const p = snap.places.find((x) => x.id === n.place)
+      // why, in the window's words (core/needs.js REASONS, reqReason): a plan, a permission's own words, a question
+      const q = n.question
+      const why = q ? (q.kind === 'Plan' ? REASONS.plan : fit(q.title) || (q.choices?.[0]?.label === 'Allow' ? REASONS.permission : REASONS.question))
+        : n.secret ? fit(`Wants the secret ${n.secret.name}`) : REASONS.question
+      // an agent's item: its name (a space's agent is its Coordinator), where it is: its machine and space
+      return { id: n.id, chat: n.chat, who: 'Coordinator', why, where: where(p?.machine, p?.name) }
+    })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
-  const autos = Object.values(snap.automations ?? {}).flat().filter((a) => a.error)
+  const autos = Object.values(snap.automations ?? {}).flat()
+    .filter((a) => a.error && autoInScope(snap, chips, a))
     .map((a) => ({ id: `auto:${a.machine ?? ''}:${a.listName}:${a.name}`, who: a.name, why: a.failed === 'fire' ? "Didn't run" : "Didn't start its task", where: where(a.machine, a.listName), auto: a }))
   return [...asks, ...autos]
 }
 
 /** a Needs you row of no task: an agent's opens its chat; a failed automation's opens the Automations group */
-function AgentNeedRow({ n, listKey }: { n: AgentNeed; listKey: string }) {
+function AgentNeedRow({ n, listKey, keepWhere }: { n: AgentNeed; listKey: string; keepWhere?: boolean }) {
   const shut = useUI((u) => u.shut.includes(`${listKey}|automations`))
   return (
     <Line
@@ -307,6 +365,7 @@ function AgentNeedRow({ n, listKey }: { n: AgentNeed; listKey: string }) {
       title={n.who}
       sub={n.why}
       where={n.where}
+      keepWhere={keepWhere}
       tip={n.auto?.error}
       onOpen={() => (n.chat ? goChat(n.chat) : shut && toggleShut(listKey, 'automations'))}
     />
@@ -314,14 +373,16 @@ function AgentNeedRow({ n, listKey }: { n: AgentNeed; listKey: string }) {
 }
 
 /** The filter row (3.0's): All statuses, then Needs you, Working and Ready while they hold something, then More with
- *  the rest that do (and Automations) */
-function StatusFilters(p: { counts: Record<string, number>; filter: string }) {
-  // Settings › Window › Status filters in Tasks off: no row
-  return useSnap()?.look?.filters === false ? null : <StatusFilterRow {...p} />
+ *  the rest that do (and Automations), plus the Spaces picker in All mode */
+function StatusFilters(p: { counts: Record<string, number>; filter: string; spacePicker?: { items: SpaceOption[]; selected: string[] } | null }) {
+  const statusOn = useSnap()?.look?.filters !== false
+  if (!statusOn && !p.spacePicker) return null
+  return <StatusFilterRow {...p} statusOn={statusOn} />
 }
 
-function StatusFilterRow({ counts, filter }: { counts: Record<string, number>; filter: string }) {
+function StatusFilterRow({ counts, filter, statusOn, spacePicker }: { counts: Record<string, number>; filter: string; statusOn: boolean; spacePicker?: { items: SpaceOption[]; selected: string[] } | null }) {
   const [open, setOpen] = useState(false)
+  const [spacesOpen, setSpacesOpen] = useState(false)
   // as 3.0's: never wraps, never scrolls; a chip that doesn't fit goes in More (widths estimated, about 7.5px a letter)
   const row = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(360)
@@ -333,17 +394,26 @@ function StatusFilterRow({ counts, filter }: { counts: Record<string, number>; f
     return () => seen.disconnect()
   }, [])
   const est = (text: string, n: number) => 24 + text.length * 7.5 + (n ? 6 + String(n).length * 8 : 0)
-  const chips = FILTER_ORDER.filter((k) => counts[k] || k === filter)
-  const primary = PRIMARY.filter((k) => chips.includes(k))
+  const selectedOptions = spacePicker ? spacePicker.items.filter((s) => spacePicker.selected.includes(s.key)) : []
+  const spaceLabel = !spacePicker
+    ? null
+    : !selectedOptions.length
+      ? 'Spaces'
+      : selectedOptions.length === 1
+        ? selectedOptions[0].shortName
+        : `${selectedOptions.length} spaces`
+  const spaceWidth = spaceLabel ? Math.min(136, 36 + spaceLabel.length * 7.5) + 6 : 0
+  const chips = statusOn ? FILTER_ORDER.filter((k) => counts[k] || k === filter) : []
+  const primary = statusOn ? PRIMARY.filter((k) => chips.includes(k)) : []
   const shown: string[] = []
-  let room = width - 8 - est('All statuses', 0)
+  let room = width - 8 - (statusOn ? est('All statuses', 0) : 0) - spaceWidth
   for (const [i, k] of primary.entries()) {
     const w = est(FILTER_WORDS[k], counts[k] ?? 0)
     if (w + (chips.length > primary.length || i < primary.length - 1 ? 70 : 0) > room) break
     shown.push(k)
     room -= w
   }
-  const more = chips.filter((k) => !shown.includes(k))
+  const more = statusOn ? chips.filter((k) => !shown.includes(k)) : []
   const picked = more.includes(filter) ? filter : null
   const chip = (k: string, label: string, n: number) => (
     <button key={k} type="button" aria-pressed={filter === k} onClick={() => setTaskFilter(k)}
@@ -354,24 +424,75 @@ function StatusFilterRow({ counts, filter }: { counts: Record<string, number>; f
   )
   return (
     <div ref={row} role="group" aria-label="Status" className="flex items-center gap-0.5 px-1.5 pt-1.5 phone:px-2">
-      {chip('all', 'All statuses', 0)}
-      {shown.map((k) => chip(k, FILTER_WORDS[k], counts[k] ?? 0))}
-      {more.length ? (
-        <div className="relative shrink-0">
-          <button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={!!picked} onClick={() => setOpen(!open)}
-            className="press inline-flex h-7 items-center gap-1 rounded-full pr-2 pl-2.5 text-[0.8125rem] text-fg2 hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-pressed:bg-sel aria-pressed:text-fg coarse:h-9 phone:h-9 phone:text-[0.875rem]">
-            {picked ? FILTER_WORDS[picked] : 'More'}
-            {picked && counts[picked] ? <span className="text-fg3 tabular-nums">{counts[picked]}</span> : null}
-            <DownIcon aria-hidden className="size-3.5 text-fg3" />
+      {statusOn ? (
+        <>
+          {chip('all', 'All statuses', 0)}
+          {shown.map((k) => chip(k, FILTER_WORDS[k], counts[k] ?? 0))}
+          {more.length ? (
+            <div className="relative shrink-0">
+              <button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={!!picked} onClick={() => setOpen(!open)}
+                className="press inline-flex h-7 items-center gap-1 rounded-full pr-2 pl-2.5 text-[0.8125rem] text-fg2 hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-pressed:bg-sel aria-pressed:text-fg coarse:h-9 phone:h-9 phone:text-[0.875rem]">
+                {picked ? FILTER_WORDS[picked] : 'More'}
+                {picked && counts[picked] ? <span className="text-fg3 tabular-nums">{counts[picked]}</span> : null}
+                <DownIcon aria-hidden className="size-3.5 text-fg3" />
+              </button>
+              {open ? (
+                <Menu label="More statuses" onClose={() => setOpen(false)} className="absolute top-full left-0 z-21 mt-1.5 max-w-[calc(100vw-24px)] origin-top-left">
+                  {more.map((k) => (
+                    <MenuItem key={k} role="menuitemradio" aria-checked={filter === k} icon={filter === k ? <CheckIcon className={ic} /> : null} hint={counts[k] ? String(counts[k]) : undefined}
+                      onClick={() => { setOpen(false); setTaskFilter(k) }}>
+                      {FILTER_WORDS[k]}
+                    </MenuItem>
+                  ))}
+                </Menu>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {spacePicker && spaceLabel ? (
+        <div className="relative ml-auto shrink-0">
+          <button
+            type="button"
+            aria-label="Filter by space"
+            aria-haspopup="menu"
+            aria-expanded={spacesOpen}
+            aria-pressed={selectedOptions.length > 0}
+            title={selectedOptions.length ? `Filtered to ${selectedOptions.map((s) => s.shortName).join(', ')}` : 'Filter by space'}
+            onClick={() => setSpacesOpen(!spacesOpen)}
+            className="press inline-flex h-7 max-w-36 items-center gap-1 rounded-full pr-2 pl-2.5 text-[0.8125rem] text-fg2 hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-pressed:bg-sel aria-pressed:text-fg coarse:h-9 phone:h-9 phone:text-[0.875rem]"
+          >
+            <span className="min-w-0 truncate">{spaceLabel}</span>
+            <DownIcon aria-hidden className="size-3.5 shrink-0 text-fg3" />
           </button>
-          {open ? (
-            <Menu label="More statuses" onClose={() => setOpen(false)} className="absolute top-full left-0 z-21 mt-1.5 max-w-[calc(100vw-24px)] origin-top-left">
-              {more.map((k) => (
-                <MenuItem key={k} role="menuitemradio" aria-checked={filter === k} icon={filter === k ? <CheckIcon className={ic} /> : null} hint={counts[k] ? String(counts[k]) : undefined}
-                  onClick={() => { setOpen(false); setTaskFilter(k) }}>
-                  {FILTER_WORDS[k]}
+          {spacesOpen ? (
+            <Menu label="Filter by space" onClose={() => setSpacesOpen(false)} className="absolute top-full right-0 z-21 mt-1.5 max-w-[calc(100vw-24px)] origin-top-right">
+              <div className="max-h-[min(22rem,60dvh)] overflow-y-auto overscroll-contain">
+                <MenuLabel>Spaces</MenuLabel>
+                <MenuItem
+                  role="menuitemcheckbox"
+                  aria-checked={selectedOptions.length === 0}
+                  icon={selectedOptions.length === 0 ? <CheckIcon className={ic} /> : null}
+                  onClick={() => { setSpacesOpen(false); setTasksSpaces([]) }}
+                >
+                  All spaces
                 </MenuItem>
-              ))}
+                {spacePicker.items.map((s) => {
+                  const checked = spacePicker.selected.includes(s.key)
+                  return (
+                    <MenuItem
+                      key={s.key}
+                      role="menuitemcheckbox"
+                      aria-checked={checked}
+                      icon={checked ? <CheckIcon className={ic} /> : null}
+                      hint={s.count ? String(s.count) : undefined}
+                      onClick={() => toggleTasksSpace(s.key)}
+                    >
+                      {s.label}
+                    </MenuItem>
+                  )
+                })}
+              </div>
             </Menu>
           ) : null}
         </div>
@@ -388,8 +509,8 @@ function found(snap: Snapshot, t: Task, q: string) {
 }
 
 /** what an automation's row says of where it is, as far as the grouping doesn't say it (the window's names) */
-function autoWhere(snap: Snapshot, a: Automation, names: { machine: boolean; project: boolean }) {
-  if (snap.look?.place === false) return undefined
+function autoWhere(snap: Snapshot, a: Automation, names: { machine: boolean; project: boolean }, forceSpace = false) {
+  if (!forceSpace && snap.look?.place === false) return undefined
   const m = names.machine && a.machine && a.machine !== snap.host ? machineName(snap.machines, a.machine) || a.machine : undefined
   return [m, names.project ? a.listName : undefined].filter(Boolean).join(' · ') || undefined
 }
@@ -397,7 +518,7 @@ function autoWhere(snap: Snapshot, a: Automation, names: { machine: boolean; pro
 /** An automation (herdr-task auto), as the window's row (mods/tasks autoRow): its mark, its name (no id), when it runs
  *  next at the first line's end; on the second line why it won't run as planned (Didn't start, the error on the
  *  title's hover; Paused). A tap opens the task it added last. Only agents add or change automations. */
-function AutoRow({ a, where }: { a: Automation; where?: string }) {
+function AutoRow({ a, where, keepWhere }: { a: Automation; where?: string; keepWhere?: boolean }) {
   return (
     <Line
       glyph={<RepeatIcon className={clsx('size-3.5', a.error ? 'text-need' : 'text-fg3')} />}
@@ -406,6 +527,7 @@ function AutoRow({ a, where }: { a: Automation; where?: string }) {
       sub={a.error ? "Didn't start" : !a.on ? 'Paused' : undefined}
       meta={a.nextAt ? day(a.nextAt) : undefined}
       where={where}
+      keepWhere={keepWhere}
       tip={a.error}
       onOpen={a.task ? () => openTask(a.task!) : undefined}
     />
@@ -414,8 +536,9 @@ function AutoRow({ a, where }: { a: Automation; where?: string }) {
 
 function TaskList(props: { placeId: string }) {
   const snap = useSnap()!
+  const view = useStore((s) => listView(s.ui, snap))
   // ids sit in a column as wide as the longest one anywhere here, so every title lines up (the window's idWidth)
-  const idCh = Math.max(0, ...snap.tasks.map((t) => refOf(t.id).length))
+  const idCh = Math.max(0, ...tasksIn(snap, view).map((t) => refOf(t.id).length))
   return (
     <IdWidth.Provider value={idCh}>
       <TaskListBody {...props} />
@@ -427,7 +550,9 @@ function TaskListBody(_: { placeId: string }) {
   const snap = useSnap()!
   const view = useStore((s) => listView(s.ui, snap))
   const key = view.key
-  const chosen = grouping(useUI((u) => u.groups), snap)
+  const tasksAll = useUI((u) => u.tasksAll)
+  const tasksSpaces = useUI((u) => u.tasksSpaces)
+  const chosen = grouping(useUI((u) => u.groups), snap, view)
   const allDone = useUI((u) => u.allDone)
   const shut = useUI((u) => u.shut)
   const archived = useUI((u) => u.archived === key)
@@ -440,19 +565,24 @@ function TaskListBody(_: { placeId: string }) {
   useFlip(list, `${key}|${by}|${q}|${wanted}|${allDone.join()}|${shut.join()}`)
   if (archived) return <ArchivedList list={view} />
   const loaded = !!snap.places.length || !!snap.tasks.length
+  const spaces = spaceOptions(snap)
+  const activeSpaceKeys = tasksAll ? spaces.filter((s) => tasksSpaces.includes(s.key)).map((s) => s.key) : []
+  const spacePicker = tasksAll && spaces.length > 0 ? { items: spaces, selected: activeSpaceKeys } : null
   // what the search field holds: only what matches it shows, in its group (the window's matches())
-  const asks = agentNeeds(snap).filter((n) => !q || matches(q, n.who, n.why, n.where))
+  const asks = agentNeeds(snap, view.chips).filter((n) => !q || matches(q, n.who, n.why, n.where))
   const live = tasksIn(snap, view).filter((t) => !q || found(snap, t, q))
-  const autos = Object.values(snap.automations ?? {}).flat().filter((a) => !q || matches(q, a.name, a.listName, a.machine ? machineName(snap.machines, a.machine) : undefined))
+  const autos = Object.values(snap.automations ?? {}).flat()
+    .filter((a) => autoInScope(snap, view.chips, a) && (!q || matches(q, a.name, a.listName, a.machine ? machineName(snap.machines, a.machine) : undefined)))
   // the chips' counts: what each status holds now, as far as the search lets it (Needs you: its tasks and what else
   // needs you)
   const counts: Record<string, number> = { needs: live.filter((t) => t.status === 'need').length + asks.length, automations: autos.length }
   for (const [k, st] of Object.entries(FILTER_STATUS)) counts[k] = live.filter((t) => t.status === st).length
-  // Settings › Window › Status filters off: no row, all shown
+  // Settings › Window › Status filters off: no status chips, all shown
   const filters = snap.look?.filters !== false
   const filter = filters && FILTER_ORDER.includes(wanted) && (counts[wanted] || q) ? wanted : 'all'
   // what rows say of where they are: all of it in a flat list or by status; by machine, the space; by space, nothing
   const names = filter !== 'all' || by === 'status' ? { machine: true, project: true } : by === 'machine' ? { machine: false, project: true } : { machine: false, project: false }
+  const alwaysNames = tasksAll ? { machine: true, project: true } : names
   const footer = q || filter !== 'all' ? null : registry.tasksFooter.map((F, i) => <F key={i} place={place} list={view} />)
   // one status picked: its rows alone, no headings
   if (filter !== 'all') {
@@ -463,13 +593,13 @@ function TaskListBody(_: { placeId: string }) {
     return (
       <>
         <TaskFilter listKey={view.search} order={shown} />
-        <StatusFilters counts={counts} filter={filter} />
+        <StatusFilters counts={counts} filter={filter} spacePicker={spacePicker} />
         <div ref={list} className="relative pt-1">
           {any ? (
             <List>
-              {shown.map((t, i) => <TaskRow key={t.id} t={t} ix={i} where={whereOf(snap, t, names)} />)}
-              {filter === 'needs' ? asks.map((n) => <AgentNeedRow key={n.id} n={n} listKey={key} />) : null}
-              {filter === 'automations' ? autos.map((a) => <AutoRow key={`${a.machine ?? ''}:${a.listName}:${a.name}`} a={a} where={autoWhere(snap, a, names)} />) : null}
+              {shown.map((t, i) => <TaskRow key={t.id} t={t} ix={i} where={whereOf(snap, t, alwaysNames, tasksAll)} keepWhere={tasksAll} />)}
+              {filter === 'needs' ? asks.map((n) => <AgentNeedRow key={n.id} n={n} listKey={key} keepWhere={tasksAll} />) : null}
+              {filter === 'automations' ? autos.map((a) => <AutoRow key={`${a.machine ?? ''}:${a.listName}:${a.name}`} a={a} where={autoWhere(snap, a, alwaysNames, tasksAll)} keepWhere={tasksAll} />) : null}
             </List>
           ) : <Empty className="pt-3 text-fg3">No {what} match “{q}”.</Empty>}
         </div>
@@ -499,16 +629,29 @@ function TaskListBody(_: { placeId: string }) {
       <GroupHeading label="Automations" count={autos.length} flip="group:automations" fold={q ? undefined : { shut: autoShut, toggle: () => toggleShut(key, 'automations') }} />
       {autoShut ? null : (
         <List>
-          {autos.map((a) => <AutoRow key={`${a.machine ?? ''}:${a.listName}:${a.name}`} a={a} where={autoWhere(snap, a, names)} />)}
+          {autos.map((a) => <AutoRow key={`${a.machine ?? ''}:${a.listName}:${a.name}`} a={a} where={autoWhere(snap, a, alwaysNames, tasksAll)} keepWhere={tasksAll} />)}
         </List>
       )}
     </div>
   ) : null
+  const groupRowNames = (g: TaskGroup) => {
+    if (!tasksAll) return g.names
+    // In All mode, every task outside a space-named heading shows its space so keys from different spaces can't be confused.
+    if (by === 'status' || g.key === 'pinned' || g.key === 'need' || g.key === 'archived') return { machine: true, project: true }
+    if (by === 'machine') return { machine: false, project: true }
+    return g.names
+  }
+  const scopedAny = tasksIn(snap, view).length > 0 || archivedIn(snap, view).length > 0
+  const emptyText = tasksAll && activeSpaceKeys.length
+    ? (scopedAny ? 'Nothing to do.' : 'No tasks in the selected spaces.')
+    : !tasksAll
+      ? (scopedAny ? 'Nothing to do.' : 'No tasks in this space.')
+      : (snap.tasks.length ? 'Nothing to do.' : 'No tasks on any machine. Ask a Coordinator to plan some.')
   return (
     <>
       <TaskFilter listKey={view.search} order={order} />
-      {/* the filter row: All statuses, and a chip for each status that holds something now */}
-      <StatusFilters counts={counts} filter="all" />
+      {/* the filter row: All statuses, chips, More, and (in All mode) Spaces */}
+      <StatusFilters counts={counts} filter="all" spacePicker={spacePicker} />
       <div ref={list} className="relative">
         {!loaded ? <Empty className="pt-3 text-fg3">Reading tasks…</Empty> : null}
         {groups.filter((g) => g !== archivedGroup).flatMap((g, i) => {
@@ -528,6 +671,7 @@ function TaskListBody(_: { placeId: string }) {
           const siblings = () => groups.filter((x) => x !== g && x.machine?.id === m?.id).map((x) => x.key)
           const fold: Fold | undefined = q ? undefined : { shut: g.shut, toggle: (all) => toggleShut(key, g.key, all ? siblings() : []) }
           const extra = g.key === 'need' ? asks : []
+          const rNames = groupRowNames(g)
           return [
             head,
             <div key={g.key}>
@@ -539,9 +683,9 @@ function TaskListBody(_: { placeId: string }) {
               {g.shut ? null : (
                 <List>
                   {g.tasks.map((t) => (
-                    <TaskRow key={t.id} t={t} ix={order.indexOf(t)} where={whereOf(snap, t, g.names)} />
+                    <TaskRow key={t.id} t={t} ix={order.indexOf(t)} where={whereOf(snap, t, rNames, tasksAll)} keepWhere={tasksAll && rNames.project} />
                   ))}
-                  {extra.map((n) => <AgentNeedRow key={n.id} n={n} listKey={key} />)}
+                  {extra.map((n) => <AgentNeedRow key={n.id} n={n} listKey={key} keepWhere={tasksAll} />)}
                 </List>
               )}
               {g.more || g.less ? (
@@ -555,12 +699,12 @@ function TaskListBody(_: { placeId: string }) {
         {/* Automations: their own group, last */}
         {autoGroup}
         {/* nothing at all: said once, never "yet" (3.0's) */}
-        {loaded && nothing && !q ? <Empty className="pt-3 text-fg3">{snap.tasks.length ? 'Nothing to do.' : 'No tasks on any machine. Ask a Coordinator to plan some.'}</Empty> : null}
+        {loaded && nothing && !q ? <Empty className="pt-3 text-fg3">{emptyText}</Empty> : null}
         {archivedGroup ? (
           <div key="archived">
             <GroupHeading label="Archived" count={archivedGroup.tasks.length} flip="group:archived" />
             <List>
-              {archivedGroup.tasks.map((t) => <TaskRow key={t.id} t={t} ix={order.indexOf(t)} where={whereOf(snap, t, { machine: true, project: true })} />)}
+              {archivedGroup.tasks.map((t) => <TaskRow key={t.id} t={t} ix={order.indexOf(t)} where={whereOf(snap, t, { machine: true, project: true }, tasksAll)} keepWhere={tasksAll} />)}
             </List>
           </div>
         ) : null}
@@ -698,6 +842,7 @@ function ArchivedLink({ list }: { place: Place; list?: ListView }) {
  *  tasks (Esc too), its heading and count, then the archived tasks, the latest archived first */
 function ArchivedList({ list: view }: { list: ListView }) {
   const snap = useSnap()!
+  const tasksAll = useUI((u) => u.tasksAll)
   const q = useUI((u) => filterOf(u, view.search, 'tasks'))
   const list = archivedIn(snap, view).filter((t) => !q || found(snap, t, q))
   const back = () => setUI({ archived: null, cur: 0 })
@@ -725,7 +870,7 @@ function ArchivedList({ list: view }: { list: ListView }) {
         {list.length ? (
           <List>
             {list.map((t, i) => (
-              <TaskRow key={t.id} t={t} ix={i} where={whereOf(snap, t, { machine: true, project: true })} />
+              <TaskRow key={t.id} t={t} ix={i} where={whereOf(snap, t, { machine: true, project: true }, tasksAll)} keepWhere={tasksAll} />
             ))}
           </List>
         ) : (
@@ -737,15 +882,17 @@ function ArchivedList({ list: view }: { list: ListView }) {
   )
 }
 
-/** more than one machine has tasks or automations: only then can the list go by machine (the window's `multi`) */
-function multiMachine(snap: Snapshot) {
-  return new Set([...snap.tasks.map((t) => t.on), ...Object.values(snap.automations ?? {}).flat().map((a) => a.machine || snap.host)]).size > 1
+/** more than one machine has tasks or automations in scope: only then can the list go by machine (the window's `multi`) */
+function multiMachine(snap: Snapshot, view?: Pick<ListView, 'chips'>) {
+  const ts = view ? tasksIn(snap, view) : snap.tasks
+  const autos = Object.values(snap.automations ?? {}).flat().filter((a) => !view || autoInScope(snap, view.chips, a))
+  return new Set([...ts.map((t) => t.on), ...autos.map((a) => a.machine || snap.host)]).size > 1
 }
 
 /** the grouping as the list shows it: by machine with one machine is by status, Machine › Space by space (the
  *  window's; the choice itself is kept) */
-function grouping(g: Groups, snap: Snapshot): Groups {
-  if (multiMachine(snap)) return g
+function grouping(g: Groups, snap: Snapshot, view?: Pick<ListView, 'chips'>): Groups {
+  if (multiMachine(snap, view)) return g
   const one = (b: GroupBy): GroupBy => (b === 'machine' ? 'status' : b === 'machine-project' ? 'project' : b)
   return { all: one(g.all), machine: one(g.machine) }
 }
@@ -758,12 +905,12 @@ function TasksMenu(_: { place: Place }) {
   const snap = useSnap()!
   const view = useStore((s) => listView(s.ui, snap))
   const level = view.level
-  const chosen = grouping(useUI((u) => u.groups), snap)
+  const chosen = grouping(useUI((u) => u.groups), snap, view)
   const by = groupFor(chosen, level)
   const phone = useUI((u) => u.device === 'phone')
   const [open, setOpen] = useState(false)
-  // the machine ones only while more than one machine has tasks (the window's)
-  const choices = groupChoices(level).filter((c) => multiMachine(snap) || !c.startsWith('machine'))
+  // the machine ones only while more than one machine has tasks in scope (the window's)
+  const choices = groupChoices(level).filter((c) => multiMachine(snap, view) || !c.startsWith('machine'))
   const B = phone ? RoundButton : IconButton
   return (
     <div className="relative">

@@ -1236,3 +1236,18 @@ export function MarkUpIcon() {
     </svg>
   )
 }
+
+/** The "All" scope toggle in panel headers (Artifacts and Tasks): soft selected pill when on. */
+export function AllToggle({ on, onToggle, title }: { on: boolean; onToggle: () => void; title?: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      title={title}
+      onClick={onToggle}
+      className="press-dim h-7 shrink-0 rounded-full px-2.5 text-[0.8125rem] font-medium text-fg2 hover:bg-hover hover:text-fg aria-pressed:bg-sel aria-pressed:text-fg coarse:h-9 phone:h-9 phone:text-[0.875rem]"
+    >
+      All
+    </button>
+  )
+}

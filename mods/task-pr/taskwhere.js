@@ -14,7 +14,10 @@ export const BROWSER = "tasks-thread-browser";
 // Only the shown task's: while another opens, its place isn't read yet (null).
 export function where() {
   const w = shared("tasks.thread.where");
-  return w && w.terminal === shared("tasks.thread")?.terminal ? w : null;
+  const th = shared("tasks.thread");
+  if (!w || !th || w.terminal !== th.terminal) return null;
+  if (th.task && w.ref && w.ref !== th.task) return null;
+  return w;
 }
 
 function find(node, id) {

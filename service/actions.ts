@@ -163,8 +163,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   }
   // the person's shared choices (pins, the sidebar, icons): in the service's document, in the window's own format
   const sh = compat.shared;
-  if (b?.type === "pin" && typeof b.chat === "string" && b.chat.endsWith("/worker") && sh) {
-    const t = compat.taskOf(b.chat.slice(0, -7));
+  if (b?.type === "pin" && typeof b.chat === "string" && b.chat.includes("/") && sh) {
+    const t = compat.taskOf(b.chat.split("/")[0]);
     if (!t) throw new Error("That task isn't here any more.");
     const now = new Set<string>(Array.isArray(sh.value("tasks.pinned")) ? sh.value("tasks.pinned") : []);
     if (b.on) now.add(t.pin); else now.delete(t.pin);

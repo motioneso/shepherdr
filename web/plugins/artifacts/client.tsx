@@ -32,6 +32,7 @@ import { useDialogFocus } from '@client/focus.ts'
 import { useMotion } from '@client/motion.ts'
 import { isDark, useDark } from '@client/theme.ts'
 import {
+  AllToggle,
   BackIcon,
   FitIcon,
   NextIcon,
@@ -693,10 +694,7 @@ function ArtifactList(_: { placeId: string }) {
       <div className="flex items-center gap-2 px-3 pt-2 phone:px-4">
         <span className="shrink-0 font-semibold">Artifacts</span>
         <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-fg3 phone:text-[0.9375rem]">{all ? 'All folders' : store?.name ?? here.name}</span>
-        <button type="button" aria-pressed={all} onClick={() => setAll(!all)}
-          className="press-dim h-7 shrink-0 rounded-full px-2.5 text-[0.8125rem] font-medium text-fg2 hover:bg-hover hover:text-fg aria-pressed:bg-sel aria-pressed:text-fg coarse:h-9 phone:h-9 phone:text-[0.875rem]">
-          All
-        </button>
+        <AllToggle on={all} onToggle={() => setAll(!all)} />
       </div>
       <FilterBox
         label="Filter artifacts"

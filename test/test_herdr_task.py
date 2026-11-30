@@ -1565,5 +1565,56 @@ class AssistantPane(unittest.TestCase):
             self.assertEqual(launch.coordinator_in("sp1"), "a1")
 
 
+class CrossSpaceIsolation(unittest.TestCase):
+    """Acting on a task from another space (even with an identical prefix/key like DUPT-1)
+    touches only that space's task and never one in the current space."""
+
+    def test_acting_on_other_space_with_same_key_leaves_current_space_untouched(self):
+        sys.path.insert(0, BIN)
+        from herdr_task import base, cli, store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            space_a = os.path.join(tmp, "alpha", "duptest")
+            space_b = os.path.join(tmp, "beta", "duptest")
+            os.makedirs(space_a)
+            os.makedirs(space_b)
+            prev_cwd = os.getcwd()
+
+            def run_cli(*args):
+                out = io.StringIO()
+                with mock.patch.object(sys, "argv", ["herdr-task", *args, "--json"]), contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(), 0)
+                return json.loads(out.getvalue())
+
+            with mock.patch.object(store, "STORE", os.path.join(tmp, "tasks")), \
+                 mock.patch.object(store, "LEGACY", os.path.join(tmp, "legacy")), \
+                 mock.patch.object(base, "hc_json", return_value={"terminals": []}):
+                # Create tasks in two separate spaces and force an identical prefix (DUPT-1 in both)
+                # to prove acting on Space B's task never touches Space A's task with the same key.
+                a1 = run_cli("add", "--here", "--folder", space_a, "Alpha task")
+                b1 = run_cli("add", "--here", "--folder", space_b, "Beta task")
+                for f in Path(tmp, "tasks").glob("*.json"):
+                    d = json.loads(f.read_text())
+                    d["prefix"] = "DUPT"
+                    f.write_text(json.dumps(d))
+                self.assertEqual(run_cli("show", "DUPT-1", "--folder", space_a)["title"], "Alpha task")
+                self.assertEqual(run_cli("show", "DUPT-1", "--folder", space_b)["title"], "Beta task")
+
+                # Act on Space B's DUPT-1 (mark done) while cwd is Space A (simulating current space = A).
+                try:
+                    os.chdir(space_a)
+                    run_cli("done", "DUPT-1", "--folder", space_b)
+                finally:
+                    os.chdir(prev_cwd)
+
+                # Space B's DUPT-1 is now done; Space A's DUPT-1 is still untouched (todo).
+                a_after = run_cli("show", "DUPT-1", "--folder", space_a)
+                b_after = run_cli("show", "DUPT-1", "--folder", space_b)
+                self.assertEqual(a_after["state"], "todo")
+                self.assertEqual(a_after["title"], "Alpha task")
+                self.assertEqual(b_after["state"], "done")
+                self.assertEqual(b_after["title"], "Beta task")
+
+
 if __name__ == "__main__":
     unittest.main()

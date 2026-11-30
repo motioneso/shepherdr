@@ -26,9 +26,11 @@ import {
   panelHere,
   placeOf,
   registry,
+  setTasksAll,
   setUI,
   taskInMiddle,
   taskOf,
+  taskSpaceKey,
   togglePin,
   pinTask,
   useSnap,
@@ -47,6 +49,7 @@ import { Drawer as SlideDrawer, Stack } from './Stack.tsx'
 import { machineName, type Place, type Snapshot, type Task } from '@shared/types.ts'
 import { badgeCount } from '@shared/inbox.ts'
 import {
+  AllToggle,
   BackIcon,
   BellIcon,
   ChatIcon,
@@ -384,10 +387,27 @@ function InboxAttention() {
   return <InboxBadge count={badgeCount(snap.inbox?.cards ?? [])} />
 }
 
+/** Header subtitle next to "Tasks": the active space's name when All is off, else "All spaces" or the picked space(s). */
+function tasksScopeText(snap: Snapshot, place: Place, tasksAll: boolean, tasksSpaces: string[]) {
+  const scopeLabel = TK.scopeLabel as (o: { allSpaces?: boolean; activeSpaceName?: string; selectedNames?: string[] }) => string
+  if (!tasksAll) return scopeLabel({ allSpaces: false, activeSpaceName: place.name })
+  const names = tasksSpaces
+    .map((k) => {
+      const p = snap.places.find((x) => x.id === k)
+      if (p) return p.name
+      if (k.startsWith('list:') && snap.tasks.some((t) => taskSpaceKey(snap, t) === k)) return k.slice(k.indexOf('|') + 1)
+      return null
+    })
+    .filter((x): x is string => !!x)
+  return scopeLabel({ allSpaces: true, activeSpaceName: place.name, selectedNames: names })
+}
+
 /** The lists' tasks, inbox, or artifacts: what their chips hold */
 function SideList({ snap }: { snap: Snapshot }) {
   const place = placeOf(snap, useUI((u) => u.place))
   const view = useStore((s) => listView(s.ui, snap))
+  const tasksAll = useUI((u) => u.tasksAll)
+  const tasksSpaces = useUI((u) => u.tasksSpaces)
   const shown = useUI((u) => u.side)
   const inboxCard = useUI((u) => u.inboxCard)
   const Tasks = registry.views.tasks
@@ -400,6 +420,7 @@ function SideList({ snap }: { snap: Snapshot }) {
   const herdr = (shown === 'files' || shown === 'changes') && Space && (snap.panels ?? ['files', 'changes']).includes(shown) ? shown : null
   const side = herdr ?? ((shown === 'artifacts' && Artifacts) || (shown === 'needs' && Needs) || (shown === 'inbox' && Inbox) ? shown : 'tasks')
   const title = { tasks: 'Tasks', needs: 'Needs you', artifacts: 'Artifacts', inbox: 'Inbox', files: 'Files', changes: 'Changes' }[side]
+  const scopeText = side === 'tasks' ? tasksScopeText(snap, place, tasksAll, tasksSpaces) : ''
   // When an inbox card is open inline on a wide screen, InboxDetail renders its own "‹ Inbox" header.
   const inboxInline = side === 'inbox' && !!inboxCard
   return (
@@ -407,10 +428,12 @@ function SideList({ snap }: { snap: Snapshot }) {
       {inboxInline ? null : (
         <Head>
           {/* 3.0's side panel: its name over it; which one shows (and what needs you, counted) is the tab bar's buttons */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <h2 className="min-w-0 truncate font-semibold">{title}</h2>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h2 className="shrink-0 font-semibold">{title}</h2>
+            {side === 'tasks' ? <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-fg3 phone:text-[0.9375rem]">{scopeText}</span> : null}
             {side === 'inbox' ? <InboxAttention /> : null}
           </div>
+          {side === 'tasks' ? <AllToggle on={tasksAll} onToggle={() => setTasksAll(!tasksAll)} title={tasksAll ? 'Showing all spaces' : 'Show tasks from all spaces'} /> : null}
           {side === 'tasks' && TasksMenu ? <TasksMenu key={view.key} place={place} /> : null}
         </Head>
       )}
@@ -632,14 +655,18 @@ function PaneButtons({ i }: { i: number }) {
 /** a space's tasks in a pane */
 function TasksPane({ place, i }: { place: Place; i: number }) {
   const snap = useSnap()!
+  const tasksAll = useUI((u) => u.tasksAll)
+  const tasksSpaces = useUI((u) => u.tasksSpaces)
   const Tasks = registry.views.tasks
   const TasksMenu = registry.views.tasksMenu
+  const scopeText = tasksScopeText(snap, place, tasksAll, tasksSpaces)
   return (
     <section aria-label={`Tasks of ${place.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Head>
         {i ? null : <PlacesToggle when="closed" />}
         <TasksIcon className={clsx(ic, 'text-fg2')} />
-        <Who name={<span className="flex items-center gap-1.5">Tasks<TaskAttention /></span>} kind={placeKind(snap, place) ? `${place.name} · ${placeKind(snap, place)}` : place.name} />
+        <Who name={<span className="flex items-center gap-1.5">Tasks<TaskAttention /></span>} kind={tasksAll ? scopeText : placeKind(snap, place) ? `${place.name} · ${placeKind(snap, place)}` : place.name} />
+        <AllToggle on={tasksAll} onToggle={() => setTasksAll(!tasksAll)} title={tasksAll ? 'Showing all spaces' : 'Show tasks from all spaces'} />
         {TasksMenu ? <TasksMenu key={place.id} place={place} /> : null}
         <PaneButtons i={i} />
       </Head>
@@ -839,6 +866,8 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
   const place = placeOf(snap, useUI((u) => u.place))
   // Tasks and Artifacts show what their chips hold: pinned, the top bar says so and names them
   const view = useStore((s) => listView(s.ui, snap))
+  const tasksAll = useUI((u) => u.tasksAll)
+  const tasksSpaces = useUI((u) => u.tasksSpaces)
   const tab = useUI((u) => u.tab)
   const keyboard = useUI((u) => u.keyboard)
   // the space's other agent tab picked in ⋯ and shown as its chat
@@ -848,6 +877,7 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
   const TasksMenu = registry.views.tasksMenu
   const Artifacts = registry.views.artifacts
   const Inbox = registry.views.inbox
+  const scopeText = tab === 'tasks' ? tasksScopeText(snap, place, tasksAll, tasksSpaces) : undefined
   return (
     <div data-drawer-from className="relative flex min-h-0 flex-1 flex-col">
       <PhoneTop
@@ -855,7 +885,7 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
         // as 3.0's panels: the chat names its space; Tasks, Artifacts and Inbox are their panels, everything in them
         name={tab === 'tasks' ? 'Tasks' : tab === 'artifacts' ? 'Artifacts' : tab === 'inbox' ? 'Inbox' : place.name}
         icon={tab === 'chat' ? <PlaceIcon level={2} className="text-fg2" /> : undefined}
-        kind={tab === 'chat' ? placeKind(snap, place) : undefined}
+        kind={tab === 'chat' ? placeKind(snap, place) : scopeText}
         mark={tab === 'chat' ? <PlaceMarks place={place} /> : undefined}
         right={
           tab === 'chat' ? (
@@ -866,7 +896,12 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
               <PlaceMenu place={place} />
             </>
           ) : (
-            tab === 'tasks' && TasksMenu ? <TasksMenu key={view.key} place={place} /> : null
+            tab === 'tasks' ? (
+              <div className="flex items-center gap-1">
+                <AllToggle on={tasksAll} onToggle={() => setTasksAll(!tasksAll)} title={tasksAll ? 'Showing all spaces' : 'Show tasks from all spaces'} />
+                {TasksMenu ? <TasksMenu key={view.key} place={place} /> : null}
+              </div>
+            ) : null
           )
         }
       />

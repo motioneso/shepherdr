@@ -15,7 +15,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, panes, agents, readTextFile, watchFolder, home, theme, closeOverlay, props, shared, setShared } from "herdr";
 import { showInSidebar, backToList } from "./sidebar.js";
 import { artifactCli as cli, showViewer } from "./artview.js";
-import { toast, plainError, TEXT, RADIUS } from "./ui.js";
+import { toast, plainError, pillToggle, TEXT, RADIUS } from "./ui.js";
 
 const ICON = "mods/artifacts/artifacts.svg";
 const modOf = (machine, id) => (machine ? `art-${machine.replace(/[^A-Za-z0-9_-]+/g, "-")}-${id}` : `art-${id}`);
@@ -174,7 +174,7 @@ export default class Artifacts extends View {
       .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Artifacts"))
         .child(div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(this.all ? "All folders" : this.store?.name ?? ""))
-        .child(this.toggle("art-all", "All", this.all, t, (cx) => { this.all = !this.all; this.loaded = null; cx.spawn(async (cx) => this.load(cx)); })))
+        .child(pillToggle("art-all", "All", this.all, (_e, cx) => { this.all = !this.all; this.loaded = null; cx.spawn(async (cx) => this.load(cx)); })))
       .when(Boolean(this.store), (el) => el.child(this.searchField(t)))
       // A press in the list gives it the keyboard: F then goes to the search field.
       .child(v_flex().id("art-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
@@ -230,14 +230,6 @@ export default class Artifacts extends View {
       .child(div().max_w(250).text_center().text_size(TEXT.label).text_color(t.muted)
         .child(this.all ? "Reports, boards and forms agents make show here."
           : `Reports, boards and forms agents make for ${this.store.name} show here. Ask an agent to make one.`));
-  }
-
-  toggle(id, label, on, t, fn) {
-    return h_flex().id(id).h(24).px(8).flex_none().items_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.label).font_medium()
-      .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted)
-      .hover((s) => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => { fn(cx); cx.notify(); })
-      .child(label);
   }
 
   // Which version, who made it and when: "v3 · Claude Code · 2h ago".
