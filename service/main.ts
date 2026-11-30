@@ -36,6 +36,7 @@ import * as W from "../core/worktree.js";
 import { browserRelay } from "./browser.ts";
 import { voiceCall, type ChatView } from "./voice.ts";
 import { Artifacts } from "./artifacts.ts";
+import { Inbox } from "./inbox.ts";
 import { Settings, onWritten, PUSH, pushBody } from "./settings.ts";
 import { Secrets } from "./secrets.ts";
 import { Agents } from "./agents.ts";
@@ -161,6 +162,12 @@ artifacts.hub = hub;
 artifacts.machines = () => model.machineNames();
 artifacts.on(() => model.rebuild());
 artifacts.start();
+const inbox = new Inbox();
+inbox.hub = hub;
+inbox.machines = () => model.machineNames();
+inbox.spaces = () => compat.rawSpaces();
+inbox.on(() => model.rebuild());
+inbox.start();
 const asks = new Asks();
 compat.asks = asks;
 asks.on(() => { model.rebuild(); live.chats?.refreshAll(); });
@@ -192,7 +199,7 @@ compat.shared = { value: (k) => model.value(k), set: (k, v) => store.set(k, v) }
 store.on(() => model.rebuild());
 void store.load().catch(() => {});
 const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(alertNewAnd(compat.snapshot({
-  host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
+  host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, inbox: inbox.data(), automations: b.automations,
   settings: [...settings.sections(webNow ?? (me ? `https://${me.dns}/shepherdr/` : null), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null })), b.machines, me?.host ?? "this machine"),
     // Secrets, as the window's page (Everywhere's and each space's own): every kept secret and where, and the agents
     // waiting on one
@@ -560,6 +567,14 @@ const server = Bun.serve<{ who: string }>({
         // Settings › Agents' model menu (the window's, settings mode): every installed CLI's models, levels, Fast and
         // permission modes
         try { if (!settings.choices) await readDefaults(); return json({ ok: true, menus: settings.choices?.menus ?? {}, permDefault: settings.choices?.permDefault ?? {}, clis: await compat.agents!.choices(null) }); }
+        catch (err) { return json({ ok: false, error: (err as Error).message }); }
+      }
+      if (body?.type === "inbox-reply" && typeof body.id === "string") {
+        try { return json(await inbox.reply(body.id, typeof body.text === "string" ? body.text : "", typeof body.machine === "string" ? body.machine : null)); }
+        catch (err) { return json({ ok: false, error: (err as Error).message }); }
+      }
+      if (body?.type === "inbox-dismiss" && typeof body.id === "string") {
+        try { return json(await inbox.dismiss(body.id, typeof body.machine === "string" ? body.machine : null)); }
         catch (err) { return json({ ok: false, error: (err as Error).message }); }
       }
       try { return json(await act(hub, body, compat)); } catch (err) { return new Response((err as Error).message, { status: 400 }); }

@@ -1,6 +1,8 @@
 // The view model every source (live herdr, demo) fills and the screen draws.
 // Plain JSON both ways: the server sends a Snapshot and chat contents; the client sends Actions.
 import type { BrowserNote } from './browser.ts'
+import type { InboxData } from './inbox.ts'
+export type { InboxCard, InboxData } from './inbox.ts'
 
 /** Status marks: red needs you, green ready, green turning ring merging, amber working, grey ring idle or to do, grey
  * clock queued, grey check done, dashed ring unreachable. */
@@ -1194,6 +1196,8 @@ export interface Snapshot {
   /** the sidebar's sections, as Slack's, each with its spaces in the human's order: the top ones first (Pinned, id
    *  'pinned', among them), then each machine's, its machine in order (shared/order.ts) */
   sections?: Section[]
+  /** inbox cards agents posted for the human (herdr-inbox): open cards newest first, then the newest 30 done */
+  inbox?: InboxData
 }
 
 export type Action =
@@ -1279,6 +1283,10 @@ export type Action =
   /** chats you have read, each up to its Snapshot.last as the screen saw it. Kept by the machine the screen talks to,
       never sent on to another */
   | { type: 'read'; chats: Record<string, number> }
+  /** reply to an inbox card (herdr-inbox): sends "Re: <task or title> - <text>" to its agent and marks it done */
+  | { type: 'inbox-reply'; id: string; text: string; machine?: string | null }
+  /** dismiss / mark an inbox card read (herdr-inbox done without a reply) */
+  | { type: 'inbox-dismiss'; id: string; machine?: string | null }
 
 /** an agent's terminal as herdr draws it: its recent lines (ANSI), and the pane's size in cells (none from an older
  *  machine) */

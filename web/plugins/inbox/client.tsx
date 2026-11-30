@@ -1,0 +1,456 @@
+// Inbox: cards agents post for the person (herdr-inbox — questions with options to pick, and
+// answers to read). Lists open cards newest first, then a collapsible Done list (newest 30),
+// matching the desktop Inbox panel (ben/mods/inbox). Replies go back into the posting agent's
+// terminal as "Re: <task or title> - <reply>" before the card is marked done.
+import clsx from 'clsx'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { act, definePlugin, setUI, useSnap, useUI } from '@client/kernel.ts'
+import { BackIcon, CheckIcon, Empty, Ghost, Head, InboxIcon, PhoneTop, Primary, RoundButton, TextBox, XIcon, field, ic } from '@client/ui.tsx'
+import { Markdown } from '@plugins/chat/markdown.tsx'
+import { toast } from '@plugins/alerts/toasts.tsx'
+import { doneCards, linkify, openCards, type InboxCard } from '@shared/inbox.ts'
+
+const KIND: Record<string, string> = { question: 'Question', answer: 'Answer' }
+
+function ago(ms: number) {
+  if (!ms) return ''
+  const m = Math.floor((Date.now() - ms) / 60000)
+  if (m < 1) return 'just now'
+  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`
+}
+
+/** Brief confirmation banner shown at the top of the list right after a reply or mark-read lands. */
+type Notice = { id: number; title: string; detail?: string }
+let notice: Notice | null = null
+let noticeTimer: ReturnType<typeof setTimeout> | null = null
+const noticeListeners = new Set<() => void>()
+function showNotice(title: string, detail?: string) {
+  if (noticeTimer) clearTimeout(noticeTimer)
+  notice = { id: Date.now(), title, detail }
+  noticeListeners.forEach((f) => f())
+  noticeTimer = setTimeout(() => {
+    notice = null
+    noticeTimer = null
+    noticeListeners.forEach((f) => f())
+  }, 6000)
+}
+function clearNotice() {
+  if (noticeTimer) clearTimeout(noticeTimer)
+  noticeTimer = null
+  notice = null
+  noticeListeners.forEach((f) => f())
+}
+const useNotice = () =>
+  useSyncExternalStore(
+    (f) => {
+      noticeListeners.add(f)
+      return () => void noticeListeners.delete(f)
+    },
+    () => notice,
+  )
+
+/** Re-renders relative timestamps once a minute, as the desktop panel does. */
+function useMinuteTick() {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 60_000)
+    return () => clearInterval(t)
+  }, [])
+}
+
+function errorWords(e: unknown) {
+  if (e instanceof TypeError) return "That didn't go through: Shepherdr can't be reached."
+  if (e instanceof Error && e.message) return e.message
+  return "That didn't go through."
+}
+
+function CardRow({ card, isDone, onOpen }: { card: InboxCard; isDone: boolean; onOpen: () => void }) {
+  const kind = KIND[card.kind] ?? card.kind
+  const when = ago(isDone ? card.answered_at : card.created)
+  const opts = !isDone && card.options.length > 0 ? `${card.options.length} option${card.options.length === 1 ? '' : 's'}` : ''
+  const meta = [card.task, card.machine, opts, isDone ? (card.reply ? 'Answered' : card.kind === 'answer' ? 'Read' : 'Dismissed') : '']
+    .filter(Boolean)
+    .join(' · ')
+  return (
+    <button
+      type="button"
+      data-inbox-card={card.id}
+      data-inbox-state={isDone ? 'done' : 'open'}
+      onClick={onOpen}
+      className={clsx(
+        'press flex min-h-12 w-full min-w-0 flex-col gap-1 rounded-row px-3 py-2.5 text-left transition-colors hover:bg-hover active:bg-hover phone:min-h-[60px] phone:px-3.5 phone:py-3',
+      )}
+    >
+      <div className="flex w-full min-w-0 items-baseline gap-2">
+        <span
+          className={clsx(
+            'shrink-0 text-xs font-medium phone:text-[0.8125rem]',
+            isDone ? 'text-fg3' : card.kind === 'question' ? 'text-accent' : 'text-fg2',
+          )}
+        >
+          {kind}
+        </span>
+        <span
+          className={clsx(
+            'min-w-0 flex-1 font-medium break-words phone:line-clamp-2 desktop:truncate',
+            isDone ? 'text-fg2' : 'text-fg',
+          )}
+        >
+          {card.title}
+        </span>
+        {when ? <span className="shrink-0 text-xs text-fg3 tabular-nums phone:text-[0.8125rem]">{when}</span> : null}
+      </div>
+      {meta ? (
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-fg3 phone:text-[0.8125rem]">
+          {card.task ? <span className="shrink-0 font-mono">{card.task}</span> : null}
+          {card.task && meta.length > card.task.length ? <span aria-hidden>·</span> : null}
+          <span className="min-w-0 truncate">
+            {[card.machine, opts, isDone ? (card.reply ? `You: ${card.reply}` : card.kind === 'answer' ? 'Read' : 'Dismissed') : '']
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </div>
+      ) : null}
+    </button>
+  )
+}
+
+function InboxList() {
+  const snap = useSnap()!
+  const [showDone, setShowDone] = useState(false)
+  const sent = useNotice()
+  useMinuteTick()
+
+  const cards = snap.inbox?.cards ?? []
+  const down = snap.inbox?.down ?? []
+  const open = openCards(cards)
+  const done = doneCards(cards)
+
+  const openCard = (c: InboxCard) => {
+    clearNotice()
+    setUI({ inboxCard: c.id })
+  }
+
+  return (
+    <div data-inbox-list className="flex min-w-0 flex-col gap-1 p-2 phone:p-3">
+      {sent ? (
+        <div
+          role="status"
+          data-inbox-sent
+          className="mb-1 flex items-center gap-2 rounded-xl border border-line bg-well px-3 py-2.5 text-[0.8125rem] text-ready-fg phone:text-sm"
+        >
+          <CheckIcon className="size-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <span className="font-medium">{sent.title}</span>
+            {sent.detail ? <span className="text-fg2"> · {sent.detail}</span> : null}
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss notice"
+            onClick={clearNotice}
+            className="grid size-7 shrink-0 place-items-center rounded-full text-fg3 hover:bg-hover hover:text-fg"
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+      {down.map((m) => (
+        <div
+          key={m}
+          className="mb-1 rounded-xl border border-line bg-well px-3 py-2.5 text-xs text-fg2 phone:text-sm"
+        >
+          Can&apos;t reach {m}. Showing what it last sent.
+        </div>
+      ))}
+      {!open.length ? (
+        <div className="flex flex-col items-center gap-2 px-5 py-10 text-center">
+          <InboxIcon className="size-6 text-fg3" />
+          <p className="pt-1 font-medium text-fg">Nothing waiting on you.</p>
+          <p className="max-w-[260px] text-[0.8125rem] text-fg2 phone:text-sm">
+            Questions and answers from agents show here.
+          </p>
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-0.5">
+          {open.map((c) => (
+            <CardRow key={`${c.machine ?? ''}:${c.id}`} card={c} isDone={false} onOpen={() => openCard(c)} />
+          ))}
+        </div>
+      )}
+      {done.length > 0 ? (
+        <div className="mt-2 flex min-w-0 flex-col gap-0.5 border-t border-line pt-2">
+          <button
+            type="button"
+            data-inbox-done-toggle
+            aria-expanded={showDone}
+            onClick={() => setShowDone((v) => !v)}
+            className="press flex min-h-10 w-full items-center gap-1.5 rounded-row px-3 text-left text-[0.8125rem] font-medium text-fg2 hover:bg-hover hover:text-fg phone:min-h-11 phone:text-sm"
+          >
+            <span aria-hidden>{showDone ? '▾' : '▸'}</span>
+            <span>Done ({done.length})</span>
+          </button>
+          {showDone
+            ? done.map((c) => (
+                <CardRow key={`${c.machine ?? ''}:${c.id}`} card={c} isDone onOpen={() => openCard(c)} />
+              ))
+            : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function InboxDetail({ cardId, inline = false }: { cardId: string; inline?: boolean }) {
+  const snap = useSnap()!
+  const device = useUI((u) => u.device)
+  const keyboard = useUI((u) => u.keyboard)
+  const phone = device === 'phone' && !inline
+  useMinuteTick()
+
+  const card = (snap.inbox?.cards ?? []).find((c) => c.id === cardId) ?? null
+  const [reply, setReply] = useState('')
+  const [busy, setBusy] = useState<string | null>(null) // 'send' | 'dismiss' | `opt:${i}` | null
+  const [note, setNote] = useState<string | null>(null)
+  const boxRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    setReply('')
+    setBusy(null)
+    setNote(null)
+  }, [cardId])
+
+  const back = () => setUI({ inboxCard: null })
+
+  const send = async (text: string, tag: string) => {
+    const clean = text.trim()
+    if (!card || !clean || busy) return
+    setBusy(tag)
+    setNote(null)
+    try {
+      const r = (await act({
+        type: 'inbox-reply',
+        id: card.id,
+        text: clean,
+        machine: card.machine ?? null,
+      })) as { ok?: boolean; error?: string; sentTo?: string }
+      if (r?.ok === false) {
+        setNote(r.error || "That didn't go through.")
+        return
+      }
+      setReply('')
+      const summary = clean.length > 60 ? `${clean.slice(0, 59)}…` : clean
+      showNotice('Reply sent', summary)
+      toast({ title: 'Reply sent', body: summary, level: 'success' })
+      back()
+    } catch (e) {
+      setNote(errorWords(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const dismiss = async () => {
+    if (!card || busy) return
+    setBusy('dismiss')
+    setNote(null)
+    try {
+      const r = (await act({
+        type: 'inbox-dismiss',
+        id: card.id,
+        machine: card.machine ?? null,
+      })) as { ok?: boolean; error?: string }
+      if (r?.ok === false) {
+        setNote(r.error || "Couldn't dismiss it.")
+        return
+      }
+      const label = card.kind === 'answer' ? 'Marked read' : 'Dismissed'
+      showNotice(label, card.title)
+      toast({ title: label, body: card.title, level: 'success' })
+      back()
+    } catch (e) {
+      setNote(errorWords(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const header = phone ? (
+    <PhoneTop
+      left={
+        <RoundButton label="Back to Inbox" onClick={back}>
+          <BackIcon className={ic} />
+        </RoundButton>
+      }
+      name={card ? card.title : 'Inbox'}
+      expandName={Boolean(card)}
+      kind={
+        card
+          ? [KIND[card.kind] ?? card.kind, card.task, card.machine].filter(Boolean).join(' · ')
+          : undefined
+      }
+    />
+  ) : (
+    <Head className="gap-1.5!">
+      <button
+        type="button"
+        onClick={back}
+        className="press-dim inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full pr-2.5 pl-1.5 text-[0.8125rem] text-fg2 hover:bg-hover hover:text-fg"
+      >
+        <BackIcon className={ic} />
+        Inbox
+      </button>
+      <h2 className="min-w-0 flex-1 truncate font-semibold">{card ? card.title : 'Inbox'}</h2>
+    </Head>
+  )
+
+  if (!card) {
+    return (
+      <section data-inbox-detail className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+        {header}
+        <Empty>This card is gone.</Empty>
+      </section>
+    )
+  }
+
+  const isOpen = card.state === 'open'
+  const dismissLabel = card.kind === 'answer' ? 'Mark read' : 'Dismiss'
+  const metaLine = [KIND[card.kind] ?? card.kind, card.task, card.machine, ago(card.created)].filter(Boolean).join(' · ')
+
+  return (
+    <section data-inbox-detail data-inbox-card-id={card.id} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+      {header}
+      <div className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3.5 phone:px-4 phone:py-4">
+        <div className="flex min-w-0 flex-col gap-3.5">
+          <p className="text-xs text-fg3 phone:text-[0.8125rem]">{metaLine}</p>
+
+          <div className="prose-reply min-w-0 text-sm/6 text-fg break-words phone:text-[0.9375rem]/6">
+            <Markdown text={linkify(card.body) || ' '} />
+          </div>
+
+          {isOpen && card.options.length > 0 ? (
+            <div data-inbox-options className="flex min-w-0 flex-col gap-2 pt-1 phone:gap-2.5">
+              {card.options.map((opt, i) => {
+                const tag = `opt:${i}`
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    data-inbox-option={i}
+                    disabled={busy !== null}
+                    onClick={() => void send(opt, tag)}
+                    className={clsx(
+                      'press flex min-h-10 w-full min-w-0 items-center justify-between gap-2 rounded-xl bg-well px-3.5 py-2.5 text-left text-sm font-medium text-fg shadow-[inset_0_0_0_1px_var(--line2)] transition-colors enabled:hover:bg-hover enabled:active:bg-hover disabled:cursor-default disabled:opacity-50 phone:min-h-12 phone:px-4 phone:py-3 phone:text-[0.9375rem]',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 break-words">{busy === tag ? 'Sending…' : opt}</span>
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
+
+          {note ? (
+            <div
+              role="alert"
+              data-inbox-error
+              className="rounded-xl border border-need/30 bg-need/8 px-3.5 py-2.5 text-[0.8125rem] text-need-fg break-words phone:text-sm"
+            >
+              {note}
+            </div>
+          ) : null}
+
+          {!isOpen ? (
+            <div
+              data-inbox-answered
+              className="rounded-xl border border-line bg-well px-3.5 py-3 text-[0.8125rem] text-fg2 phone:text-sm"
+            >
+              {card.reply ? (
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="flex items-center gap-1.5 font-medium text-ready-fg">
+                    <CheckIcon className="size-4 shrink-0" />
+                    <span>You answered{card.answered_at ? ` · ${ago(card.answered_at)}` : ''}</span>
+                  </div>
+                  <div className="prose-reply min-w-0 text-fg break-words">
+                    <Markdown text={linkify(card.reply)} />
+                  </div>
+                </div>
+              ) : (
+                <span>{card.kind === 'answer' ? 'Marked read.' : 'Dismissed.'}</span>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {isOpen ? (
+        <div
+          data-kb
+          data-inbox-composer
+          className={clsx(
+            'flex shrink-0 flex-col gap-2.5 border-t border-line bg-bg px-3.5 pt-2.5',
+            phone && !keyboard ? 'pb-[max(env(safe-area-inset-bottom),--spacing(3.5))]' : 'pb-3',
+          )}
+        >
+          <TextBox
+            ref={boxRef}
+            label="Your reply"
+            value={reply}
+            onChange={setReply}
+            disabled={busy !== null}
+            placeholder="Your reply"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && (e.metaKey || e.ctrlKey || device === 'desktop')) {
+                e.preventDefault()
+                void send(reply, 'send')
+              }
+            }}
+            className={clsx(
+              field,
+              'max-h-32 w-full min-w-0 overflow-y-auto! rounded-xl bg-well px-3.5 py-2.5 text-sm/5 text-fg placeholder:text-fg3 phone:text-base/6',
+            )}
+          />
+          <div className="flex items-center justify-between gap-2">
+            <Ghost
+              data-inbox-dismiss
+              disabled={busy !== null}
+              onClick={() => void dismiss()}
+              className="phone:min-h-11 phone:px-4"
+            >
+              {busy === 'dismiss' ? 'Saving…' : dismissLabel}
+            </Ghost>
+            <Primary
+              data-inbox-send
+              disabled={busy !== null || !reply.trim()}
+              onClick={() => void send(reply, 'send')}
+              className="phone:min-h-11 phone:px-5"
+            >
+              {busy === 'send' ? 'Sending…' : 'Send'}
+            </Primary>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+/** Side-panel Inbox view (wide screens) and PhoneHome list view (phone pushes InboxDetail on tap). */
+function InboxView() {
+  const device = useUI((u) => u.device)
+  const inboxCard = useUI((u) => u.inboxCard)
+  if (device !== 'phone' && inboxCard) {
+    return <InboxDetail cardId={inboxCard} inline />
+  }
+  return (
+    <div className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain">
+      <InboxList />
+    </div>
+  )
+}
+
+export default definePlugin({
+  name: 'inbox',
+  setup(reg) {
+    reg.views.inbox = InboxView
+    reg.views.inboxDetail = InboxDetail
+  },
+})

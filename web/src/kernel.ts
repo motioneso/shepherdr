@@ -36,6 +36,10 @@ export interface Views {
   placesMenu: FC
   /** everything waiting on the human, on every machine, each with its answer (needs) */
   needs: FC
+  /** inbox cards list (and inline detail on wide screens) (inbox) */
+  inbox: FC
+  /** full-screen inbox card detail pushed on phones (inbox) */
+  inboxDetail: FC<{ cardId: string }>
   /** the settings page */
   settings: FC
   /** ⌘K: search and jump (keyboard) */
@@ -195,10 +199,12 @@ export interface UI {
   place: string
   /** the open task: its agent's chat */
   task: string | null
-  /** phone: Chat, Needs you, Tasks or Artifacts */
-  tab: 'chat' | 'needs' | 'tasks' | 'artifacts'
-  /** a wide screen's right-hand column: Needs you, the place's Tasks or its Artifacts, remembered on this device */
-  side: 'needs' | 'tasks' | 'artifacts' | 'files' | 'changes'
+  /** phone: Chat, Needs you, Tasks, Artifacts or Inbox */
+  tab: 'chat' | 'needs' | 'tasks' | 'artifacts' | 'inbox'
+  /** a wide screen's right-hand column: Needs you, the place's Tasks, Artifacts, Inbox, Files or Changes */
+  side: 'needs' | 'tasks' | 'artifacts' | 'files' | 'changes' | 'inbox'
+  /** the open inbox card id (herdr-inbox) */
+  inboxCard: string | null
   /** the tab bar's open panel button pressed again: the right-hand column hides, as 3.0's side panel (wide screens) */
   sideShut?: boolean
   /** a space's other agent tabs (t:<address>) shown as their chat rather than their terminal (3.0's Chat | Terminal) */
@@ -302,7 +308,7 @@ interface State {
 
 // Shepherdr 3 has no Needs you view: what needs you is the Tasks panel's first section (an old link's tab goes there)
 function tabOf(t: string | null): UI['tab'] {
-  return t === 'needs' ? 'tasks' : t === 'tasks' || t === 'artifacts' ? t : 'chat'
+  return t === 'needs' ? 'tasks' : t === 'tasks' || t === 'artifacts' || t === 'inbox' ? t : 'chat'
 }
 
 const TASK_FILTER = 'shepherdr.taskFilter'
@@ -368,7 +374,7 @@ const SIDE = 'shepherdr.side'
 function loadSide(): UI['side'] {
   try {
     const side = localStorage.getItem(SIDE)
-    return side === 'artifacts' || side === 'files' || side === 'changes' ? side : 'tasks'
+    return side === 'artifacts' || side === 'files' || side === 'changes' || side === 'inbox' ? side : 'tasks'
   } catch {
     return 'tasks'
   }
@@ -397,6 +403,7 @@ let state: State = {
     task: params.get('task'),
     tab: tabOf(params.get('tab')),
     side: loadSide(),
+    inboxCard: params.get('card'),
     lists: loadLists(),
     settings: null,
     drawer: false,
@@ -1399,7 +1406,7 @@ export function togglePlaces() {
 }
 
 export function goPlace(id: string) {
-  setUI((ui) => ({ ...placeInPane(ui, id), place: id, task: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
+  setUI((ui) => ({ ...placeInPane(ui, id), place: id, task: null, inboxCard: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
 }
 
 /** a task opens straight into its agent's chat */
@@ -1415,6 +1422,7 @@ export function openTask(id: string) {
   setUI((ui) => ({
     ...(panesHere(ui).length ? { split: { ...ui.split, pane: -1 } } : {}),
     task: id,
+    inboxCard: null,
     pick: null,
     cur: 0,
     drawer: false,
@@ -1424,7 +1432,7 @@ export function openTask(id: string) {
 
 export function goChat(key: string) {
   if (key.includes('/')) openTask(taskChatId(key)!)
-  else setUI({ place: key, task: null, tab: 'chat', drawer: false })
+  else setUI({ place: key, task: null, inboxCard: null, tab: 'chat', drawer: false })
 }
 
 export type Children = { children?: ReactNode }

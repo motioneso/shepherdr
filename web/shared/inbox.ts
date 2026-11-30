@@ -1,0 +1,86 @@
+// Pure card logic for the Inbox panel (mirrors ben/mods/inbox/cards.js). No host or Node/Bun imports.
+
+export interface InboxCard {
+  id: string
+  kind: 'question' | 'answer' | string
+  title: string
+  body: string
+  terminal: string
+  task: string
+  options: string[]
+  created: number
+  state: 'open' | 'done' | string
+  reply: string
+  answered_at: number
+  space: string
+  tab: string
+  /** machine the card lives on (null/undefined: the server running the service) */
+  machine?: string | null
+}
+
+export interface InboxData {
+  cards: InboxCard[]
+  /** machines that failed their last inbox load */
+  down?: string[]
+}
+
+export interface FallbackAgent {
+  address: string
+  space?: string | null
+  tab?: string | null
+  tab_name?: string | null
+}
+
+export const INBOX_GONE = 'That agent is gone, and nobody else is in its space. Your reply was not sent.'
+
+export const openCards = (cards: InboxCard[]): InboxCard[] =>
+  cards.filter((c) => c.state === 'open').sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
+
+export const doneCards = (cards: InboxCard[], limit = 30): InboxCard[] =>
+  cards.filter((c) => c.state === 'done').sort((a, b) => (b.answered_at ?? 0) - (a.answered_at ?? 0)).slice(0, limit)
+
+export const badgeCount = (cards: InboxCard[]): number => cards.filter((c) => c.state === 'open').length
+
+export const replyLine = (card: Pick<InboxCard, 'task' | 'title'>, text: string): string =>
+  `Re: ${card.task || card.title} - ${text}`
+
+export const addressOf = (machine: string | null | undefined, card: Pick<InboxCard, 'terminal'>): string | null => {
+  if (!card.terminal) return null
+  return machine ? `${machine}/${card.terminal}` : card.terminal
+}
+
+// Where a reply goes when the posting agent has ended: the space's Coordinator tab, else the first
+// agent in the card's tab. Agent spaces and tabs are "<machine>/<id>"; the card holds the bare id.
+export const fallbackTarget = (
+  agents: FallbackAgent[],
+  machine: string | null | undefined,
+  card: Pick<InboxCard, 'space' | 'tab'>,
+): string | null => {
+  if (!card.space) return null
+  const bare = (x: string | null | undefined) => String(x ?? '').split('/').pop() ?? ''
+  const here = (a: FallbackAgent) =>
+    machine ? String(a.space ?? '').startsWith(`${machine}/`) : !String(a.space ?? '').includes('/')
+  const inSpace = agents.filter((a) => a.space && here(a) && bare(a.space) === card.space)
+  const assistant = inSpace.find((a) => a.tab_name === 'Coordinator' || a.tab_name === 'Assistant')
+  const sameTab = card.tab ? inSpace.find((a) => a.tab && bare(a.tab) === card.tab) : null
+  return (assistant ?? sameTab)?.address ?? null
+}
+
+// Arguments for herdr-inbox done. The reply is joined to its flag so a reply starting with "-"
+// is not read as another option.
+export const doneArgs = (card: Pick<InboxCard, 'id'>, reply: string): string[] =>
+  ['done', card.id, ...(reply ? [`--reply=${reply}`] : [])]
+
+// Turns bare http(s):// URLs into markdown links so markdown renders them clickable,
+// leaving existing [label](url) links and <url> autolinks alone.
+export const linkify = (text: string): string =>
+  String(text ?? '').replace(/(\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>]+>)|(https?:\/\/[^\s<>()]+)/g, (m, keep, url) => {
+    if (keep) return keep
+    let clean: string = url
+    let tail = ''
+    while (clean.length && /[.,;:!?]$/.test(clean)) {
+      tail = clean.slice(-1) + tail
+      clean = clean.slice(0, -1)
+    }
+    return `[${clean}](${clean})${tail}`
+  })
