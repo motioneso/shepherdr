@@ -28,6 +28,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -174,15 +175,23 @@ def tip(c):
 NOTIFY = "t29h"  # the general coordinator's terminal
 
 
+def same_problem(text):
+    """text without commit ids and temp folders, so one problem on each new commit is still one problem."""
+    text = re.sub(r"/tmp/shepherdr-deploy-[^/\s]+", "<export>", text)
+    return re.sub(r"\b[0-9a-f]{7,40}\b", "<commit>", text)
+
+
 def card(st, key, title, body):
     """One message per problem (key), until it clears: to the coordinator by hc send, else the log only."""
-    if st.setdefault("cards", {}).get(key) == body:
+    sig = same_problem(f"{title}\n{body}")
+    if st.setdefault("cards", {}).get(key) == sig:
         return
-    st["cards"][key] = body
+    st["cards"][key] = sig
     say(f"card: {title}\n{body}")
     to = (load(os.path.join(CONF, "devices.json"), None) or {}).get("notify", NOTIFY)
+    hc = os.path.expanduser("~/.local/bin/hc")
     try:
-        p = subprocess.run(["hc", "send", to, f"Shepherdr deploy: {title}\n{body}"],
+        p = subprocess.run([hc if os.path.exists(hc) else "hc", "send", to, f"Shepherdr deploy: {title}\n{body}"],
                            capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
         ok = p.returncode == 0
     except (OSError, subprocess.SubprocessError):

@@ -243,7 +243,20 @@ class Card(unittest.TestCase):
             st = {}
             deploy.card(st, "x", "Title", "body")
             deploy.card(st, "x", "Title", "body")
-        self.assertEqual(calls, [["hc", "send", "t29h", "Shepherdr deploy: Title\nbody"]])
+        self.assertEqual([c[1:] for c in calls], [["send", "t29h", "Shepherdr deploy: Title\nbody"]])
+
+    def test_the_same_failure_on_each_new_commit_is_sent_once(self):
+        calls = []
+        done = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        with mock.patch.object(deploy.subprocess, "run", lambda args, **k: calls.append(args) or done):
+            st = {}
+            for sha, tmp in (("dbb2cb9e", "i_7bzfzy"), ("08a93ab1", "x9k2m4qa")):
+                deploy.card(st, "prepare", f"Shepherdr {sha} wasn't deployed",
+                            f"mod newspace at {sha} fails `herdr-app check`:\n"
+                            f"    at draw (/tmp/shepherdr-deploy-{tmp}/.config/herdr-app/mods/newspace/main.js:302:21)")
+            self.assertEqual(len(calls), 1)
+            deploy.card(st, "prepare", "Shepherdr 12345678 wasn't deployed", "mod tasks at 12345678 fails")
+            self.assertEqual(len(calls), 2, "a different failure was swallowed")
 
     def test_an_unreachable_coordinator_is_logged_not_raised(self):
         def gone(*a, **k):
