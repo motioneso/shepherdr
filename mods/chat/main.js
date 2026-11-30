@@ -34,8 +34,11 @@ import { words, howAnswered } from "./core/asks.js";
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
 import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError } from "./core/chat-view.js";
 import { paneOf, loadSelf, learnSelf } from "./own-pane.js";
-// Sending the person's words, as the web app does (core/send.js).
+// Sending the person's words, as the web app does (core/send.js), with no caller (core/person-send.js).
 import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
+import { sendAsPerson, asPersonHc } from "./core/person-send.js";
+const sendPerson = (addr, text) => sendAsPerson(exec, addr, text);
+const hcPerson = asPersonHc(hc, exec);
 import { AskCards, linkCtl } from "./cards.js";
 import * as strips from "./strips.js";
 import { button, red, green, amber, H, RADIUS, TEXT, toast, toastWho, plainError } from "./ui.js";
@@ -906,8 +909,8 @@ export default class Chat extends View {
     if (mine) { this.note = { id: `note-${Date.now()}`, text: WORDS.sessionGone }; cx.notify(); }
     try {
       if (t.state === "live") {
-        // hc send pastes the line into the shell and presses Enter.
-        const r = await hc(["send", t.address, [...fresh, msg].map(shellWord).join(" ")]);
+        // Pastes the line into the shell and presses Enter, with no caller.
+        const r = await sendPerson(t.address, [...fresh, msg].map(shellWord).join(" "));
         if (r.code !== 0) throw new Error(refusal(r).message);
       } else {
         const pane = this.myPane();
@@ -1201,7 +1204,7 @@ export default class Chat extends View {
         if (this.firstSend && k?.status?.state === "idle" && !openCard(this.addr)) {
           const text = this.firstSend;
           this.firstSend = null;
-          const sent = await hc(["send", this.addr, text]).catch(() => null);
+          const sent = await sendPerson(this.addr, text).catch(() => null);
           if (sent?.code !== 0) this.firstSend = text;
         }
         this.alerts(cx);
@@ -1272,7 +1275,7 @@ export default class Chat extends View {
     const st = this.status();
     if (st === "working" || st === "blocked" || this.asks.length || openCard(this.addr) || this.pending.some((p) => !p.failed && !p.late)) return;
     const msg = this.queue.shift();
-    if (msg.raw) hc(["send", this.addr, msg.text]);
+    if (msg.raw) sendPerson(this.addr, msg.text);
     else this.deliver(msg, cx);
     this.saveSoon(cx);
     cx.notify();
@@ -1346,9 +1349,9 @@ export default class Chat extends View {
     return replyInstead(this.sendIo(cx), this.addr, text);
   }
 
-  // What core/send.js needs from here: hc, a sleep, the agent's status now.
+  // What core/send.js needs from here: hc (with sends as the person, no caller), a sleep, the agent's status now.
   sendIo(cx) {
-    return { hc, sleep: (ms) => cx.sleep(ms), status: () => this.status() };
+    return { hc: hcPerson, sleep: (ms) => cx.sleep(ms), status: () => this.status() };
   }
 
   // A message that didn't go, pressed: it goes again.
@@ -1366,7 +1369,7 @@ export default class Chat extends View {
   // A held message sent at once (the agent takes it mid-turn).
   sendQueued(msg, cx) {
     this.queue = this.queue.filter((m) => m !== msg);
-    if (msg.raw) hc(["send", this.addr, msg.text]);
+    if (msg.raw) sendPerson(this.addr, msg.text);
     else this.deliver(msg, cx);
     this.saveSoon(cx);
   }
@@ -1575,7 +1578,7 @@ export default class Chat extends View {
       this.wasFocused = false;
       if (machine && msg?.files.length) {
         // On another machine: the files once the agent runs there.
-        cx.spawn(async () => { const paths = await attach.deliver(msg.files, this.addr, this.machine).catch(() => []); if (paths.length) await hc(["send", this.addr, paths.join("\n")]); });
+        cx.spawn(async () => { const paths = await attach.deliver(msg.files, this.addr, this.machine).catch(() => []); if (paths.length) await sendPerson(this.addr, paths.join("\n")); });
       }
       cx.spawn(async (cx) => this.follow(cx));
       if (!this.machine) cx.spawn(async (cx) => this.watchAsks(cx));
@@ -1978,7 +1981,7 @@ export default class Chat extends View {
     if (st === "blocked" || this.asks.length) {
       this.queue.push({ id: `r${Date.now()}`, text: line, files: [], quote: null, raw: true, label: on ? `${emoji} reaction` : `${emoji} reaction removed` });
       this.saveSoon(cx);
-    } else hc(["send", this.addr, line]);
+    } else sendPerson(this.addr, line);
     cx.notify();
   }
 
@@ -1998,7 +2001,7 @@ export default class Chat extends View {
     const back = i < 0 ? 1 : users.length - i;
     cx.spawn(async (cx) => {
       if (this.kind === "claude") {
-        await hc(["send", this.addr, "/rewind"]);
+        await sendPerson(this.addr, "/rewind");
         await cx.sleep(700);
         await hc(["keys", this.addr, ...Array(back).fill("up")]);
       } else {

@@ -298,5 +298,40 @@ class Repo(unittest.TestCase):
                 self.assertFalse(bad, f"{os.path.relpath(path, ROOT)}:{note.lineno}: X | Y annotation needs "
                                       "from __future__ import annotations on Python 3.9")
 
+    def test_desktop_sends_go_through_person_send(self):
+        # Desktop mods, voice, browser-view, and artifacts must never invoke `hc send` directly:
+        # inherited HC_TERMINAL_ID (or ppid across machines) would tag the person's text as another agent.
+        direct_send = re.compile(
+            r"""\bhc\s*\(\s*\[\s*['"]send['"]|\brun\s*\(\s*['"]hc['"]\s*,\s*\[\s*['"]send['"]|\brun\s*\(\s*\[\s*['"]hc['"]\s*,\s*['"]send['"]|\bBun\.spawn\s*\(\s*\[\s*['"]hc['"]\s*,\s*['"]send['"]""",
+            re.M,
+        )
+        # Only core/send.js (and its synced copy in mods/chat/core/send.js) calls io.hc(["send", ...]);
+        # both desktop (mods/chat) and web (service/actions.ts) wrap io.hc with asPersonHc / asPerson.
+        allow = {os.path.join("core", "send.js"), os.path.join("mods", "chat", "core", "send.js")}
+        targets = [J("mods", "artifacts", "bin", "herdr-artifact"), J("bin", "herdr-browser-view")]
+        for top in ("mods", "lib", os.path.join("ben", "mods")):
+            for d, dirs, files in os.walk(J(top)):
+                dirs[:] = [x for x in dirs if x not in ("__pycache__", "bin", ".last")]
+                for f in files:
+                    if f.endswith((".js", ".ts")) and not f.endswith(".test.js"):
+                        targets.append(os.path.join(d, f))
+        for path in targets:
+            rel = os.path.relpath(path, ROOT)
+            if rel in allow:
+                continue
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIsNone(direct_send.search(text), f"{rel} still invokes hc send directly")
+        with open(J("core", "person-send.js"), encoding="utf-8") as a, \
+             open(J("ben", "mods", "inbox", "person-send.js"), encoding="utf-8") as b:
+            self.assertEqual(a.read(), b.read(), "ben/mods/inbox/person-send.js drifted from core/person-send.js")
+        with open(J("guard", "herdr-app"), encoding="utf-8") as fh:
+            self.assertIn("unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_CORE_ID", fh.read())
+        with open(J("core", "person-send.js"), encoding="utf-8") as fh:
+            ps = fh.read()
+        m = re.search(r"export const SEND_SCRIPT = String\.raw`([\s\S]*?)`;", ps)
+        self.assertIsNotNone(m, "SEND_SCRIPT missing in core/person-send.js")
+        ast.parse(m.group(1), "core/person-send.js:SEND_SCRIPT", feature_version=(3, 9))
+
 if __name__ == "__main__":
     unittest.main()
