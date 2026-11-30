@@ -48,6 +48,7 @@ export const WORDS = {
   noAgentBody: "This chat pane isn't tied to an agent.",
   startingAssistant: "Starting the Coordinator…",
   sessionGone: "Earlier session was gone, starting a new one…",
+  cantReach: "Can't reach this agent",
 };
 
 // ---- a session that is gone ------------------------------------------------------------------
@@ -297,4 +298,32 @@ export function fitThumbs(sizes, width = Infinity) {
   const k = Math.min(1, width / Math.max(1, total));
   if (k < 1) boxes = boxes.map((b) => ({ w: Math.floor(b.w * k), h: Math.floor(b.h * k) }));
   return { boxes, h: Math.max(24, ...boxes.map((b) => b.h)) };
+}
+
+// ---- an agent's address ----------------------------------------------------------------------
+// Pane props keep an address as written. A window that sees this computer as another machine
+// writes "<its name for us>/<id>". That is this computer's terminal when no machine here has the
+// name and the local terminal with the id is tied (herdr.chat) to a chat pane here: to `own`,
+// when the chat knows its own pane.
+export function localAddress(addr, { remotes = [], terminals = [], panes = [], own = null } = {}) {
+  const at = typeof addr === "string" ? addr.indexOf("/") : -1;
+  if (at < 0) return addr;
+  const machine = addr.slice(0, at), id = addr.slice(at + 1);
+  if (remotes.includes(machine)) return addr;
+  const chat = terminals.find((x) => x.address === id)?.labels?.["herdr.chat"];
+  if (!chat) return addr;
+  const bare = (p) => (p?.startsWith(`${machine}/`) ? p.slice(machine.length + 1) : p);
+  const pane = bare(chat);
+  if (own && pane !== bare(own)) return addr;
+  return panes.some((p) => p.pane === pane && p.mod === "chat") ? id : addr;
+}
+
+// The notice for a chat whose agent hc get keeps failing on (its parsed --json output, or null,
+// and its stderr).
+export function lookupError(addr, out, stderr = "") {
+  const e = out?.error, machine = String(addr ?? "").includes("/") ? String(addr).split("/")[0] : null;
+  const why = e?.kind === "machine_unknown" && machine ? `Herdr here knows no machine named "${machine}".`
+    : e?.message ? `hc says: ${e.message}`
+    : String(stderr).trim() ? `hc says: ${String(stderr).trim().split("\n").pop()}` : "hc didn't answer.";
+  return { title: WORDS.cantReach, body: `This chat follows ${addr}. ${why} It keeps trying.` };
 }

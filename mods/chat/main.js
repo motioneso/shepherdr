@@ -32,7 +32,7 @@ import { BgJobs } from "./core/bg-jobs.js";
 import { words, howAnswered } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
-import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed } from "./core/chat-view.js";
+import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError } from "./core/chat-view.js";
 // Sending the person's words, as the web app does (core/send.js).
 import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
 import { AskCards, linkCtl } from "./cards.js";
@@ -56,6 +56,8 @@ import { on as addonOn } from "./addons.js";
 
 // Messages a page of history holds: the newest page first, earlier ones as the person scrolls up.
 const PAGE = 200;
+// How long hc get may keep failing before the chat says why.
+const LOOKUP_GRACE = 10000;
 // At most this many log records (and opened tool outputs) kept in memory per chat: past it, the
 // oldest go (scrolling to the top reads them again).
 const KEEP = 2000;
@@ -569,9 +571,12 @@ export default class Chat extends View {
   }
 
   async watchAsks(cx) {
+    // One watcher per chat: it reads this.addr each time round.
+    if (this.asksOn) return;
+    this.asksOn = true;
     await exec("sh", ["-c", 'mkdir -p "$1/open" "$1/req" "$1/ans"', "x", this.askDir]).catch(() => {});
     for (;;) {
-      await this.readAsks(cx);
+      try { await this.readAsks(cx); } catch {}
       // One watch at a time, as for the log.
       this.askWatch ??= watchFolder(`${this.askDir}/req`).finally(() => { this.askWatch = null; });
       await Promise.race([this.askWatch, cx.sleep(5000)]);
@@ -926,13 +931,37 @@ export default class Chat extends View {
   // agent started in the same terminal writes another file.
   async locate(cx) {
     if (this.swapping) return;
+    // Written by a window that sees this computer as another machine: this computer's own.
+    if (this.machine) {
+      const own = this.slot ? this.slotRec()?.pane ?? null : null;
+      const local = localAddress(this.addr, { remotes: machines().map((m) => m.name).filter(Boolean), terminals: terminals(), panes: panes(), own });
+      if (local !== this.addr) {
+        this.addr = local;
+        this.machine = null;
+        // Its restarts carry the origin on its labels, which the first address didn't find.
+        this.originKey = terminals().find((x) => x.address === local)?.labels?.["herdr.chat.origin"] || this.originKey;
+        cx.spawn(async (cx) => this.watchAsks(cx));
+      }
+    }
     const r = await hc(["get", this.addr, "--json"]);
     let t = null;
     try { t = JSON.parse(r.stdout || "null"); } catch {}
     // Gone for good (removed after a restart from here), or unreachable for now (another
     // machine offline: try again later, don't call it ended).
     const gone = /not_found|no terminal/.test(`${r.stdout}\n${r.stderr}`);
-    if (!gone && (!t || t.error)) return;
+    if (!gone && (!t || t.error)) {
+      // Still failing after a while: say why, in place of "Opening the conversation".
+      // A Coordinator's first message still waiting keeps its "Starting" view.
+      this.lookFail ??= Date.now();
+      const waiting = this.role && this.pending.length > 0;
+      if ((this.phase === "finding" && !waiting || this.phase === "unreachable") && Date.now() - this.lookFail > LOOKUP_GRACE) {
+        this.lookErr = lookupError(this.addr, t, r.stderr);
+        if (this.phase === "unreachable") cx.notify(); else this.set("unreachable", cx);
+      }
+      return;
+    }
+    this.lookFail = null;
+    if (this.phase === "unreachable") { this.lookErr = null; this.set("finding", cx); }
     if (gone || t?.state !== "live") {
       // Restarted from here (perhaps before Herdr restarted): the new agent carries the origin.
       const next = terminals().find((x) => x.state === "live" && x.address !== this.addr && x.labels?.["herdr.chat.origin"] === this.originKey);
@@ -1010,6 +1039,7 @@ export default class Chat extends View {
   // Shows another terminal from now on (the agent was restarted).
   follow_to(addr) {
     this.addr = addr;
+    this.lookFail = null;
     this.flag();
     // The box comes back once the new agent's conversation shows: give it the keyboard again.
     this.wasFocused = false;
@@ -1426,6 +1456,7 @@ export default class Chat extends View {
     this.path = null;
     this.reset();
     this.phase = "finding";
+    this.lookFail = null;
     cx.spawn(async (cx) => this.follow(cx));
     if (!this.machine) cx.spawn(async (cx) => this.watchAsks(cx));
     cx.notify();
@@ -1536,6 +1567,7 @@ export default class Chat extends View {
       this.machine = this.addr.includes("/") ? this.addr.split("/")[0] : null;
       await this.flag();
       this.phase = "finding";
+      this.lookFail = null;
       this.wasFocused = false;
       if (machine && msg?.files.length) {
         // On another machine: the files once the agent runs there.
@@ -3758,6 +3790,7 @@ export default class Chat extends View {
     const open = this.button("chat-open-terminal", WORDS.openTerminal,"mods/workspace-chrome/terminal.svg", "primary", t, () => this.toTerminal());
     if (this.phase === "unsupported") return root.child(this.notice(t, WORDS.unsupported, WORDS.unsupportedBody, [open]));
     if (this.phase === "none") return root.child(this.notice(t, WORDS.notFound, WORDS.notFoundBody, [open]));
+    if (this.phase === "unreachable") return root.child(this.notice(t, this.lookErr.title, this.lookErr.body));
     if ((this.phase === "finding" && !starting) || this.phase === "ended") return root.child(this.notice(t, this.swapping ? WORDS.restarting : WORDS.opening, null));
 
     this.sizeBox();
