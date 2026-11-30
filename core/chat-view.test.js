@@ -140,6 +140,12 @@ describe("an address whose machine is this computer", () => {
     expect(localAddress("other/t29h", { remotes: [], terminals: terms, panes })).toBe("other/t29h");
     expect(localAddress("xbmx-1/t9zz", { remotes: [], terminals: terms, panes })).toBe("xbmx-1/t9zz");
   });
+  test("stays as given when the agent's chat is another pane than this one", () => {
+    const two = [...panes, { pane: "pmine", mod: "chat" }];
+    expect(localAddress("xbmx-1/t29h", { remotes: [], terminals: terms, panes: two, own: "pmine" })).toBe("xbmx-1/t29h");
+    expect(localAddress("xbmx-1/t29h", { remotes: [], terminals: terms, panes: two, own: "pecc" })).toBe("t29h");
+    expect(localAddress("xbmx-1/t29h", { remotes: [], terminals: terms, panes: two, own: "xbmx-1/pecc" })).toBe("t29h");
+  });
   test("a bare address passes through", () => {
     expect(localAddress("t29h", { remotes: [], terminals: terms, panes })).toBe("t29h");
     expect(localAddress(null, { remotes: [], terminals: terms, panes })).toBe(null);
@@ -156,5 +162,6 @@ describe("a chat whose agent can't be looked up", () => {
   test("passes on hc's own message otherwise", () => {
     expect(lookupError("vm/t1", { error: { kind: "unreachable", message: "ssh: connect timed out" } }).body).toContain("ssh: connect timed out");
     expect(lookupError("t1", null).body).toContain("didn't answer");
+    expect(lookupError("t1", null, "warn\nhc: socket closed\n").body).toContain("hc says: hc: socket closed");
   });
 });

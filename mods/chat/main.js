@@ -576,7 +576,7 @@ export default class Chat extends View {
     this.asksOn = true;
     await exec("sh", ["-c", 'mkdir -p "$1/open" "$1/req" "$1/ans"', "x", this.askDir]).catch(() => {});
     for (;;) {
-      await this.readAsks(cx);
+      try { await this.readAsks(cx); } catch {}
       // One watch at a time, as for the log.
       this.askWatch ??= watchFolder(`${this.askDir}/req`).finally(() => { this.askWatch = null; });
       await Promise.race([this.askWatch, cx.sleep(5000)]);
@@ -933,10 +933,13 @@ export default class Chat extends View {
     if (this.swapping) return;
     // Written by a window that sees this computer as another machine: this computer's own.
     if (this.machine) {
-      const local = localAddress(this.addr, { remotes: machines().map((m) => m.name).filter(Boolean), terminals: terminals(), panes: panes() });
+      const own = this.slot ? this.slotRec()?.pane ?? null : null;
+      const local = localAddress(this.addr, { remotes: machines().map((m) => m.name).filter(Boolean), terminals: terminals(), panes: panes(), own });
       if (local !== this.addr) {
         this.addr = local;
         this.machine = null;
+        // Its restarts carry the origin on its labels, which the first address didn't find.
+        this.originKey = terminals().find((x) => x.address === local)?.labels?.["herdr.chat.origin"] || this.originKey;
         cx.spawn(async (cx) => this.watchAsks(cx));
       }
     }
@@ -948,10 +951,12 @@ export default class Chat extends View {
     const gone = /not_found|no terminal/.test(`${r.stdout}\n${r.stderr}`);
     if (!gone && (!t || t.error)) {
       // Still failing after a while: say why, in place of "Opening the conversation".
+      // A Coordinator's first message still waiting keeps its "Starting" view.
       this.lookFail ??= Date.now();
-      if (this.phase === "finding" && Date.now() - this.lookFail > LOOKUP_GRACE) {
-        this.lookErr = lookupError(this.addr, t);
-        this.set("unreachable", cx);
+      const waiting = this.role && this.pending.length > 0;
+      if ((this.phase === "finding" && !waiting || this.phase === "unreachable") && Date.now() - this.lookFail > LOOKUP_GRACE) {
+        this.lookErr = lookupError(this.addr, t, r.stderr);
+        if (this.phase === "unreachable") cx.notify(); else this.set("unreachable", cx);
       }
       return;
     }
@@ -1034,6 +1039,7 @@ export default class Chat extends View {
   // Shows another terminal from now on (the agent was restarted).
   follow_to(addr) {
     this.addr = addr;
+    this.lookFail = null;
     this.flag();
     // The box comes back once the new agent's conversation shows: give it the keyboard again.
     this.wasFocused = false;
@@ -1450,6 +1456,7 @@ export default class Chat extends View {
     this.path = null;
     this.reset();
     this.phase = "finding";
+    this.lookFail = null;
     cx.spawn(async (cx) => this.follow(cx));
     if (!this.machine) cx.spawn(async (cx) => this.watchAsks(cx));
     cx.notify();
@@ -1560,6 +1567,7 @@ export default class Chat extends View {
       this.machine = this.addr.includes("/") ? this.addr.split("/")[0] : null;
       await this.flag();
       this.phase = "finding";
+      this.lookFail = null;
       this.wasFocused = false;
       if (machine && msg?.files.length) {
         // On another machine: the files once the agent runs there.
