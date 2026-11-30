@@ -137,10 +137,10 @@ function InboxList() {
         <div
           role="status"
           data-inbox-sent
-          className="mb-1 flex items-center gap-2 rounded-xl border border-line bg-well px-3 py-2.5 text-[0.8125rem] text-ready-fg phone:text-sm"
+          className="mb-1 flex items-center gap-2 rounded-xl border border-line bg-well py-2 pr-1.5 pl-3 text-[0.8125rem] text-ready-fg phone:py-1.5 phone:pr-1 phone:text-sm"
         >
           <CheckIcon className="size-4 shrink-0" />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 break-words">
             <span className="font-medium">{sent.title}</span>
             {sent.detail ? <span className="text-fg2"> · {sent.detail}</span> : null}
           </div>
@@ -148,9 +148,9 @@ function InboxList() {
             type="button"
             aria-label="Dismiss notice"
             onClick={clearNotice}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-fg3 hover:bg-hover hover:text-fg"
+            className="hit grid size-7 shrink-0 place-items-center rounded-full text-fg3 hover:bg-hover hover:text-fg phone:size-11"
           >
-            <XIcon className="size-3.5" />
+            <XIcon className="size-4" />
           </button>
         </div>
       ) : null}
@@ -212,65 +212,98 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
   const [busy, setBusy] = useState<string | null>(null) // 'send' | 'dismiss' | `opt:${i}` | null
   const [note, setNote] = useState<string | null>(null)
   const boxRef = useRef<HTMLTextAreaElement>(null)
+  const busyRef = useRef<string | null>(null)
+  const activeIdRef = useRef(cardId)
+  const mountedRef = useRef(true)
+
+  activeIdRef.current = cardId
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
+    busyRef.current = null
     setReply('')
     setBusy(null)
     setNote(null)
   }, [cardId])
 
   const back = () => setUI({ inboxCard: null })
+  const stillViewing = (id: string) => mountedRef.current && activeIdRef.current === id
 
   const send = async (text: string, tag: string) => {
     const clean = text.trim()
-    if (!card || !clean || busy) return
+    if (!card || !clean || busyRef.current) return
+    const targetId = card.id
+    const targetMachine = card.machine ?? null
+    busyRef.current = tag
     setBusy(tag)
     setNote(null)
     try {
       const r = (await act({
         type: 'inbox-reply',
-        id: card.id,
+        id: targetId,
         text: clean,
-        machine: card.machine ?? null,
+        machine: targetMachine,
       })) as { ok?: boolean; error?: string; sentTo?: string }
       if (r?.ok === false) {
-        setNote(r.error || "That didn't go through.")
+        if (stillViewing(targetId)) setNote(r.error || "That didn't go through.")
         return
       }
-      setReply('')
       const summary = clean.length > 60 ? `${clean.slice(0, 59)}…` : clean
-      showNotice('Reply sent', summary)
-      toast({ title: 'Reply sent', body: summary, level: 'success' })
-      back()
+      if (stillViewing(targetId)) {
+        setReply('')
+        showNotice('Reply sent', summary)
+        back()
+      } else {
+        // User already navigated away while sending: notify via toast without hijacking navigation.
+        toast({ title: 'Reply sent', body: summary, level: 'success' })
+      }
     } catch (e) {
-      setNote(errorWords(e))
+      if (stillViewing(targetId)) setNote(errorWords(e))
     } finally {
-      setBusy(null)
+      if (stillViewing(targetId)) {
+        busyRef.current = null
+        setBusy(null)
+      }
     }
   }
 
   const dismiss = async () => {
-    if (!card || busy) return
+    if (!card || busyRef.current) return
+    const targetId = card.id
+    const targetTitle = card.title
+    const targetLabel = card.kind === 'answer' ? 'Marked read' : 'Dismissed'
+    const targetMachine = card.machine ?? null
+    busyRef.current = 'dismiss'
     setBusy('dismiss')
     setNote(null)
     try {
       const r = (await act({
         type: 'inbox-dismiss',
-        id: card.id,
-        machine: card.machine ?? null,
+        id: targetId,
+        machine: targetMachine,
       })) as { ok?: boolean; error?: string }
       if (r?.ok === false) {
-        setNote(r.error || "Couldn't dismiss it.")
+        if (stillViewing(targetId)) setNote(r.error || "Couldn't dismiss it.")
         return
       }
-      const label = card.kind === 'answer' ? 'Marked read' : 'Dismissed'
-      showNotice(label, card.title)
-      toast({ title: label, body: card.title, level: 'success' })
-      back()
+      if (stillViewing(targetId)) {
+        showNotice(targetLabel, targetTitle)
+        back()
+      } else {
+        toast({ title: targetLabel, body: targetTitle, level: 'success' })
+      }
     } catch (e) {
-      setNote(errorWords(e))
+      if (stillViewing(targetId)) setNote(errorWords(e))
     } finally {
-      setBusy(null)
+      if (stillViewing(targetId)) {
+        busyRef.current = null
+        setBusy(null)
+      }
     }
   }
 
@@ -283,6 +316,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
       }
       name={card ? card.title : 'Inbox'}
       expandName={Boolean(card)}
+      expandLabel="card title"
       kind={
         card
           ? [KIND[card.kind] ?? card.kind, card.task, card.machine].filter(Boolean).join(' · ')
@@ -315,6 +349,15 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
   const isOpen = card.state === 'open'
   const dismissLabel = card.kind === 'answer' ? 'Mark read' : 'Dismiss'
   const metaLine = [KIND[card.kind] ?? card.kind, card.task, card.machine, ago(card.created)].filter(Boolean).join(' · ')
+  const errorBanner = note ? (
+    <div
+      role="alert"
+      data-inbox-error
+      className="rounded-xl border border-need/30 bg-need/8 px-3.5 py-2.5 text-[0.8125rem] text-need-fg break-words phone:text-sm"
+    >
+      {note}
+    </div>
+  ) : null
 
   return (
     <section data-inbox-detail data-inbox-card-id={card.id} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -349,35 +392,28 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
             </div>
           ) : null}
 
-          {note ? (
-            <div
-              role="alert"
-              data-inbox-error
-              className="rounded-xl border border-need/30 bg-need/8 px-3.5 py-2.5 text-[0.8125rem] text-need-fg break-words phone:text-sm"
-            >
-              {note}
-            </div>
-          ) : null}
-
           {!isOpen ? (
-            <div
-              data-inbox-answered
-              className="rounded-xl border border-line bg-well px-3.5 py-3 text-[0.8125rem] text-fg2 phone:text-sm"
-            >
-              {card.reply ? (
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex items-center gap-1.5 font-medium text-ready-fg">
-                    <CheckIcon className="size-4 shrink-0" />
-                    <span>You answered{card.answered_at ? ` · ${ago(card.answered_at)}` : ''}</span>
+            <>
+              {errorBanner}
+              <div
+                data-inbox-answered
+                className="rounded-xl border border-line bg-well px-3.5 py-3 text-[0.8125rem] text-fg2 phone:text-sm"
+              >
+                {card.reply ? (
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex items-center gap-1.5 font-medium text-ready-fg">
+                      <CheckIcon className="size-4 shrink-0" />
+                      <span>You answered{card.answered_at ? ` · ${ago(card.answered_at)}` : ''}</span>
+                    </div>
+                    <div className="prose-reply min-w-0 text-fg break-words">
+                      <Markdown text={linkify(card.reply)} />
+                    </div>
                   </div>
-                  <div className="prose-reply min-w-0 text-fg break-words">
-                    <Markdown text={linkify(card.reply)} />
-                  </div>
-                </div>
-              ) : (
-                <span>{card.kind === 'answer' ? 'Marked read.' : 'Dismissed.'}</span>
-              )}
-            </div>
+                ) : (
+                  <span>{card.kind === 'answer' ? 'Marked read.' : 'Dismissed.'}</span>
+                )}
+              </div>
+            </>
           ) : null}
         </div>
       </div>
@@ -391,6 +427,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
             phone && !keyboard ? 'pb-[max(env(safe-area-inset-bottom),--spacing(3.5))]' : 'pb-3',
           )}
         >
+          {errorBanner}
           <TextBox
             ref={boxRef}
             label="Your reply"
@@ -399,7 +436,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
             disabled={busy !== null}
             placeholder="Your reply"
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && (e.metaKey || e.ctrlKey || device === 'desktop')) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || device === 'desktop')) {
                 e.preventDefault()
                 void send(reply, 'send')
               }

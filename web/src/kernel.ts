@@ -589,7 +589,7 @@ export function useDraft(key: string): [string, (v: string) => void] {
 /* ---------- address bar and Back (nav.ts) ---------- */
 
 /** what of the screen makes a step in the history (nav.ts) */
-const STEP_FIELDS = new Set<keyof UI>(['place', 'task', 'tab', 'sheet', 'viewer', 'settings', 'search', 'drawer', 'photo', 'adding', 'archived'])
+const STEP_FIELDS = new Set<keyof UI>(['place', 'task', 'tab', 'inboxCard', 'sheet', 'viewer', 'settings', 'search', 'drawer', 'photo', 'adding', 'archived'])
 
 /** the history entry on screen, as the app wrote it */
 let entry: Entry | null = null
@@ -648,7 +648,7 @@ export function openLink(href: string) {
   const place = q.get('place')
   if (!place) return
   const task = q.get('task')
-  const closed = { settings: null, drawer: false, search: false, adding: false, menu: false, pick: null, pickAll: false, viewer: null, photo: null, cur: 0 }
+  const closed = { settings: null, inboxCard: null, drawer: false, search: false, adding: false, menu: false, pick: null, pickAll: false, viewer: null, photo: null, cur: 0 }
   // a task elsewhere comes with its place as a step before it, so Back from it goes to its place
   if (task && (state.ui.place !== place || state.ui.task)) setUI({ ...closed, place, task: null, tab: 'chat' })
   setUI({ ...closed, place, task, tab: 'chat', jump: q.get('focus') })
@@ -1086,7 +1086,7 @@ export function openNeeds() {
   const { ui, snap } = state
   if (!snap) return
   // 3.0: the Tasks panel, its Needs you
-  setUI(ui.device === 'phone' ? { task: null, tab: 'tasks', taskFilter: 'all', pick: null, plus: null, menu: false } : { task: ui.task && !taskInMiddle(ui, snap) ? null : ui.task, side: 'tasks', taskFilter: 'all' })
+  setUI(ui.device === 'phone' ? { task: null, inboxCard: null, tab: 'tasks', taskFilter: 'all', pick: null, plus: null, menu: false } : { task: ui.task && !taskInMiddle(ui, snap) ? null : ui.task, inboxCard: null, side: 'tasks', taskFilter: 'all' })
 }
 
 /** What waits on you at a place: red counts its whole subtree, own only the place itself (its own coordinator's chat: the sidebar's count). */

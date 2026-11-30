@@ -364,7 +364,7 @@ function PanelButton({ place, id, label, Icon, roomy, badge }: { place: Place; i
       aria-pressed={on}
       aria-label={label}
       onClick={() => {
-        setUI(on ? { sideShut: true } : { side: id, sideShut: false })
+        setUI(on ? { sideShut: true, inboxCard: null } : { side: id, sideShut: false, ...(id !== 'inbox' ? { inboxCard: null } : {}) })
         panels.save(place.id, on ? null : id)
       }}
       className={clsx('press-dim flex h-7 shrink-0 items-center gap-1.5 rounded-full pl-2 text-[0.8125rem] coarse:h-9', roomy || on || badge ? 'pr-2.5' : 'pr-2', on ? 'bg-sel text-fg' : 'text-fg2 hover:bg-hover hover:text-fg')}
@@ -423,7 +423,7 @@ function TabBar({ place }: { place: Place }) {
     if (!(place.id in all)) return
     const want = all[place.id]
     if ((want === 'artifacts' && !registry.views.artifacts) || (want === 'inbox' && !registry.views.inbox) || ((want === 'files' || want === 'changes') && !(getState().snap?.panels ?? []).includes(want))) return
-    setUI(want ? { side: want, sideShut: false } : { sideShut: true })
+    setUI(want ? { side: want, sideShut: false, ...(want !== 'inbox' ? { inboxCard: null } : {}) } : { sideShut: true, inboxCard: null })
   }, [place.id])
   const herdr = snap.panels ?? ['files', 'changes']
   // the app menu (the window's, where no tab is under the pointer): New space, Keybinds

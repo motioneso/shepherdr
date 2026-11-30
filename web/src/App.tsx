@@ -894,9 +894,9 @@ function PhoneHome({ snap }: { snap: Snapshot }) {
 function PhoneBar() {
   const tab = useUI((u) => u.tab)
   return (
-    <div className="flex shrink-0 items-center gap-2 px-3 pt-1 pb-[max(env(safe-area-inset-bottom),--spacing(4))] max-[359px]:gap-1">
-      {/* each tab as wide as its words and the rest shared out, so Tasks and Inbox with counts get the room they need */}
-      <div role="group" aria-label="View" className="flex min-w-0 flex-1 rounded-full bg-bubble p-1">
+    <div className="flex shrink-0 items-center gap-1.5 px-3 pt-1 pb-[max(env(safe-area-inset-bottom),--spacing(4))] min-[390px]:gap-2">
+      {/* each tab shares the pill cleanly with overflow-hidden so Tasks and Inbox badges never bleed past 360px+ */}
+      <div role="group" aria-label="View" className="flex min-w-0 flex-1 overflow-hidden rounded-full bg-bubble p-1">
         {(
           [
             ['chat', 'Chat', ChatIcon],
@@ -912,16 +912,16 @@ function PhoneBar() {
             data-phone-tab={k}
             aria-pressed={tab === k}
             onClick={() => setUI({ tab: k, inboxCard: null, pick: null, plus: null, menu: false })}
-            className="relative flex h-12 min-w-0 flex-auto items-center justify-center gap-1 rounded-full px-1.5 text-[0.8125rem] whitespace-nowrap text-fg2 aria-pressed:bg-seg-on aria-pressed:text-fg aria-pressed:shadow-seg min-[390px]:text-[0.875rem] max-[359px]:px-1"
+            className="relative flex h-12 min-w-0 flex-auto items-center justify-center gap-1 overflow-hidden rounded-full px-1 text-[0.75rem] whitespace-nowrap text-fg2 aria-pressed:bg-seg-on aria-pressed:text-fg aria-pressed:shadow-seg min-[390px]:px-1.5 min-[390px]:text-[0.8125rem] min-[430px]:text-[0.875rem]"
           >
-            {/* four tabs and Search: most phones have room for the words only, wider phones show icons */}
+            {/* four tabs and Search: narrow phones show words + counts, wider phones show icons */}
             <Icon className={clsx(ic, 'max-[479px]:hidden')} />
-            {k === 'needs' ? <>Needs<span className="max-[359px]:hidden"> you</span></> : l}
+            <span className="truncate">{k === 'needs' ? <>Needs<span className="max-[359px]:hidden"> you</span></> : l}</span>
             {k === 'tasks' ? <TaskAttention /> : k === 'needs' ? <NeedsAttention /> : k === 'inbox' ? <InboxAttention /> : null}
           </button>
         ))}
       </div>
-      <RoundButton label="Search" className="size-13 shrink-0 max-[359px]:size-11" onClick={() => setUI({ search: true, searchScope: undefined })}>
+      <RoundButton label="Search" className="size-11 shrink-0 min-[390px]:size-12" onClick={() => setUI({ search: true, searchScope: undefined })}>
         <SearchIcon className={ic} />
       </RoundButton>
     </div>

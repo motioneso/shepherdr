@@ -1,11 +1,12 @@
 // Inbox cards for the web app (herdr-inbox): reads cards from ~/.herdr/inbox/cards on this machine
 // and connected remote machines, keeps them fresh with fs.watch + polling, and sends replies back
-// into the asking terminal (or its space's Coordinator/tab fallback) before marking the card done.
+// into the asking terminal (or its space's Coordinator/tab agent fallback) before marking the card done.
 import { existsSync, readdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { HOME } from "./paths.ts";
 import type { Hub } from "./hub.ts";
 import { exec } from "./model.ts";
+import { kindOf } from "../core/chat-reader.js";
 import {
   INBOX_GONE,
   addressOf,
@@ -19,8 +20,10 @@ import {
   type InboxData,
 } from "../web/shared/inbox.ts";
 
-const CARD_ID = /^[\w.-]{1,120}$/;
+// Must start with an alphanumeric or underscore: rejects ".", "..", and leading "-" flag injection.
+const CARD_ID = /^[A-Za-z0-9_][\w.-]{0,119}$/;
 const MACHINE = /^[\w.-]{1,64}$/;
+const SHELL = /^(ba|z|fi|da|k|tc|c)?sh$|^nu$|^pwsh$/;
 const DEFAULT_CLI = [join(HOME, ".local", "bin", "herdr-inbox")].find(existsSync) ?? "herdr-inbox";
 const REMOTE_LIST = 'if [ -x "$HOME/.local/bin/herdr-inbox" ]; then exec "$HOME/.local/bin/herdr-inbox" list --state all --json; fi';
 const REMOTE_DONE = 'exec "$HOME/.local/bin/herdr-inbox" "$@"';
@@ -43,6 +46,19 @@ function normalizeCard(raw: any, machine: string | null): InboxCard | null {
     tab: typeof raw.tab === "string" ? raw.tab : "",
     machine,
   };
+}
+
+/** True when a live terminal runs an AI agent rather than a plain interactive shell. */
+function isAgentTerminal(k: any): boolean {
+  if (!k || k.state !== "live") return false;
+  if (kindOf(k)) return true;
+  const fg = String(k.foreground?.name ?? "");
+  if (SHELL.test(fg)) return false;
+  const labels = k.labels ?? {};
+  if (labels["herdr.agent"] || labels["herdr.role"] === "coordinator" || labels["herdr.role"] === "worker") return true;
+  if (k.template === "coordinator" || k.template === "assistant") return true;
+  const st = typeof k.status === "object" ? k.status?.state : null;
+  return Boolean(st);
 }
 
 export interface InboxOpts {
@@ -73,8 +89,12 @@ export class Inbox {
   private snapshot: InboxData = { cards: [] };
   private listeners = new Set<() => void>();
   private watchTimer: ReturnType<typeof setTimeout> | null = null;
+  private localTimer: ReturnType<typeof setInterval> | null = null;
+  private remoteTimer: ReturnType<typeof setInterval> | null = null;
+  private remoteStartTimer: ReturnType<typeof setTimeout> | null = null;
   private watcher: FSWatcher | null = null;
   private gen = 0;
+  private remoteReading: Promise<void> | null = null;
   private inFlight = new Set<string>();
   private sendFn?: InboxOpts["send"];
   private execRemoteFn?: InboxOpts["execRemote"];
@@ -82,6 +102,7 @@ export class Inbox {
 
   hub: Hub | null = null;
   machines: () => string[] = () => [];
+  knownMachines: () => string[] = () => this.machines();
   spaces: () => any[] = () => [];
 
   constructor(opts: InboxOpts = {}) {
@@ -103,13 +124,16 @@ export class Inbox {
 
   start() {
     this.attachWatch();
-    setInterval(() => {
+    this.localTimer = setInterval(() => {
       this.attachWatch();
       this.readLocal();
     }, 4_000);
-    setInterval(() => void this.readRemote(), 15_000);
+    this.remoteTimer = setInterval(() => void this.readRemote(), 15_000);
     this.readLocal();
-    setTimeout(() => void this.readRemote(), 3_000);
+    this.remoteStartTimer = setTimeout(() => {
+      this.remoteStartTimer = null;
+      void this.readRemote();
+    }, 3_000);
   }
 
   stop() {
@@ -118,6 +142,18 @@ export class Inbox {
     if (this.watchTimer) {
       clearTimeout(this.watchTimer);
       this.watchTimer = null;
+    }
+    if (this.localTimer) {
+      clearInterval(this.localTimer);
+      this.localTimer = null;
+    }
+    if (this.remoteTimer) {
+      clearInterval(this.remoteTimer);
+      this.remoteTimer = null;
+    }
+    if (this.remoteStartTimer) {
+      clearTimeout(this.remoteStartTimer);
+      this.remoteStartTimer = null;
     }
   }
 
@@ -178,17 +214,34 @@ export class Inbox {
     this.publish();
   }
 
-  async readRemote() {
+  /** Reads connected remote machines once at a time (skipWhileRunning parity); disconnected known
+   *  machines keep their last cached cards and show in `down`. */
+  readRemote(): Promise<void> {
+    if (this.remoteReading) return this.remoteReading;
+    this.remoteReading = this.readRemoteNow().finally(() => {
+      this.remoteReading = null;
+    });
+    return this.remoteReading;
+  }
+
+  private async readRemoteNow() {
     const gen = this.gen;
-    const now = this.machines();
+    const connected = this.machines();
+    const connectedSet = new Set(connected);
+    const knownSet = new Set([...connected, ...this.knownMachines()]);
+
     for (const m of [...this.there.keys()]) {
-      if (!now.includes(m)) {
+      if (!knownSet.has(m)) {
         this.there.delete(m);
         this.down.delete(m);
+      } else if (!connectedSet.has(m)) {
+        // Known machine went offline: keep last cached cards and mark it down.
+        this.down.add(m);
       }
     }
+
     await Promise.all(
-      now.map(async (m) => {
+      connected.map(async (m) => {
         try {
           const r = await this.execOn(m, ["sh", "-c", REMOTE_LIST, "x"], 20);
           if (r.code !== 0) {
@@ -226,18 +279,19 @@ export class Inbox {
     return this.hub.send(addr, text);
   }
 
+  /** Live agent terminals only (never plain interactive shells), matching desktop `agents()`. */
   private fallbackAgents(): FallbackAgent[] {
     const out: FallbackAgent[] = [];
     const seen = new Set<string>();
-    const live = (addr: string) => !this.hub || this.hub.terminals.get(addr)?.state === "live";
+    const eligible = (addr: string) => (!this.hub ? true : isAgentTerminal(this.hub.terminals.get(addr)));
     for (const s of this.spaces()) {
-      if (s.assistant && live(s.assistant)) {
+      if (s.assistant && eligible(s.assistant)) {
         seen.add(s.assistant);
         out.push({ address: s.assistant, space: s.id, tab: "", tab_name: "Coordinator" });
       }
       for (const t of s.tabs ?? []) {
         for (const addr of t.terminals ?? []) {
-          if (!addr || seen.has(addr) || !live(addr)) continue;
+          if (!addr || seen.has(addr) || !eligible(addr)) continue;
           seen.add(addr);
           out.push({ address: addr, space: s.id, tab: t.id ?? "", tab_name: t.name ?? "" });
         }
@@ -245,7 +299,7 @@ export class Inbox {
     }
     if (this.hub) {
       for (const k of this.hub.terminals.values()) {
-        if (k.state !== "live" || seen.has(k.address)) continue;
+        if (seen.has(k.address) || !isAgentTerminal(k)) continue;
         const labels = k.labels ?? {};
         const rawSpace = labels["herdr.space"] || labels["herdr.coordinator.space"] || "";
         if (!rawSpace) continue;
@@ -264,7 +318,7 @@ export class Inbox {
   }
 
   private findCard(id: string, machine: string | null | undefined): InboxCard | null {
-    if (!CARD_ID.test(id) || id === "." || id === "..") throw new Error("Bad card id.");
+    if (!CARD_ID.test(id)) throw new Error("Bad card id.");
     if (machine != null && machine !== "" && !MACHINE.test(machine)) throw new Error("Bad machine.");
     const m = machine || null;
     const hit =

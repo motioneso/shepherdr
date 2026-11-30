@@ -165,6 +165,7 @@ artifacts.start();
 const inbox = new Inbox();
 inbox.hub = hub;
 inbox.machines = () => model.machineNames();
+inbox.knownMachines = () => model.knownMachineNames();
 inbox.spaces = () => compat.rawSpaces();
 inbox.on(() => model.rebuild());
 inbox.start();

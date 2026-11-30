@@ -169,8 +169,111 @@ describe('service/inbox', () => {
     expect((await inbox.dismiss('c-ans-1')).ok).toBe(true)
     // Replying to a done card is refused
     await expect(inbox.reply('c-ans-1', 'late')).rejects.toThrow('already answered')
-    // Path traversal id is refused
+    // Path traversal and leading-dash ids are refused
     await expect(inbox.dismiss('../evil')).rejects.toThrow('Bad card id')
+    await expect(inbox.dismiss('-flag')).rejects.toThrow('Bad card id')
+  })
+
+  test('fallbackAgents skips plain interactive shells and only targets live agent terminals', async () => {
+    const dir = makeDir()
+    writeCard(dir, {
+      id: 'c-shell-only',
+      kind: 'question',
+      title: 'Shell only space',
+      body: 'Do not type into bash',
+      terminal: 't-dead',
+      task: 'GENE-20',
+      options: ['rm -rf /'],
+      created: 1000,
+      state: 'open',
+      reply: '',
+      answered_at: 0,
+      space: 'sp1',
+      tab: 'tb1',
+    })
+
+    const sent: string[] = []
+    const inbox = new Inbox({
+      dir,
+      cli: HERDR_INBOX,
+      send: async (addr) => {
+        sent.push(addr)
+        return addr === 't-dead' ? { code: 1, stdout: '', stderr: 'gone' } : { code: 0, stdout: '{}', stderr: '' }
+      },
+    })
+    // Mock hub with a plain bash shell in the Coordinator tab
+    inbox.hub = {
+      terminals: new Map([
+        ['t-bash', { address: 't-bash', state: 'live', foreground: { name: 'bash' }, labels: {} }],
+      ]),
+    } as any
+    inbox.spaces = () => [{ id: 'sp1', assistant: null, tabs: [{ id: 'tb1', name: 'Coordinator', terminals: ['t-bash'] }] }]
+    inbox.readLocal()
+
+    await expect(inbox.reply('c-shell-only', 'rm -rf /')).rejects.toThrow(INBOX_GONE)
+    expect(sent).toEqual(['t-dead'])
+
+    // Now add a real agent after the shell in the same tab: fallback must pick the agent, never the shell
+    ;(inbox.hub!.terminals as Map<string, any>).set('t-agent', {
+      address: 't-agent',
+      state: 'live',
+      foreground: { name: 'claude' },
+      labels: {},
+    })
+    inbox.spaces = () => [{ id: 'sp1', assistant: null, tabs: [{ id: 'tb1', name: 'Work', terminals: ['t-bash', 't-agent'] }] }]
+    const res = await inbox.reply('c-shell-only', 'Go ahead')
+    expect(res.sentTo).toBe('t-agent')
+  })
+
+  test('disconnected remote machine keeps cached cards and appears in down, and concurrent readRemote calls do not stack', async () => {
+    const dir = makeDir()
+    let calls = 0
+    let releaseFirst: (() => void) | null = null
+    const remoteCard = {
+      id: 'c-rem-2',
+      kind: 'question',
+      title: 'Cached remote',
+      body: 'Body',
+      terminal: 't7',
+      task: '',
+      options: [],
+      created: 4000,
+      state: 'open',
+      reply: '',
+      answered_at: 0,
+      space: '',
+      tab: '',
+    }
+    const inbox = new Inbox({
+      dir,
+      cli: HERDR_INBOX,
+      execRemote: async () => {
+        calls++
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve
+          })
+        }
+        return { code: 0, stdout: JSON.stringify({ cards: [remoteCard] }), stderr: '' }
+      },
+    })
+    let connected = ['abl10']
+    inbox.machines = () => connected
+    inbox.knownMachines = () => ['abl10']
+
+    const p1 = inbox.readRemote()
+    const p2 = inbox.readRemote()
+    expect(calls).toBe(1)
+    releaseFirst!()
+    await Promise.all([p1, p2])
+    expect(inbox.data().cards.map((c) => c.id)).toEqual(['c-rem-2'])
+    expect(inbox.data().down).toBeUndefined()
+
+    // Machine disconnects (still known, not connected): cached card stays and machine shows as down
+    connected = []
+    await inbox.readRemote()
+    expect(inbox.data().cards.map((c) => c.id)).toEqual(['c-rem-2'])
+    expect(inbox.data().down).toEqual(['abl10'])
   })
 
   test('reads remote machine cards and routes remote reply with machine prefix', async () => {
