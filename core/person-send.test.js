@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STRIP_ENV, SEND_SCRIPT, sendAsPerson, asPersonHc } from "./person-send.js";
+import { sendAsPerson, asPersonHc } from "./person-send.js";
 import { refusal, sendBody, reactionLine } from "./send.js";
 import { Conversation } from "./chat-log.js";
 import { briefLabel, senderName } from "./chat-view.js";
@@ -26,6 +26,12 @@ function makeFakeHc(dir, body) {
   chmodSync(file, 0o755);
   return file;
 }
+
+const hasLiveCore = (() => {
+  const probe = Bun.spawnSync(["which", "hc"]);
+  if (probe.exitCode !== 0) return false;
+  return Bun.spawnSync(["hc", "server", "status"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+})();
 
 describe("core/person-send", () => {
   test("strips terminal identity env vars and sends terminal.send with no caller", async () => {
@@ -101,6 +107,23 @@ for line in sys.stdin:
     }
   });
 
+  test("early exit / broken pipe from hc connect returns clean JSON refusal, never a Python traceback", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "person-send-pipe-"));
+    try {
+      const fakeHc = makeFakeHc(dir, `
+import sys
+sys.stderr.write("core socket missing\\n")
+sys.exit(1)
+`);
+      const r = await sendAsPerson(spawnExec({ SHEPHERDR_HC: fakeHc }), "t7", "hello");
+      expect(r.code).not.toBe(0);
+      expect(r.stderr).not.toContain("Traceback");
+      expect(refusal(r)).toEqual({ kind: "unavailable", message: "core socket missing" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("asPersonHc routes send through sendAsPerson and delegates other hc commands", async () => {
     const calls = [];
     const baseHc = async (args) => { calls.push(["hc", args]); return { code: 0, stdout: "", stderr: "" }; };
@@ -119,16 +142,71 @@ for line in sys.stdin:
     ]);
   });
 
-  test("real herdr-core repro: polluted HC_TERMINAL_ID wraps hc send, sendAsPerson lands unwrapped in one thread", async () => {
-    const probe = Bun.spawnSync(["which", "hc"]);
-    if (probe.exitCode !== 0) return;
+  test("offline repro: polluted HC_TERMINAL_ID wraps hc send and splits chat view; sendAsPerson keeps one thread", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "person-send-repro-"));
+    try {
+      const inbox = join(dir, "delivered.jsonl");
+      // Simulates herdr-core's exact caller rule: `hc send` uses HC_TERMINAL_ID as caller and wraps
+      // text in <hc from="<id> <name>">...</hc>; `hc connect` terminal.send with no caller delivers plain text.
+      const fakeHc = makeFakeHc(dir, `
+import json, os, sys
+inbox = ${JSON.stringify(inbox)}
+names = {"t99": "gene-6-finished-task"}
+def deliver(caller, text):
+    if caller and caller in names:
+        line = f'<hc from="{caller} {names[caller]}">{text}</hc>'
+    else:
+        line = text
+    with open(inbox, "a") as f:
+        f.write(json.dumps(line) + "\\n")
+if sys.argv[1:2] == ["send"]:
+    deliver(os.environ.get("HC_TERMINAL_ID"), sys.argv[3])
+    sys.stdout.write(json.dumps({"started": True, "status": "idle", "turn": 1}) + "\\n")
+elif sys.argv[1:2] == ["connect"]:
+    for raw in sys.stdin:
+        req = json.loads(raw)
+        if req["id"] == 1:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"generation": 1}}) + "\\n")
+        elif req["id"] == 2:
+            deliver(req["params"].get("caller"), req["params"]["text"])
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"started": True, "status": "idle", "turn": 2}}) + "\\n")
+            sys.stdout.flush()
+            break
+        sys.stdout.flush()
+`);
+      const polluted = { ...process.env, HC_TERMINAL_ID: "t99", HC_SCOPE: "stale-scope" };
+      const buggyProc = Bun.spawnSync([fakeHc, "send", "t1", "BUGGY_MSG"], { env: polluted });
+      expect(buggyProc.exitCode).toBe(0);
 
+      const fixedRes = await sendAsPerson(spawnExec({ SHEPHERDR_HC: fakeHc, HC_TERMINAL_ID: "t99", HC_SCOPE: "stale-scope" }), "t1", "FIXED_MSG");
+      expect(fixedRes.code).toBe(0);
+
+      const [buggyLine, fixedLine] = (await Bun.file(inbox).text()).trim().split("\n").map((l) => JSON.parse(l));
+      expect(buggyLine).toBe('<hc from="t99 gene-6-finished-task">BUGGY_MSG</hc>');
+      expect(fixedLine).toBe("FIXED_MSG");
+
+      const conv = new Conversation("claude");
+      conv.feed([
+        { off: 1, kind: "J", data: JSON.stringify({ type: "user", timestamp: "2026-11-30T19:08:00.000Z", message: { role: "user", content: buggyLine } }) },
+        { off: 2, kind: "J", data: JSON.stringify({ type: "user", timestamp: "2026-11-30T19:08:05.000Z", message: { role: "user", content: fixedLine } }) },
+      ]);
+      const users = conv.items.filter((x) => x.kind === "user");
+      expect(users.length).toBe(2);
+      expect(users[0].from).toBe("t99 gene-6-finished-task");
+      expect(briefLabel(users[0], 0, { start: 0, sender: (f, t) => senderName(f, t) })).toBe("Message from GENE-6");
+      expect(users[1].from).toBeUndefined();
+      expect(users[1].text).toBe("FIXED_MSG");
+      expect(briefLabel(users[1], 1, { start: 0, sender: (f, t) => senderName(f, t) })).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(!hasLiveCore)("real herdr-core repro: polluted HC_TERMINAL_ID wraps hc send, sendAsPerson lands unwrapped in one thread", async () => {
     const runHc = (args, env = process.env) => {
       const p = Bun.spawnSync(["hc", ...args], { stdout: "pipe", stderr: "pipe", env });
       return { code: p.exitCode, stdout: p.stdout.toString(), stderr: p.stderr.toString() };
     };
-    // Skip cleanly if no herdr-core server is running in this environment (e.g. CI).
-    if (runHc(["server", "status"]).code !== 0) return;
 
     const pyTarget = [
       "import sys",
@@ -145,21 +223,24 @@ for line in sys.stdin:
       "time.sleep(0.25)",
     ].join("\n");
 
-    const tRun = runHc(["run", "--bg", "--json", "--no-parent", "--no-notify", "--name", "gene50-test-target", "--", "python3", "-u", "-c", pyTarget]);
-    const sRun = runHc(["run", "--bg", "--json", "--no-parent", "--no-notify", "--name", "gene-50-finished-task", "--", "python3", "-u", "-c", pySender]);
-    expect(tRun.code).toBe(0);
-    expect(sRun.code).toBe(0);
-    const target = JSON.parse(tRun.stdout).address;
-    const sender = JSON.parse(sRun.stdout).address;
-
+    let target = null;
+    let sender = null;
     try {
+      const tRun = runHc(["run", "--bg", "--json", "--no-parent", "--no-notify", "--name", "gene50-test-target", "--", "python3", "-u", "-c", pyTarget]);
+      expect(tRun.code).toBe(0);
+      target = JSON.parse(tRun.stdout).address;
+
+      const sRun = runHc(["run", "--bg", "--json", "--no-parent", "--no-notify", "--name", "gene-50-finished-task", "--", "python3", "-u", "-c", pySender]);
+      expect(sRun.code).toBe(0);
+      sender = JSON.parse(sRun.stdout).address;
+
       await Bun.sleep(700);
       expect(JSON.parse(runHc(["get", sender, "--json"]).stdout).state).toBe("finished");
 
       // Polluted environment simulating a herdr-app launched from inside the finished task terminal.
       const polluted = { ...process.env, HC_TERMINAL_ID: sender, HC_SCOPE: "stale-scope" };
 
-      // 1. Reproduce the bug: plain `hc send` wraps the person's text in <hc from="<sender> gene50-finished-task">.
+      // 1. Reproduce the bug: plain `hc send` wraps the person's text in <hc from="<sender> gene-50-finished-task">.
       const buggy = runHc(["send", target, "BUGGY_PERSON_MSG"], polluted);
       expect(buggy.code).toBe(0);
 
@@ -191,10 +272,12 @@ for line in sys.stdin:
       expect(users[1].text).toBe("FIXED_PERSON_MSG");
       expect(briefLabel(users[1], 1, { start: 0, sender: (f, t) => senderName(f, t) })).toBeNull();
     } finally {
-      runHc(["kill", target]);
-      await Bun.sleep(150);
-      runHc(["rm", target]);
-      runHc(["rm", sender]);
+      if (target) {
+        runHc(["kill", target]);
+        await Bun.sleep(150);
+        runHc(["rm", target]);
+      }
+      if (sender) runHc(["rm", sender]);
     }
   }, 25_000);
 });

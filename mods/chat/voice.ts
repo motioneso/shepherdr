@@ -174,10 +174,18 @@ async function startMic() {
 
 async function sendToAgent(text: string) {
   // Sent as the person's own message (no caller), locally and across machines.
-  const runExec = async (cmd: string, args: string[]) => {
+  const runExec = async (cmd: string, args: string[], opts?: { timeout?: number }) => {
     const p = Bun.spawn([cmd, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-    const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    return { code: await p.exited, stdout, stderr };
+    let timedOut = false;
+    const ms = opts?.timeout ?? 120_000;
+    const timer = setTimeout(() => { timedOut = true; try { p.kill(); } catch {} }, ms);
+    try {
+      const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      if (timedOut) return { code: 1, stdout: "", stderr: JSON.stringify({ error: { kind: "timeout", message: "Timed out sending message." } }) };
+      return { code, stdout, stderr };
+    } finally {
+      clearTimeout(timer);
+    }
   };
   const r = await sendAsPerson(runExec, addr, text);
   if (r.code !== 0) throw new Error(refusal(r).message);

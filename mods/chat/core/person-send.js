@@ -1,6 +1,6 @@
 // Sends the person's words to a terminal with no caller, matching service/hub.ts Hub.send().
-// Why not herdr's hc(["send", ...]):
-//   1. hc(["send", ...]) inherits herdr-app's process environment. If herdr-app was launched from
+// Why not herdr's hc() with "send":
+//   1. Calling `hc send` through herdr inherits herdr-app's process environment. If herdr-app was launched from
 //      inside any Herdr terminal (for instance a task agent or a shell inside Herdr), HC_TERMINAL_ID
 //      stays set and herdr-core wraps every message the person types in <hc from="<that terminal>">
 //      (even after that terminal finished), making the agent answer that terminal and splitting the chat.
@@ -9,6 +9,7 @@
 // Speaking `hc connect` JSON-RPC `terminal.send` with no `caller` (and terminal env vars stripped)
 // lands the text as plain input from the person, locally and on any machine, returning hc send's
 // { code, stdout, stderr } shape for core/send.js refusal().
+// Note: like `hc send`, text passes as one argv entry (Linux MAX_ARG_STRLEN is 128 KiB).
 // Shared core: the source is core/person-send.js; bin/sync-shared copies it into the mods in lib/COPIES.
 
 export const STRIP_ENV = ["HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SCOPE", "HC_CORE_ID"];
@@ -76,15 +77,25 @@ def read_reply(want_id):
         if isinstance(msg, dict) and msg.get("id") == want_id:
             return msg
 
+def write_req(obj):
+    try:
+        proc.stdin.write(json.dumps(obj) + "\n")
+        proc.stdin.flush()
+    except (BrokenPipeError, OSError) as e:
+        err = ""
+        try:
+            err = proc.stderr.read().strip() if proc.stderr else ""
+        except Exception:
+            pass
+        fail("unavailable", err or str(e))
+
 try:
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"generation": 1}}) + "\n")
-    proc.stdin.flush()
+    write_req({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"generation": 1}})
     hello = read_reply(1)
     if "error" in hello:
         fail(*err_of(hello["error"]))
 
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "terminal.send", "params": {"terminal": addr, "text": text}}) + "\n")
-    proc.stdin.flush()
+    write_req({"jsonrpc": "2.0", "id": 2, "method": "terminal.send", "params": {"terminal": addr, "text": text}})
     reply = read_reply(2)
     if "error" in reply:
         fail(*err_of(reply["error"]))
