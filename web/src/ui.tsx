@@ -4,11 +4,12 @@ import clsx from 'clsx'
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type RefObject, type TextareaHTMLAttributes } from 'react'
 import { ChevronUpDownIcon, MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/16/solid'
 import type { Status, Task, Report } from '@shared/types.ts'
-/** a provider as core/providers.js gives it */
-export type Provider = { key: string; name: string; full: string; color: string }
 import { TALKING, type Sample } from './meter.ts'
 import { useMotion } from './motion.ts'
 import { useStore } from './kernel.ts'
+
+/** a provider as core/providers.js gives it */
+export type Provider = { key: string; name: string; full: string; color: string }
 
 export {
   AdjustmentsHorizontalIcon as ModeIcon,

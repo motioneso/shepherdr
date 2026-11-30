@@ -294,6 +294,8 @@ export default class Tasks extends View {
     // Ids sit in a column as wide as the longest one anywhere here, so every title lines up.
     // Automations go by name, with no id (their own group).
     const ids = [...this.lists.flatMap((l) => l.tasks.map((x) => refOf(l, x))),
+      // a working task's provider name sits in this column too
+      ...placed.filter((p) => p.section === "working").map((p) => providerOf(p.task)?.name ?? ""),
       ...inbox.map((x) => x.ref ?? (x.terminal && this.taskRef(x.terminal)) ?? "")];
     this.idWidth = Math.ceil(Math.max(0, ...ids.map((x) => String(x).length)) * ID_CHAR) + 1;
     // In the sidebar's order: each list as its space, a list no space works in after its machine's
@@ -702,7 +704,7 @@ export default class Tasks extends View {
   glyph(p, w) {
     const prov = p.section === "working" ? providerOf(p.task) : null;
     const dot = taskDot(p.section, { pct: w?.done, color: prov?.color });
-    return prov ? div().id(`prov-${p.task.id}`).tooltip(`Runs on ${prov.full}`).child(dot) : dot;
+    return prov ? div().id(`prov-${taskKey(p.list, p.task)}`).tooltip(`Runs on ${prov.full}`).child(dot) : dot;
   }
 
   // An automation (herdr-task auto), by its name (no id), and on the right when it runs next
@@ -996,7 +998,7 @@ export default class Tasks extends View {
   // the first line's end (an automation's next run). `pin`: { key, on, place }: Pin / Unpin, and Move for To do, in the row's right-click menu.
   line(id, { go, why, glyph, ref, title, sub, left, provider, dim, selected, meta, metaColor, where, action, pin }, t) {
     const idCol = this.idWidth > 1 && Boolean(ref);
-    const two = Boolean(sub) || Boolean(action);
+    const two = Boolean(sub) || Boolean(action) || (idCol && Boolean(provider));
     const tip = [this.titleCut(title, { meta }) ? title : null, why].filter(Boolean).join(" · ");
     const place = () => div().flex_shrink_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(where);
     // The folder gives way first (its strong shrink weight; a direct child of the line, so no

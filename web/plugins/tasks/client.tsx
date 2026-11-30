@@ -164,7 +164,7 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
   const idCh = useContext(IdWidth)
   const said = sub ? capital(sub) : undefined
   const shown = said ? fit(said) : undefined
-  const two = !!shown || !!action
+  const two = !!shown || !!action || (!!ref_ && !!idCh && !!provider)
   const place = where ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg3 phone:text-[0.8125rem]">{where}</span> : null
   // the id column: as wide as the longest id in the list (the second line starts under the title too)
   const idCol = ref_ && idCh ? { width: `${idCh}ch` } : undefined
@@ -176,7 +176,7 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
           type="button"
           aria-current={sel || undefined}
           aria-label={`${ref_ ? `${ref_} ` : ''}${title}${said ? `, ${said}` : ''}${meta ? `, ${meta}` : ''}`}
-          title={[tip, shown !== said ? said : undefined].filter(Boolean).join(' · ') || title}
+          title={[tip, shown !== said ? said : undefined, provider ? `Runs on ${provider.full}` : undefined].filter(Boolean).join(' · ') || title}
           onClick={onOpen}
           className="absolute inset-0 cursor-pointer rounded-[inherit] outline-none keys:focus-visible:shadow-[inset_0_0_0_1.5px_var(--focus)]"
         />
@@ -205,7 +205,7 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
           {two ? (
             <span className="flex h-5 min-w-0 items-center gap-2 phone:h-7">
               {/* a working row's provider name sits under its task number (colours alone can't tell Muse from OpenCode, or Antigravity's green from ready's) */}
-              {idCol ? <span style={{ ...idCol, ...(provider ? { color: provider.color } : {}) }} className="shrink-0 truncate font-mono text-[0.6875rem] phone:text-[0.75rem]">{provider?.name}</span> : null}
+              {idCol ? <span style={idCol} className="shrink-0 truncate font-mono text-[0.75rem] phone:text-[0.8125rem]">{provider ? <span style={{ color: provider.color }} className="text-[0.6875rem] phone:text-[0.75rem]">{provider.name}</span> : null}</span> : null}
               {shown ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg2 phone:text-[0.8125rem]">{shown}</span> : null}
               {/* where it is takes the room the status line leaves; on a phone whole or not at all (it drops under the
                   line, out of sight: the empty first item keeps the line its height), never a cut "shep…" */}
@@ -403,7 +403,8 @@ function AutoRow({ a, where }: { a: Automation; where?: string }) {
 function TaskList(props: { placeId: string }) {
   const snap = useSnap()!
   // ids sit in a column as wide as the longest one anywhere here, so every title lines up (the window's idWidth)
-  const idCh = Math.max(0, ...snap.tasks.map((t) => refOf(t.id).length))
+  // (a working task's provider name sits in the same column, so it counts too)
+  const idCh = Math.max(0, ...snap.tasks.map((t) => Math.max(refOf(t.id).length, t.status === 'work' && !t.archived ? (providerFor(t.provider)?.name.length ?? 0) : 0)))
   return (
     <IdWidth.Provider value={idCh}>
       <TaskListBody {...props} />
