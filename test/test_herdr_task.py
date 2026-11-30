@@ -1616,5 +1616,62 @@ class CrossSpaceIsolation(unittest.TestCase):
                 self.assertEqual(b_after["title"], "Beta task")
 
 
+class TypedInput(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if BIN not in sys.path:
+            sys.path.insert(0, BIN)
+
+    def test_antigravity_echoed_message_above_empty_bare_prompt(self):
+        from herdr_task.news import typed_input
+        # Antigravity echoes prior messages with "> <hc ...>" in scrollback, then renders an empty
+        # input box with a bare ">" (no trailing space) between horizontal rules.
+        screen = "\n".join([
+            "────────────────────────────────────────────────────────────",
+            '> <hc from="coord">Coordinator: please merge your branch now.</hc>',
+            "  Working on it now.",
+            "All checks passed and deployed.",
+            "────────────────────────────────────────────────────────────",
+            ">",
+            "────────────────────────────────────────────────────────────",
+        ])
+        self.assertEqual(typed_input(screen), "")
+
+    def test_antigravity_typed_text_and_dim_placeholder(self):
+        from herdr_task.news import typed_input
+        # Dim placeholder after bare prompt is ignored
+        placeholder = "\n".join([
+            '> <hc from="coord">Earlier message</hc>',
+            "────────────────────────────────────────────────────────────",
+            "> \x1b[2mAsk anything\x1b[0m",
+            "────────────────────────────────────────────────────────────",
+        ])
+        self.assertEqual(typed_input(placeholder), "")
+
+        # Real typed text in the bottom box is detected (including multi-line up to the closing rule)
+        draft = "\n".join([
+            '> <hc from="coord">Earlier message</hc>',
+            "────────────────────────────────────────────────────────────",
+            "> Hold on a second",
+            "  checking one more thing",
+            "────────────────────────────────────────────────────────────",
+        ])
+        self.assertEqual(typed_input(draft), "Hold on a second\n  checking one more thing")
+
+    def test_bare_claude_and_codex_prompts_and_non_prompt_angle_bracket(self):
+        from herdr_task.news import typed_input
+        # Bare ❯ / › empty prompts also clear prior scrollback matches
+        self.assertEqual(typed_input("> old echoed text\n────────────\n❯\n────────────"), "")
+        self.assertEqual(typed_input("> old echoed text\n────────────\n›\n────────────"), "")
+        # Non-prompt lines starting with ">word" do not count as an empty prompt
+        draft_with_gt = "\n".join([
+            "────────────",
+            "> checking a diff",
+            ">foo",
+            "────────────",
+        ])
+        self.assertEqual(typed_input(draft_with_gt), "checking a diff\n>foo")
+
+
 if __name__ == "__main__":
     unittest.main()

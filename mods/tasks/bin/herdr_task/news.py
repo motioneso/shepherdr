@@ -333,7 +333,7 @@ TYPING_KEEP_MS = 5 * 60000     # unsent words untouched this long hold nothing a
 HELD = os.path.join(STORE, ".held.json")  # {address: [{text, how, at}]}: held_pass sends them
 ESCAPES = re.compile(r"\x1b(?:\[([0-9;:?<=>!]*)[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()*+][0-9A-Za-z]|.)"
                      r"|[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]|[\r\n]|[^\x1b\x00-\x1f\x7f]+", re.S)
-PROMPT = re.compile(r"^\s*[❯›>]\s")   # Claude Code's input line, Codex's
+PROMPT = re.compile(r"^\s*[❯›>](?:\s|$)")   # Claude Code's, Codex's, Antigravity's input line (bare '>' when empty)
 RULE = re.compile(r"^\s*[─━]{8,}")     # Claude Code's box edge
 
 
@@ -399,8 +399,8 @@ def screen_rows(raw):
 
 def typed_input(raw):
     """What the person typed in an agent CLI's input line on this screen (Claude Code's ❯ box,
-    Codex's ›): the bottom-most prompt line and the lines under it, without the CLI's dim
-    placeholder or suggestion. '' when it's empty or there's none."""
+    Codex's ›, Antigravity's >): the bottom-most prompt line and the lines under it, without the
+    CLI's dim placeholder or suggestion. '' when it's empty or there's none."""
     rows = screen_rows(raw)
     text = {r: "".join(ch for _, (ch, _) in sorted(line.items())).replace("\xa0", " ") for r, line in rows.items()}
     marks = [r for r in sorted(rows) if PROMPT.match(text[r])]
