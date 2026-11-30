@@ -212,14 +212,14 @@ export default class Tasks extends View {
       const _todo = [];
       let _maxIdLen = 0;
       for (const task of tasks) {
+        const len = prefix.length + 1 + String(task.id).length;
+        if (len > _maxIdLen) _maxIdLen = len;
         if (task.archived && task.state === "done") {
           _archived.push(task);
           _archivedById.set(String(task.id), task);
         } else {
           _active.push(task);
-          if (task.state === "todo") _todo.push({ task });
-          const len = prefix.length + 1 + String(task.id).length;
-          if (len > _maxIdLen) _maxIdLen = len;
+          if (task.state === "todo" && !task.archived) _todo.push({ task });
         }
       }
       const _todoSeq = _todo.sort(order("todo")).map((x) => x.task);
@@ -1437,7 +1437,10 @@ function agentName(address) {
 // where the shown layout has that view. Shared "tasks.thread" = { terminal (its agent, live or its
 // last one; null: never started), task (its id), title, key ({ machine, folder, slug, id }), log
 // ({ path, kind }: an ended agent's own log), note (why one never started waits), at }.
-const hasMod = (n, mod) => Boolean(n && typeof n === "object") && (n.mod === mod || (n.children ?? []).some((c) => hasMod(c, mod)));
+const hasMod = (n, mod) => Boolean(n && typeof n === "object")
+  && (n.mod === mod || n.content?.mod === mod || hasMod(n.header, mod)
+    || (n.children ?? []).some((c) => hasMod(c, mod))
+    || (n.floating ?? []).some((c) => hasMod(c, mod)));
 const hasThread = (n) => Boolean(n && typeof n === "object") && (n.id === "tasks-thread" || (n.children ?? []).some(hasThread));
 const threads = () => hasThread(layout());
 function openThread({ terminal = null, task = null, title = null, key = null, log = null, note = null, prompt }) {
