@@ -76,6 +76,8 @@ class FindsAgentBrowser(unittest.TestCase):
             r = self.run_in(home)
             self.assertEqual(r.returncode, 127)
             self.assertIn("agent-browser isn't installed here", r.stderr)
+            if os.access(SYSTEM_CHROME, os.X_OK):
+                self.assertNotIn("agent-browser install", r.stderr)
 
 
 if __name__ == "__main__":
