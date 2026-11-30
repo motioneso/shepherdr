@@ -79,13 +79,13 @@ const typing = (e: KeyboardEvent) => {
 
 /** Esc: what is open on top closes, as the window's overlays */
 function back(ui: UI): Partial<UI> | null {
+  if (ui.photo) return { photo: null }
+  if (ui.viewer) return (closeArtifact(), {})
   if (ui.adding) return { adding: false }
   if (ui.drawer) return { drawer: false }
   if (ui.settings) return { settings: null }
   if (ui.plus) return { plus: null }
   if (ui.menu) return { menu: false }
-  if (ui.photo) return { photo: null }
-  if (ui.viewer) return (closeArtifact(), {})
   if (ui.pick) return { pick: null }
   if (ui.inboxCard) return { inboxCard: null }
   if (ui.task) return { task: null }

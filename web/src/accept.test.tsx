@@ -166,18 +166,31 @@ beforeAll(async () => {
   lastSocket?.onmessage?.({ data: JSON.stringify({ type: 'snapshot', snapshot: SNAP }) })
 
   const { default: artifactsPlugin } = await import('@plugins/artifacts/client.tsx')
+  const { default: keyboardPlugin } = await import('@plugins/keyboard/client.tsx')
   const prevOverlays = kernel.registry.overlays.length
   const prevParts = kernel.registry.messageParts.length
+  const prevKeys = kernel.registry.keys.length
   const prevArtsView = kernel.registry.views.artifacts
   const prevArtView = kernel.registry.views.artifact
-  kernel.installPlugins([artifactsPlugin], ['artifacts'])
-  Viewer = kernel.registry.overlays[kernel.registry.overlays.length - 1]
+  const prevSearchView = kernel.registry.views.search
+  kernel.installPlugins([artifactsPlugin, keyboardPlugin], ['artifacts', 'keyboard'])
+  Viewer = kernel.registry.overlays[prevOverlays]
   ArtifactList = kernel.registry.views.artifacts!
+  // Register App.tsx's real useKeyboard bubble listener before Viewer mounts so Escape order matches production
+  const onKey = (e: KeyboardEvent) => {
+    const s = kernel.getState()
+    if (!s.snap) return
+    for (const k of kernel.registry.keys) if (k.handle({ e, ui: s.ui, snap: s.snap })) return
+  }
+  addEventListener('keydown', onKey)
   cleanupRegistry = () => {
+    removeEventListener('keydown', onKey)
     kernel.registry.overlays.length = prevOverlays
     kernel.registry.messageParts.length = prevParts
+    kernel.registry.keys.length = prevKeys
     kernel.registry.views.artifacts = prevArtsView
     kernel.registry.views.artifact = prevArtView
+    kernel.registry.views.search = prevSearchView
   }
   const acceptMod = await import('./screens/Accept.tsx')
   AcceptCard = acceptMod.AcceptCard
@@ -310,7 +323,7 @@ test('desktop AcceptCard proof viewer hides Open in sidebar and lets Mark up own
   // Open in sidebar is hidden because AcceptCard covers the sidebar behind it
   expect(viewerDialog.querySelector('button[aria-label="Open in sidebar"]')).toBeNull()
 
-  // Turn on Mark up -> Escape exits Mark up without closing Viewer
+  // Turn on Mark up -> Escape exits Mark up without keyboard or Viewer closing Viewer
   const markupBtn = viewerDialog.querySelector<HTMLButtonElement>('button[aria-label="Mark up"]')!
   expect(markupBtn).toBeTruthy()
   await act(async () => { markupBtn.click() })
@@ -327,12 +340,17 @@ test('desktop AcceptCard proof viewer hides Open in sidebar and lets Mark up own
   expect(getState().ui.viewer?.artifact).toBe(PROOF_ID)
   expect(document.querySelector('[role="dialog"] textarea')).toBeNull()
 
-  // Cleanly close Viewer then AcceptCard with Escape
+  // Even if a lower layer (settings) is open behind AcceptCard + Viewer, Escape closes Viewer first
+  setUI({ settings: { section: 0 } })
   await act(async () => {
     dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   })
   await flush()
   expect(getState().ui.viewer).toBeNull()
+  expect(getState().ui.settings).toEqual({ section: 0 })
+  setUI({ settings: null })
+
+  // Next Escape closes AcceptCard
   await act(async () => {
     dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   })

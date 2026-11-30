@@ -41,15 +41,19 @@ test("the window's card and the web's read their words from here, not their own"
   }
 });
 
-test("Herdr Accept card and proof modal both expose full screen and hide sidebar over Accept", () => {
+test("Herdr Accept card, proof modal and pane viewer expose full screen safely", () => {
   const card = read("mods/accept-card/main.js");
   const bar = read("mods/chat-image/artifact-bar.js");
   const view = read("lib/artview.js");
   expect(card).toContain('id("open-proof-full")');
   expect(card).toContain("this.openProof(cx, true)");
   expect(card).toContain("fromAccept: true");
+  expect(bar).toContain("Boolean(a.modal || a.area)");
   expect(bar).toContain('textBtn("full-screen"');
-  expect(bar).toContain("modal: false, fromAccept: true");
+  expect(bar).toContain("area: null");
+  expect(bar).toContain("fromAccept: Boolean(a.fromAccept || a.modal)");
+  expect(bar).toContain("nums.length ? Math.max(...nums) : null");
+  expect(bar).toContain("...(Number.isFinite(shown) ? { version: shown } : {})");
   expect(bar).toContain("!a.modal && !a.fromAccept && hasSidebarView()");
   expect(view).toContain("...(a.fromAccept ? { fromAccept: true } : {})");
   expect(view).toContain("{ width: 1, height: 1 }");
