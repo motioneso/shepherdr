@@ -123,3 +123,19 @@ describe("each reader finds the chat pane behind a label from the Mac", () => {
     });
   }
 });
+
+describe("labels on another machine's terminals", () => {
+  test("secrets: a Mac agent whose chat is a pane here works in that pane's space", async () => {
+    const w = await server("xbmx-1/pecc");
+    w.T.address = "abl10/t5";
+    w.T.labels = { "herdr.chat": "xbmx-1/pecc" };
+    const { placeOf } = load("secrets.js", { ...stubs(["appHome", "exec", "hc", "readTextFile", "writeTextFile", "serviceRuns", "asksIn", "keptLine", "declinedLine"]), NAME: /x/, ASK: {}, ...w }, ["placeOf"]);
+    expect(placeOf("abl10/t5")).toEqual({ machine: "abl10", space: "sgen" });
+  });
+  test("the Terminal/Chat switch and the Tasks panel read the label through the helper", () => {
+    const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    const sw = read("mods/pane-chat/main.js");
+    expect(sw.match(/paneOf\(/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(read("mods/tasks/main.js")).toContain('m && !chat.includes("/") ? `${m}/${chat}` : paneOf(chat)');
+  });
+});

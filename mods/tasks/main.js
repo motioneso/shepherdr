@@ -220,7 +220,7 @@ export default class Tasks extends View {
         const tab = k.labels?.["herdr.tab"];
         // Where it shows: its own pane, else the chat pane it's parked behind (mods/chat).
         const chat = k.labels?.["herdr.chat"];
-        const pane = (f.panes ??= panes()).find((p) => p.terminal === k.address)?.pane ?? (chat ? (m ? `${m}/${chat}` : paneOf(chat)) : null);
+        const pane = (f.panes ??= panes()).find((p) => p.terminal === k.address)?.pane ?? (chat ? (m && !chat.includes("/") ? `${m}/${chat}` : paneOf(chat)) : null);
         return { address: k.address, status: st, program: a?.program ?? k.program, tab: tab && m ? `${m}/${tab}` : tab, pane,
           role: k.labels?.["herdr.role"] ?? "worker", turn: k.turn, statusMs: k.status_ms };
       });
