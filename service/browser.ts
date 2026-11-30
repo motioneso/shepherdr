@@ -21,11 +21,15 @@ const touch = (f: string) => { const t = new Date(); try { utimesSync(f, t, t); 
 export const noAnswer = (stderr: string) =>
   /agent-browser isn't installed/.test(stderr) ? "agent-browser isn't installed on this machine." : "agent-browser didn't answer.";
 
-// err.text: what herdr-browser wrote to stderr.
-async function ab(task: string, args: string[], err?: { text: string }) {
+// Why a session has no live view: the window's words, or Chrome's missing sandbox when that is the cause.
+export const noStream = (said: string) =>
+  /No usable sandbox/.test(said) ? "Chrome can't start on this machine because it has no usable sandbox." : "The browser's stream isn't on.";
+
+// err.text: what herdr-browser wrote to stderr. err.out: its stdout.
+async function ab(task: string, args: string[], err?: { text: string; out?: string }) {
   const p = Bun.spawn([BIN, "--own", "--task", task, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const [out, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  if (err) err.text = stderr;
+  if (err) { err.text = stderr; err.out = out; }
   await p.exited;
   try { return JSON.parse(out)?.data ?? null; } catch { return null; }
 }
@@ -50,10 +54,15 @@ export function browserRelay(task: string, page: Page) {
       const sessions = (await ab(task, ["session", "list", "--json"], err))?.sessions;
       if (Array.isArray(sessions) && sessions.includes(`herdr-${name}`)) {
         state = { ...state, closed: false, error: undefined } as typeof state;
-        let st = await ab(task, ["stream", "status", "--json"]);
-        if (st && !st.enabled) { await ab(task, ["stream", "enable"]); st = await ab(task, ["stream", "status", "--json"]); }
+        const said = { text: "", out: "" };
+        let st = await ab(task, ["stream", "status", "--json"], said);
+        if (st && !st.enabled) { await ab(task, ["stream", "enable"], said); st = await ab(task, ["stream", "status", "--json"], said); }
         const port = Number(st?.port);
-        if (port) {
+        if (!port) {
+          // a session but no stream: Chrome never started, so the page would wait on "Starting the live view" forever
+          state = { ...state, connected: false, closed: false, error: noStream(said.out + said.text) } as typeof state;
+          show();
+        } else {
           await new Promise<void>((done) => {
             const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
             stream = ws;
