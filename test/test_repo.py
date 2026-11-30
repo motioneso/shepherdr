@@ -25,7 +25,7 @@ class Repo(unittest.TestCase):
 
     def test_working_dot_stays_amber(self):
         # GENE-25: the provider colours only its name under the task number, never the working dot.
-        self.assertIn("text_color(amber())", open(J("lib", "dot.js")).read())
+        self.assertIn('case "working": return svg(pie(Number.isFinite(pct) ? pct : 50)).size(14).flex_none().text_color(amber());', open(J("lib", "dot.js")).read())
         self.assertNotIn("color: prov", open(J("mods", "tasks", "main.js")).read())
         self.assertNotIn("'--work': own.color", open(J("web", "src", "ui.tsx")).read())
         self.assertIn("Runs on ${prov.full}", open(J("mods", "tasks", "main.js")).read())
