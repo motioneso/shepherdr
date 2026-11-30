@@ -26,11 +26,12 @@ const pie = (pct) => `mods/tasks/pie/${Math.min(100, Math.max(5, Math.round(pct 
 const box = () => div().relative().size(14).flex_none();
 const ring = (color, file = "circle") => svg(`mods/tasks/${file}.svg`).size(14).flex_none().text_color(color);
 
-// s: needs, working, merging, ready, queued, todo, done, off. pct: the % done (working).
-export function taskDot(s, { pct = null, halo = false } = {}) {
+// s: needs, working, merging, ready, queued, todo, done, off. pct: the % done (working). color: the pie's own
+// colour for a working dot (its provider's), else amber.
+export function taskDot(s, { pct = null, halo = false, color = null } = {}) {
   const t = theme();
   switch (s) {
-    case "working": return svg(pie(Number.isFinite(pct) ? pct : 50)).size(14).flex_none().text_color(amber());
+    case "working": return svg(pie(Number.isFinite(pct) ? pct : 50)).size(14).flex_none().text_color(color ?? amber());
     case "needs": return box().items_center().justify_center().flex()
       .child(div().size(10).flex_none().rounded(5).bg(needColor()))
       .when(halo, (el) => el.child(div().absolute().top(-1).left(-1).size(16).rounded(8).border(1.5).border_color(needColor() + "4d")));

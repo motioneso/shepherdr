@@ -4,6 +4,8 @@ import clsx from 'clsx'
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type RefObject, type TextareaHTMLAttributes } from 'react'
 import { ChevronUpDownIcon, MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/16/solid'
 import type { Status, Task, Report } from '@shared/types.ts'
+/** a provider as core/providers.js gives it */
+export type Provider = { key: string; name: string; full: string; color: string }
 import { TALKING, type Sample } from './meter.ts'
 import { useMotion } from './motion.ts'
 import { useStore } from './kernel.ts'
@@ -390,12 +392,14 @@ export function LiveWave({ sample, label, className }: { sample: () => Sample; l
 
 /** A status mark; a working one with `p` fills its pie that far (the % done its agent reported). `frozen`: the %
  *  an agent waiting on you stopped at, said to screen readers where no pie shows it */
-export function Dot({ s, halo, p, frozen, className }: { s: Status; halo?: boolean; p?: number; frozen?: Report; className?: string }) {
+export function Dot({ s, halo, p, frozen, className, provider }: { s: Status; halo?: boolean; p?: number; frozen?: Report; className?: string; provider?: Provider | null }) {
   const pie = s === 'work' && p !== undefined
+  const own = s === 'work' ? provider : null
   return (
     <span
       className={clsx('dot', s, halo && 'halo', className)}
-      style={pie ? ({ '--p': `${Math.max(4, p)}%` } as CSSProperties) : undefined}
+      style={pie || own ? ({ ...(pie ? { '--p': `${Math.max(4, p)}%` } : {}), ...(own ? { '--work': own.color } : {}) } as CSSProperties) : undefined}
+      title={own ? `Runs on ${own.full}` : undefined}
       aria-label={pie ? `${STATUS_WORD[s]}, ${p}% done` : frozen?.progress !== undefined ? `${STATUS_WORD[s]}, ${frozen.progress}% done` : STATUS_WORD[s]}
       role="img"
     />
@@ -421,8 +425,8 @@ export function etaShort(eta: number) {
  * the row's whole width. Anything else is the dot alone; frozen while it waits on you, the % it stopped at stays in its
  * pie (still working) or, on the needs-you mark, for screen readers: its line says what it asks.
  */
-export function TaskDot({ s, w }: { s: Status; w?: Report }) {
-  const dot = <Dot s={s} p={w?.progress} frozen={w?.paused ? w : undefined} />
+export function TaskDot({ s, w, provider }: { s: Status; w?: Report; provider?: Provider | null }) {
+  const dot = <Dot s={s} p={w?.progress} frozen={w?.paused ? w : undefined} provider={provider} />
   if (s !== 'work' || !w || w.paused || w.eta === undefined) return dot
   return (
     <span className="mt-[3px] flex w-3.5 shrink-0 flex-col items-center self-stretch phone:mt-1 phone:w-4">

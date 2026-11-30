@@ -64,6 +64,7 @@ import {
   RoundButton,
   rowClass,
   TaskDot,
+  type Provider,
   UnpinIcon,
 } from '@client/ui.tsx'
 import { doneNewestFirst, machineName, type Automation, type Place, type Snapshot, type Task } from '@shared/types.ts'
@@ -72,6 +73,7 @@ import { RowMenu, useRowMenu, type RowMenuState } from '@client/rowmenu.tsx'
 import * as MN from '@core/menus.js'
 import * as TK from '@core/tasks.js'
 import * as ND from '@core/needs.js'
+import { providerFor } from '@core/providers.js'
 
 // the window's words for a row (core/tasks.js, core/needs.js): every second line starts with a capital and is at most
 // 40 characters, cut at a word (the whole of it on hover); an automation's next run as "9:00", "Tue 9:00", "Nov 12 9:00"
@@ -112,6 +114,8 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
   // task's: archived ones drop out of Pinned)
   const menu = useRowMenu()
   const busy = useAccepting(t.id) || !!t.accepting
+  // a working task's provider: its dot's colour and its name under the task number
+  const provider = t.status === 'work' && !t.archived ? providerFor(t.provider) : null
   // as 3.0's row (mods/tasks row()): Accept, the compact one, on a Ready row's second line; "Accepting…" while its
   // accept runs
   const accept =
@@ -127,7 +131,8 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
       sel={sel}
       kb={kb}
       // its pie: the % done, while it works; an archived one is a done task's check
-      glyph={<TaskDot s={t.archived ? 'done' : t.status} w={t.archived || !t.report ? undefined : { ...t.report, eta: undefined }} />}
+      glyph={<TaskDot s={t.archived ? 'done' : t.status} w={t.archived || !t.report ? undefined : { ...t.report, eta: undefined }} provider={provider} />}
+      provider={provider}
       ref_={refOf(t.id)}
       title={t.name}
       sub={t.sub}
@@ -152,8 +157,8 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
  * at its end. `meta`: a short note at the first line's end (an automation's next run). `left`: the minutes left, small
  * under the glyph. `tip`: the title's hover (an automation's error).
  */
-function Line({ flip, sel = false, kb = false, glyph, ref_, title, sub, left, dim, meta, where, action, tip, onOpen, menu, children }: {
-  flip?: string; sel?: boolean; kb?: boolean; glyph: ReactNode; ref_?: string; title: string; sub?: string; left?: string; dim?: boolean; meta?: string
+function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub, left, dim, meta, where, action, tip, onOpen, menu, children }: {
+  flip?: string; sel?: boolean; kb?: boolean; glyph: ReactNode; ref_?: string; provider?: Provider | null; title: string; sub?: string; left?: string; dim?: boolean; meta?: string
   where?: string; action?: ReactNode; tip?: string; onOpen?: (e: MouseEvent) => void; menu?: RowMenuState; children?: ReactNode
 }) {
   const idCh = useContext(IdWidth)
@@ -199,7 +204,8 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, title, sub, left, di
           </span>
           {two ? (
             <span className="flex h-5 min-w-0 items-center gap-2 phone:h-7">
-              {idCol ? <span style={idCol} className="shrink-0 font-mono text-[0.75rem] phone:text-[0.8125rem]" /> : null}
+              {/* a working row's provider name sits under its task number (colours alone can't tell Muse from OpenCode, or Antigravity's green from ready's) */}
+              {idCol ? <span style={{ ...idCol, ...(provider ? { color: provider.color } : {}) }} className="shrink-0 truncate font-mono text-[0.6875rem] phone:text-[0.75rem]">{provider?.name}</span> : null}
               {shown ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg2 phone:text-[0.8125rem]">{shown}</span> : null}
               {/* where it is takes the room the status line leaves; on a phone whole or not at all (it drops under the
                   line, out of sight: the empty first item keeps the line its height), never a cut "shep…" */}

@@ -22,6 +22,7 @@ import { taskDot, ownProgress } from "./dot.js";
 // The rules for a task's status, order and words: shared with the web app (core/tasks.js).
 import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, autoPrefix, place,
   queueReason, reportOf as report, secondLine, leftOf, order, matches, day, ago, capital, short } from "./core/tasks.js";
+import { providerOf } from "./core/providers.js";
 import { READ_LISTS, taskLists } from "./core/tasklists.js";
 import { button, TEXT, H, RADIUS, red, amber } from "./ui.js";
 
@@ -699,7 +700,9 @@ export default class Tasks extends View {
 
   // A row's status mark: Shepherdr's task dot (dot.js); a Working row's pie shows its % done.
   glyph(p, w) {
-    return taskDot(p.section, { pct: w?.done });
+    const prov = p.section === "working" ? providerOf(p.task) : null;
+    const dot = taskDot(p.section, { pct: w?.done, color: prov?.color });
+    return prov ? div().id(`prov-${p.task.id}`).tooltip(`Runs on ${prov.full}`).child(dot) : dot;
   }
 
   // An automation (herdr-task auto), by its name (no id), and on the right when it runs next
@@ -866,6 +869,7 @@ export default class Tasks extends View {
     const key = taskKey(list, task);
     return this.line(`task-${key}`, {
       go: this.target(p), glyph: section === "todo" ? this.doneButton(p, key, this.glyph(p, w)) : this.glyph(p, w), ref: refOf(list, task), title: task.title, sub, left,
+      provider: section === "working" ? providerOf(task) : null,
       dim: section === "done", selected: focused, where: this.whereOf(list.machine, placeName(list)),
       action: section === "ready" ? this.acceptButton(p, t) : null,
       pin: this.shelved(p) ? null : { key, on: this.pins().has(key), place: section === "todo" ? this.todoPlace(list, task) : null },
@@ -990,7 +994,7 @@ export default class Tasks extends View {
   // the row can only name an error (`why`, its message); the second line, when it was cut.
   // `left`: the minutes left, small under the glyph in the working color. `meta`: a short note at
   // the first line's end (an automation's next run). `pin`: { key, on, place }: Pin / Unpin, and Move for To do, in the row's right-click menu.
-  line(id, { go, why, glyph, ref, title, sub, left, dim, selected, meta, metaColor, where, action, pin }, t) {
+  line(id, { go, why, glyph, ref, title, sub, left, provider, dim, selected, meta, metaColor, where, action, pin }, t) {
     const idCol = this.idWidth > 1 && Boolean(ref);
     const two = Boolean(sub) || Boolean(action);
     const tip = [this.titleCut(title, { meta }) ? title : null, why].filter(Boolean).join(" · ");
@@ -1028,7 +1032,10 @@ export default class Tasks extends View {
     const shown = said ? fit(said) : null;
     // The status line keeps its words: the folder takes only the room left after it (none on a
     // narrow panel), and the button never gives way. The button (20) overflows the 16 line evenly.
-    const second = h_flex().h(16).gap(8).items_center().when(idCol, (el) => el.pl(this.idWidth + 8))
+    // A working row's provider name sits under its task number (the colours alone can't tell Muse from OpenCode,
+    // or Antigravity's green from ready's).
+    const second = h_flex().h(16).gap(8).items_center().when(idCol && !provider, (el) => el.pl(this.idWidth + 8))
+      .when(idCol && Boolean(provider), (el) => el.child(div().flex_none().w(this.idWidth).truncate().font_family(ID_FONT).text_size(TEXT.id).text_color(provider.color).child(provider.name)))
       .when(Boolean(shown), (el) => el.child(div().id(`${id}-sub`).flex_shrink_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.muted)
         .when(shown !== said, (el) => el.tooltip(said)).child(shown)))
       .child(h_flex().flex_1().min_w(0).justify_end().when(Boolean(where), (el) => el.child(place())))
