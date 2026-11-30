@@ -49,6 +49,7 @@ export function browserRelay(task: string, page: Page) {
       const err = { text: "" };
       const sessions = (await ab(task, ["session", "list", "--json"], err))?.sessions;
       if (Array.isArray(sessions) && sessions.includes(`herdr-${name}`)) {
+        state = { ...state, closed: false, error: undefined } as typeof state;
         let st = await ab(task, ["stream", "status", "--json"]);
         if (st && !st.enabled) { await ab(task, ["stream", "enable"]); st = await ab(task, ["stream", "status", "--json"]); }
         const port = Number(st?.port);
@@ -72,7 +73,7 @@ export function browserRelay(task: string, page: Page) {
         }
       } else if (!ended) {
         // no session: the window's view says the browser isn't open (its agent opens it when it checks a page)
-        state = { ...state, connected: false, ...(Array.isArray(sessions) ? { closed: true } : { closed: false, error: noAnswer(err.text) }) } as typeof state;
+        state = { ...state, connected: false, ...(Array.isArray(sessions) ? { closed: true, error: undefined } : { closed: false, error: noAnswer(err.text) }) } as typeof state;
         show();
       }
       if (Array.isArray(sessions) && sessions.includes(`herdr-${name}`)) state = { ...state, closed: false, error: undefined } as typeof state;
