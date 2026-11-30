@@ -114,7 +114,7 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
   // task's: archived ones drop out of Pinned)
   const menu = useRowMenu()
   const busy = useAccepting(t.id) || !!t.accepting
-  // a working task's provider: its dot's colour and its name under the task number
+  // a working task's provider: its name under the task number, in its colour, and the dot's hover
   const provider = t.status === 'work' && !t.archived ? providerFor(t.provider) : null
   // as 3.0's row (mods/tasks row()): Accept, the compact one, on a Ready row's second line; "Accepting…" while its
   // accept runs
@@ -204,7 +204,7 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
           </span>
           {two ? (
             <span className="flex h-5 min-w-0 items-center gap-2 phone:h-7">
-              {/* a working row's provider name sits under its task number (colours alone can't tell Muse from OpenCode, or Antigravity's green from ready's) */}
+              {/* a working row's provider name sits under its task number, in the provider's colour */}
               {idCol ? <span style={idCol} className="shrink-0 truncate font-mono text-[0.75rem] phone:text-[0.8125rem]">{provider ? <span style={{ color: provider.color }} className="text-[0.6875rem] phone:text-[0.75rem]">{provider.name}</span> : null}</span> : null}
               {shown ? <span className="min-w-0 shrink truncate text-[0.75rem] text-fg2 phone:text-[0.8125rem]">{shown}</span> : null}
               {/* where it is takes the room the status line leaves; on a phone whole or not at all (it drops under the

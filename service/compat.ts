@@ -355,7 +355,7 @@ export class Compat {
         // the task's browser (agent-browser), relayed for this machine's tasks
         ...(r.machine ? { browser: { ready: false, hint: `This task runs on ${r.machine}. Its browser can be watched only from that machine's Herdr for now.` } } : { browser: { ready: true } }),
         ...(r.pinned ? { pinned: 1 } : {}),
-        // the CLI its agent runs (claude, agy, codex, ...): the working dot takes its provider's colour
+        // the CLI its agent runs (claude, agy, codex, ...): a working row names it, in its colour
         ...(r.provider ? { provider: r.provider } : {}),
         ...(r.archived ? { archived: r.done_at ?? 1 } : {}),
         // what its agent last said, as the window's task header (mods/chat/panel.js reportLine): working, its words (a

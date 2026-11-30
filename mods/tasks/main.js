@@ -703,7 +703,7 @@ export default class Tasks extends View {
   // A row's status mark: Shepherdr's task dot (dot.js); a Working row's pie shows its % done.
   glyph(p, w) {
     const prov = p.section === "working" ? providerOf(p.task) : null;
-    const dot = taskDot(p.section, { pct: w?.done, color: prov?.color });
+    const dot = taskDot(p.section, { pct: w?.done });
     return prov ? div().id(`prov-${taskKey(p.list, p.task)}`).tooltip(`Runs on ${prov.full}`).child(dot) : dot;
   }
 
@@ -1034,8 +1034,7 @@ export default class Tasks extends View {
     const shown = said ? fit(said) : null;
     // The status line keeps its words: the folder takes only the room left after it (none on a
     // narrow panel), and the button never gives way. The button (20) overflows the 16 line evenly.
-    // A working row's provider name sits under its task number (the colours alone can't tell Muse from OpenCode,
-    // or Antigravity's green from ready's).
+    // A working row's provider name sits under its task number, in the provider's colour.
     const second = h_flex().h(16).gap(8).items_center().when(idCol && !provider, (el) => el.pl(this.idWidth + 8))
       .when(idCol && Boolean(provider), (el) => el.child(div().flex_none().w(this.idWidth).truncate().font_family(ID_FONT).text_size(TEXT.id).text_color(provider.color).child(provider.name)))
       .when(Boolean(shown), (el) => el.child(div().id(`${id}-sub`).flex_shrink_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.muted)

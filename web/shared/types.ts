@@ -318,7 +318,7 @@ export interface Task {
   base?: string
   /** the agent's plan, when it posted one */
   plan?: string[]
-  /** the CLI its latest agent runs (claude, agy, codex, opencode, muse): a working row's dot takes its colour (core/providers.js) */
+  /** the CLI its latest agent runs (claude, agy, codex, opencode, muse): a working row names it, in its colour (core/providers.js) */
   provider?: string
   /** none until the task's agent starts */
   agent?: TaskAgent

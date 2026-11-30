@@ -409,7 +409,7 @@ export function Dot({ s, halo, p, frozen, className, provider }: { s: Status; ha
   return (
     <span
       className={clsx('dot', s, halo && 'halo', className)}
-      style={pie || own ? ({ ...(pie ? { '--p': `${Math.max(4, p)}%` } : {}), ...(own ? { '--work': own.color } : {}) } as CSSProperties) : undefined}
+      style={pie ? ({ '--p': `${Math.max(4, p)}%` } as CSSProperties) : undefined}
       title={own ? `Runs on ${own.full}` : undefined}
       aria-label={pie ? `${STATUS_WORD[s]}, ${p}% done` : frozen?.progress !== undefined ? `${STATUS_WORD[s]}, ${frozen.progress}% done` : STATUS_WORD[s]}
       role="img"
