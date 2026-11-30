@@ -7,7 +7,11 @@ what that installer does not know about.
   - mods/tasks is also installed as mods/tasks-here (the layout uses both names)
   - ben/mods/*      extra mods (inbox)
   - ben/layouts/*   layouts, written when absent; one that differs beyond its live blocks only
-                    with --layouts or --replace-changed (backed up, its live blocks kept)
+                    with --layouts or --replace-changed (backed up, its live blocks kept).
+                    Layouts removed from ben/layouts/ are backed up and removed with those flags.
+  - ben/layout.json active layout choice (shared.json "layout"), applied only with --layouts or
+                    --replace-changed (via `herdr-app do layout.switch` when running, else
+                    updating only the "layout" key in shared.json after backing it up)
   - ben/bin/*       helper commands for ~/.local/bin, only with --helpers
   - --task-zip      mods/tasks/bin/herdr-task becomes one zipapp (#!/usr/bin/env python3 first line)
 
@@ -24,6 +28,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +36,21 @@ import sys
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 APP = ".config/herdr-app"
 SKIP = {"__pycache__", ".DS_Store"}
+LAYOUT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+PROTECTED_LAYOUTS = frozenset({"main.json", "terminals.json", "win98.json", "shepherdr.json"})
+
+
+def valid_layout_name(name):
+    return isinstance(name, str) and bool(LAYOUT_NAME_RE.match(name)) and ".." not in name
+
+
+def find_herdr_app():
+    home = os.path.expanduser("~")
+    for p in (shutil.which("herdr-app"), os.path.join(home, ".local", "bin", "herdr-app"),
+              "/opt/homebrew/bin/herdr-app", "/usr/local/bin/herdr-app"):
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
 
 
 def files(top):
@@ -81,7 +101,8 @@ def exchange(a, b):
 
 def put_layout(src, dest, app, stamp, replace, dry, log):
     """A layout: written when absent. One that differs beyond its live blocks (the shown terminal,
-    the opened artifact) is replaced only with replace, after a backup, keeping its live blocks."""
+    the opened artifact), or whose live block names a mod missing from app/mods, is replaced only
+    with replace, after a backup, keeping only valid live blocks."""
     with open(src, "rb") as f:
         want = f.read()
     try:
@@ -89,7 +110,9 @@ def put_layout(src, dest, app, stamp, replace, dry, log):
             cur = f.read()
     except OSError:
         cur = None
-    if cur is not None and installer().layout_bytes(cur) == installer().layout_bytes(want):
+    mods_dir = os.path.join(app, "mods")
+    broken_live = cur is not None and bool(installer().missing_live_mods(cur, mods_dir))
+    if cur is not None and installer().layout_bytes(cur) == installer().layout_bytes(want) and not broken_live:
         return
     if cur is not None and not replace:
         log.append(("kept", dest + "  (differs; --layouts replaces it)"))
@@ -98,7 +121,7 @@ def put_layout(src, dest, app, stamp, replace, dry, log):
     if dry:
         return
     if cur is not None:
-        want = installer().keep_live(want, cur)
+        want = installer().keep_live(want, cur, mods_dir)
         keep = os.path.join(app, ".shepherdr-backup", stamp + "-ben", "layouts", os.path.basename(dest))
         os.makedirs(os.path.dirname(keep), exist_ok=True)
         shutil.copy2(dest, keep)
@@ -158,6 +181,127 @@ def put_mod(want, dest, app, stamp, dry, log):
         os.rename(stage, dest)
 
 
+def backup_file(src, app, stamp, rel):
+    keep = os.path.join(app, ".shepherdr-backup", stamp + "-ben", rel)
+    os.makedirs(os.path.dirname(keep), exist_ok=True)
+    shutil.copy2(src, keep)
+
+
+def apply_layout_choice(src_file, app, stamp, live_home, replace, dry, log):
+    """Apply ben/layout.json's active layout choice. Never touches any other key in shared.json."""
+    if not replace or not os.path.isfile(src_file):
+        return None
+    try:
+        with open(src_file, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"{src_file} is not valid JSON: {e}")
+    want = data.get("layout") if isinstance(data, dict) else None
+    if not valid_layout_name(want):
+        sys.exit(f"invalid layout name in {src_file}: {want!r}")
+    target_file = os.path.join(app, "layouts", want + ".json")
+    try:
+        with open(target_file, "rb") as f:
+            json.loads(f.read())
+    except (OSError, ValueError) as e:
+        sys.exit(f"chosen layout {want!r} is missing or invalid at {target_file}: {e}")
+
+    shared_path = os.path.join(app, "shared.json")
+    if live_home:
+        herdr_bin = find_herdr_app()
+        if herdr_bin:
+            try:
+                st = subprocess.run([herdr_bin, "status"], capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                st = None
+            if st and st.returncode == 0:
+                try:
+                    info = json.loads(st.stdout)
+                except ValueError:
+                    info = None
+                if isinstance(info, dict) and isinstance(info.get("layout"), str):
+                    if info["layout"] == want:
+                        return want
+                    log.append(("update", shared_path + f"  (layout -> {want})"))
+                    if dry:
+                        return want
+                    if os.path.isfile(shared_path):
+                        backup_file(shared_path, app, stamp, "shared.json")
+                    sw = subprocess.run([herdr_bin, "do", "layout.switch", json.dumps({"name": want})],
+                                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
+                    if sw.returncode != 0:
+                        err = (sw.stderr or sw.stdout or "").strip()
+                        sys.exit(f"herdr-app do layout.switch {want!r} failed: {err or sw.returncode}")
+                    return want
+
+    if os.path.exists(shared_path):
+        try:
+            with open(shared_path, encoding="utf-8") as f:
+                cur = json.load(f)
+        except (OSError, ValueError) as e:
+            sys.exit(f"{shared_path} is not valid JSON; refusing to overwrite: {e}")
+        if not isinstance(cur, dict):
+            sys.exit(f"{shared_path} is not a JSON object; refusing to overwrite")
+    else:
+        cur = {}
+    if cur.get("layout") == want:
+        return want
+    log.append(("update" if os.path.exists(shared_path) else "new", shared_path + f"  (layout -> {want})"))
+    if dry:
+        return want
+    if os.path.isfile(shared_path):
+        backup_file(shared_path, app, stamp, "shared.json")
+    cur["layout"] = want
+    os.makedirs(os.path.dirname(shared_path), exist_ok=True)
+    tmp = shared_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cur, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, shared_path)
+    return want
+
+
+def prune_layouts(cur_ben_layouts, app, stamp, active_layout, replace, dry, log):
+    """Remove layouts previously installed from ben/layouts/ that are no longer there (backed up first)."""
+    rec_path = os.path.join(app, "data", "shepherdr", "ben-layouts.json")
+    try:
+        with open(rec_path, encoding="utf-8") as f:
+            prev = json.load(f)
+        if not isinstance(prev, list):
+            prev = []
+    except (OSError, ValueError):
+        prev = []
+    prev = [n for n in prev if isinstance(n, str)]
+    if not active_layout:
+        try:
+            with open(os.path.join(app, "shared.json"), encoding="utf-8") as f:
+                s = json.load(f)
+            if isinstance(s, dict) and isinstance(s.get("layout"), str):
+                active_layout = s["layout"]
+        except (OSError, ValueError):
+            pass
+    active_file = (active_layout + ".json") if active_layout else None
+    if replace:
+        for n in prev:
+            if (n not in cur_ben_layouts and n not in PROTECTED_LAYOUTS and n != active_file
+                    and n.endswith(".json") and valid_layout_name(n[:-5])):
+                dest = os.path.join(app, "layouts", n)
+                if os.path.isfile(dest) and not os.path.islink(dest):
+                    log.append(("remove", dest))
+                    if not dry:
+                        backup_file(dest, app, stamp, os.path.join("layouts", n))
+                        os.remove(dest)
+    if not dry:
+        next_rec = sorted(cur_ben_layouts) if replace else sorted(set(prev) | set(cur_ben_layouts))
+        os.makedirs(os.path.dirname(rec_path), exist_ok=True)
+        tmp = rec_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(next_rec, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, rec_path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", help="install under this folder instead of $HOME")
@@ -197,9 +341,19 @@ def main():
         put_mod({os.path.relpath(f, top): f for f in files(top)}, os.path.join(app, "mods", m), app, stamp, a.dry_run, log)
 
     lay = os.path.join(HERE, "ben", "layouts")
-    for n in sorted(os.listdir(lay)) if os.path.isdir(lay) else []:
-        put_layout(os.path.join(lay, n), os.path.join(app, "layouts", n), app, stamp, a.layouts or a.replace_changed,
+    replace_layouts = a.layouts or a.replace_changed
+    cur_ben_layouts = sorted(
+        n for n in (os.listdir(lay) if os.path.isdir(lay) else [])
+        if n.endswith(".json") and not n.startswith(".") and os.path.isfile(os.path.join(lay, n))
+    )
+    for n in cur_ben_layouts:
+        put_layout(os.path.join(lay, n), os.path.join(app, "layouts", n), app, stamp, replace_layouts,
                    a.dry_run, log)
+
+    active_layout = apply_layout_choice(
+        os.path.join(HERE, "ben", "layout.json"), app, stamp, a.root is None, replace_layouts, a.dry_run, log
+    )
+    prune_layouts(cur_ben_layouts, app, stamp, active_layout, replace_layouts, a.dry_run, log)
 
     if a.helpers:
         hb = os.path.join(HERE, "ben", "bin")
@@ -236,4 +390,5 @@ def main():
     print(f"{len(log)} extra change(s) {'planned' if a.dry_run else 'made'} under {root}")
 
 
-main()
+if __name__ == "__main__":
+    main()

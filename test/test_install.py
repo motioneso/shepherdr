@@ -369,6 +369,7 @@ class Install(unittest.TestCase):
             elif isinstance(n, list):
                 for v in n:
                     yield from nodes(v)
+        os.makedirs(self.p(APP, "mods", "art-mine"), exist_ok=True)
         for n in nodes(tree):
             if n.get("id") == "artifacts-view-body":
                 n["content"] = {"mod": "art-mine"}
@@ -458,6 +459,8 @@ class Install(unittest.TestCase):
             return p.stdout
         go()
         dest = self.p(APP, "layouts/shepherdr-here.json")
+        with open(self.p(APP, "shared.json"), "w") as f:
+            json.dump({"layout": "shepherdr-here", "sidebar.width": 200}, f)
         def edit(fn):
             with open(dest) as f:
                 tree = json.load(f)
@@ -486,6 +489,97 @@ class Install(unittest.TestCase):
         kept = [os.path.join(d, f) for d, _, fs in os.walk(self.p(APP, ".shepherdr-backup")) for f in fs
                 if os.path.join(d, f).endswith("-ben/layouts/shepherdr-here.json")]
         self.assertEqual(len(kept), 1, kept)
+
+    def test_ben_install_layout_choice_and_prune(self):
+        ben = os.path.join(ROOT, "bin", "ben-install")
+        def go(*extra):
+            p = subprocess.run([sys.executable, ben, "--root", self.root, "--no-build", *extra], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            return p.stdout
+        # Without --replace-changed or --layouts, shared.json is not created (keeps scratch prepare() clean).
+        go()
+        self.assertFalse(os.path.exists(self.p(APP, "shared.json")))
+        # Seed per-machine files and a different layout choice in shared.json.
+        shared_p = self.p(APP, "shared.json")
+        win_p = self.p(APP, "window.json")
+        view_p = self.p(APP, "view.json")
+        set_p = self.p(APP, "settings.json")
+        with open(shared_p, "w") as f:
+            json.dump({"layout": "shepherdr", "sidebar.width": 167, "chat.seen": {"t1": 5}}, f)
+        with open(win_p, "w") as f:
+            json.dump({"state": "fullscreen", "bounds": [0, 0, 1280, 800]}, f)
+        with open(view_p, "w") as f:
+            json.dump({"active": "sp1"}, f)
+        with open(set_p, "w") as f:
+            json.dump({"zoom": 0.9}, f)
+        # Seed a previously managed throwaway layout to test pruning + backup.
+        throwaway = self.p(APP, "layouts/throwaway.json")
+        with open(throwaway, "w") as f:
+            json.dump({"id": "root", "type": "row", "children": []}, f)
+        bak_keep = self.p(APP, "layouts/shepherdr-here.json.bak-old")
+        with open(bak_keep, "w") as f:
+            f.write("keep me\n")
+        rec_p = self.p(APP, "data/shepherdr/ben-layouts.json")
+        rec = json.load(open(rec_p))
+        rec.append("throwaway.json")
+        with open(rec_p, "w") as f:
+            json.dump(rec, f)
+        out = go("--replace-changed")
+        self.assertIn("layout -> shepherdr-here", out)
+        self.assertIn(f"remove: {throwaway}", out)
+        # Only shared.json["layout"] changed; all other keys and per-machine files stayed intact.
+        got_shared = json.load(open(shared_p))
+        self.assertEqual(got_shared, {"layout": "shepherdr-here", "sidebar.width": 167, "chat.seen": {"t1": 5}})
+        self.assertEqual(json.load(open(win_p)), {"state": "fullscreen", "bounds": [0, 0, 1280, 800]})
+        self.assertEqual(json.load(open(view_p)), {"active": "sp1"})
+        self.assertEqual(json.load(open(set_p)), {"zoom": 0.9})
+        # Throwaway layout removed & backed up; unrelated .bak file untouched.
+        self.assertFalse(os.path.exists(throwaway))
+        self.assertTrue(os.path.exists(bak_keep))
+        backups = [os.path.join(d, f) for d, _, fs in os.walk(self.p(APP, ".shepherdr-backup")) for f in fs]
+        self.assertTrue(any(p.endswith("-ben/shared.json") for p in backups), backups)
+        self.assertTrue(any(p.endswith("-ben/layouts/throwaway.json") for p in backups), backups)
+        # Second run is a complete no-op.
+        self.assertIn("0 extra change(s)", go("--replace-changed"))
+
+    def test_ben_install_heals_missing_live_artifact_mod(self):
+        ben = os.path.join(ROOT, "bin", "ben-install")
+        def go(*extra):
+            p = subprocess.run([sys.executable, ben, "--root", self.root, "--no-build", *extra], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            return p.stdout
+        go()
+        with open(self.p(APP, "shared.json"), "w") as f:
+            json.dump({"layout": "shepherdr-here"}, f)
+        dest = self.p(APP, "layouts/shepherdr-here.json")
+        def node(tree, nid):
+            todo = [tree]
+            while todo:
+                n = todo.pop()
+                if isinstance(n, dict):
+                    if n.get("id") == nid:
+                        return n
+                    todo.extend(n.values())
+                elif isinstance(n, list):
+                    todo.extend(n)
+        with open(dest) as f:
+            tree = json.load(f)
+        # Simulate a Mac-pulled artifact mod copied onto a server that lacks that mod directory.
+        node(tree, "artifacts-view-body")["content"] = {"mod": "art-xbmx-1-missing-only-on-mac"}
+        node(tree, "tasks-thread-term")["content"] = {"terminal": "t99"}
+        with open(dest, "w") as f:
+            json.dump(tree, f)
+        out = go("--replace-changed")
+        self.assertIn(f"update: {dest}", out)
+        with open(dest) as f:
+            fixed = json.load(f)
+        self.assertEqual(node(fixed, "artifacts-view-body")["content"], {"mod": "artifacts"},
+                         "missing live artifact mod should reset to safe default so Herdr lists and loads the layout")
+        self.assertEqual(node(fixed, "tasks-thread-term")["content"], {"terminal": "t99"},
+                         "valid live terminal block should stay intact")
+        self.assertIn("0 extra change(s)", go("--replace-changed"))
 
     def test_clash_refuses_then_adopt(self):
         own = self.p(APP, "mods/jump")

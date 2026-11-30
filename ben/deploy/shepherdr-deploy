@@ -45,24 +45,32 @@ QUIET = 20
 KEEP = 3
 LOOP_MAX = 3  # layout commits per layout per hour
 
-# Layouts kept in sync: name under layouts/ -> path in the fork.
-LAYOUTS = {"shepherdr.json": "layouts/shepherdr.json",
-           "shepherdr-here.json": "ben/layouts/shepherdr-here.json",
-           "ranger-board.json": "ben/layouts/ranger-board.json"}
+# Layouts kept in sync:
+# - Herdr's own shipped layouts (rewritten by Herdr on start) are never synced.
+# - layouts/shepherdr.json is the core Shepherdr layout (never deleted via sync).
+# - Every other valid *.json under ~/.config/herdr-app/layouts/ syncs via ben/layouts/<name>.json.
+# - The active layout choice (shared.json "layout") syncs via ben/layout.json.
+HERDR_SHIPPED = frozenset({"main.json", "terminals.json", "win98.json"})
+CORE_LAYOUTS = {"shepherdr.json": "layouts/shepherdr.json"}
+LAYOUT_CHOICE_PATH = "ben/layout.json"
+LAYOUT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+DEFAULT_LIVE = {"tasks-thread-term": {"agent": "focused"}, "artifacts-view-body": {"mod": "artifacts"}}
 
-# Installed paths never compared: per machine, per platform, or written by the app.
+# Installed paths never compared byte-for-byte: per machine, per platform, or checked separately (layouts, shared.json "layout").
 SKIP = (f"{APP}/data/", f"{APP}/.shepherdr-backup/", f"{APP}/.shepherdr-stage/", f"{APP}/keys.json",
-        f"{APP}/layouts/", ".config/systemd/", "Library/", ".herdr/", ".claude/", ".codex/")
+        f"{APP}/layouts/", f"{APP}/shared.json", ".config/systemd/", "Library/", ".herdr/", ".claude/", ".codex/")
 
 # Never run as a check: its init() pushes settings to other machines.
 NO_CHECK = {"shepherdr-settings"}
 
 # Runs on each machine (python3 -c), given one JSON line on stdin, then for "install" a tar.gz.
 REMOTE = r'''
-import base64, hashlib, json, os, shutil, subprocess, sys, tarfile, time
+import base64, hashlib, json, os, re, shutil, subprocess, sys, tarfile, time
 H = os.path.expanduser("~")
 SRC = os.path.join(H, ".local", "share", "shepherdr-src")
 APP = os.path.join(H, ".config", "herdr-app")
+SHIPPED = {"main.json", "terminals.json", "win98.json"}
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 x = json.loads(sys.stdin.buffer.readline())
 out = {}
 # ssh gives a bare PATH (macOS: /usr/bin:/bin:...); the install and doctor look for hc and herdr-app.
@@ -108,15 +116,71 @@ if x["op"] == "install":
                   key=lambda e: os.path.getmtime(os.path.join(SRC, e)), reverse=True)
     for e in olds[x["keep"] - 1:]:
         shutil.rmtree(os.path.join(SRC, e), ignore_errors=True)
-lay = {}
-for n in x["layouts"]:
-    p = os.path.join(APP, "layouts", n)
+LIVE = ("tasks-thread-term", "artifacts-view-body")
+def missing_live(raw):
     try:
-        with open(p, "rb") as f:
-            lay[n] = {"text": base64.b64encode(f.read()).decode(), "mtime": os.path.getmtime(p)}
+        tree = json.loads(raw)
+    except ValueError:
+        return []
+    miss = []
+    todo = [tree]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            if node.get("id") in LIVE:
+                c = node.get("content")
+                if isinstance(c, dict) and isinstance(c.get("mod"), str):
+                    if not os.path.isdir(os.path.join(APP, "mods", c["mod"])):
+                        miss.append(c["mod"])
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
+    return sorted(set(miss))
+lay = {}
+ldir = os.path.join(APP, "layouts")
+if os.path.isdir(ldir):
+    for n in sorted(os.listdir(ldir)):
+        if not n.endswith(".json") or n in SHIPPED or ".." in n or not NAME_RE.match(n[:-5]):
+            continue
+        p = os.path.join(ldir, n)
+        if os.path.islink(p) or not os.path.isfile(p):
+            continue
+        try:
+            with open(p, "rb") as f:
+                raw = f.read()
+            lay[n] = {"text": base64.b64encode(raw).decode(), "mtime": os.path.getmtime(p),
+                      "missing_live": missing_live(raw)}
+        except OSError:
+            pass
+out["layouts"] = lay
+choice, choice_mtime, choice_live, choice_bad = None, 0.0, False, False
+sp = os.path.join(APP, "shared.json")
+try:
+    choice_mtime = os.path.getmtime(sp)
+except OSError:
+    pass
+try:
+    p = subprocess.run(["herdr-app", "status"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=8)
+    if p.returncode == 0:
+        info = json.loads(p.stdout)
+        if isinstance(info, dict) and isinstance(info.get("layout"), str):
+            choice, choice_live = info["layout"], True
+except (OSError, ValueError, subprocess.SubprocessError):
+    pass
+if choice is None and os.path.exists(sp):
+    try:
+        with open(sp, encoding="utf-8") as f:
+            sd = json.load(f)
+        if isinstance(sd, dict):
+            if isinstance(sd.get("layout"), str):
+                choice = sd["layout"]
+        else:
+            choice_bad = True
+    except ValueError:
+        choice_bad = True
     except OSError:
         pass
-out["layouts"] = lay
+out["layout_choice"] = {"name": choice, "mtime": choice_mtime, "live": choice_live, "bad": choice_bad}
 out["marks"] = {rel: mark(os.path.join(H, rel)) for rel in x.get("paths", [])}
 try:
     with open(os.path.join(APP, "data", "shepherdr", "installed.json")) as f:
@@ -224,8 +288,82 @@ def norm(src, b):
     return hashlib.sha256(installer(src).layout_bytes(b)).hexdigest() if b is not None else None
 
 
+def valid_layout_name(name):
+    return isinstance(name, str) and bool(LAYOUT_NAME_RE.match(name)) and ".." not in name
+
+
+def is_syncable_layout(name):
+    return isinstance(name, str) and name.endswith(".json") and name not in HERDR_SHIPPED and valid_layout_name(name[:-5])
+
+
+def fork_path_for(name):
+    return CORE_LAYOUTS.get(name) or f"ben/layouts/{name}"
+
+
+def git_show(repo, head, path):
+    p = subprocess.run(["git", "-C", repo, "show", f"{head}:{path}"], capture_output=True)
+    return p.stdout if p.returncode == 0 else None
+
+
+def fork_layouts(repo, head):
+    """Every synced layout present in the fork at head: {filename: repo_path}."""
+    out = {}
+    for name, path in CORE_LAYOUTS.items():
+        if git_show(repo, head, path) is not None:
+            out[name] = path
+    ls = git(repo, "ls-tree", "--name-only", head, "--", "ben/layouts/", check=False)
+    for rel in ls.splitlines():
+        rel = rel.strip()
+        if not rel:
+            continue
+        name = os.path.basename(rel)
+        if is_syncable_layout(name):
+            out[name] = rel
+    return out
+
+
+def fork_choice(repo, head):
+    """The chosen layout name in ben/layout.json at head, or None."""
+    raw = git_show(repo, head, LAYOUT_CHOICE_PATH)
+    if raw is None:
+        return None
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return None
+    name = d.get("layout") if isinstance(d, dict) else None
+    return name if valid_layout_name(name) else None
+
+
+def dir_layouts(d):
+    """Every synced layout present in an exported source folder d: {filename: rel_path}."""
+    out = {}
+    for name, path in CORE_LAYOUTS.items():
+        if os.path.isfile(os.path.join(d, path)):
+            out[name] = path
+    ben_lay = os.path.join(d, "ben", "layouts")
+    if os.path.isdir(ben_lay):
+        for name in sorted(os.listdir(ben_lay)):
+            if is_syncable_layout(name) and os.path.isfile(os.path.join(ben_lay, name)):
+                out[name] = f"ben/layouts/{name}"
+    return out
+
+
+def dir_choice(d):
+    p = os.path.join(d, LAYOUT_CHOICE_PATH)
+    try:
+        with open(p, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    name = data.get("layout") if isinstance(data, dict) else None
+    return name if valid_layout_name(name) else None
+
+
 def with_live(src, text, live_from):
-    """text with the live blocks (shown terminal, opened artifact) taken from live_from."""
+    """text with the live blocks (shown terminal, opened artifact) taken from live_from (or default placeholders)."""
+    if live_from is None:
+        live_from = json.dumps({"children": [{"id": k, "content": v} for k, v in DEFAULT_LIVE.items()]}).encode()
     return installer(src).keep_live(text, live_from)
 
 
@@ -240,8 +378,8 @@ def worktree_of(repo, branch):
 
 
 def commit_file(c, head, path, data, message):
-    """Commits one file on the branch, on top of head: in its checkout when it has one, else
-    without one. The branch moved since head: Fail, and the next run looks again."""
+    """Commits one file on the branch (or removes it when data is None), on top of head:
+    in its checkout when it has one, else without one. The branch moved since head: Fail."""
     repo, branch = c["repo"], c["branch"]
     wt = worktree_of(repo, branch)
     if wt:
@@ -249,55 +387,92 @@ def commit_file(c, head, path, data, message):
             raise Fail(f"{path} has uncommitted changes in {wt}")
         if git(wt, "rev-parse", "HEAD") != head:
             raise Fail(f"{branch} moved while {path} was being read; the next run looks again")
-        with open(os.path.join(wt, path), "wb") as f:
+        full = os.path.join(wt, path)
+        tracked = bool(git(wt, "ls-files", "--", path))
+        if data is None:
+            if not tracked:
+                raise Fail(f"{path} is not tracked in {wt}")
+            try:
+                git(wt, "rm", "-q", "--", path)
+                git(wt, "commit", "-q", "-m", message, "--only", "--", path)
+            except (Fail, subprocess.SubprocessError):
+                git(wt, "reset", "-q", "HEAD", "--", path, check=False)
+                git(wt, "checkout", "--", path, check=False)
+                raise
+            return
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
             f.write(data)
         try:
             git(wt, "add", "--", path)
             git(wt, "commit", "-q", "-m", message, "--only", "--", path)
         except (Fail, subprocess.SubprocessError):
-
             # A dirty path would block every later run.
             git(wt, "reset", "-q", "HEAD", "--", path, check=False)
-            git(wt, "checkout", "--", path, check=False)
+            if tracked:
+                git(wt, "checkout", "--", path, check=False)
+            else:
+                try:
+                    os.remove(full)
+                except OSError:
+                    pass
             raise
         return
-    blob = git(repo, "hash-object", "-w", "--stdin", input=data)
     with tempfile.NamedTemporaryFile() as idx:
         env = {**os.environ, "GIT_INDEX_FILE": idx.name}
         git(repo, "read-tree", head, env=env)
-        git(repo, "update-index", "--cacheinfo", f"100644,{blob},{path}", env=env)
+        if data is None:
+            git(repo, "update-index", "--force-remove", "--", path, env=env)
+        else:
+            blob = git(repo, "hash-object", "-w", "--stdin", input=data)
+            git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
         tree = git(repo, "write-tree", env=env)
     new = git(repo, "commit-tree", tree, "-p", head, "-m", message)
     git(repo, "update-ref", f"refs/heads/{branch}", new, head)
 
 
 def layouts_back(c, st, looks, src):
-    """A layout changed on a machine since it was last seen goes into the fork. -> (made, stuck).
+    """Sync layout files (creates, edits, deletes) and active layout choice back into the fork. -> (made, stuck).
+
+    Three phases on each run:
+      1. Creates & edits: any new valid personal layout (*.json, not Herdr-shipped) or edited layout
+         goes into the fork (newest mtime wins on conflict; losing copies saved under conflicts/).
+         Edit beats delete (a layout deleted in the fork but edited on a machine is kept).
+      2. Active layout choice (shared.json "layout" -> ben/layout.json): if changed on a machine
+         since last seen, goes into the fork (newest mtime wins on conflict; losing choice saved).
+      3. Deletes: a non-core layout previously seen on a machine that is now absent (and not active
+         and not edited elsewhere) is removed from ben/layouts/ in the fork.
 
     - Never seen on a machine before: its starting point, so the fork wins the first deploy.
-    - Sides: each machine that changed it, and the fork when it changed since those machines got
-      it. The newest wins; each other side is saved under conflicts/ with one card.
-    - Committed LOOP_MAX times within an hour: it keeps changing (the app rewriting it its own way
-      on each machine), so the change is saved under conflicts/ and dropped; the next install puts
+    - Committed LOOP_MAX times within an hour: saved under conflicts/ and dropped; next install puts
       the fork's copy back. Changes go in again once the hour passes.
-    - A copy that isn't JSON (read mid-write) is skipped, stays unseen and holds this run's install.
-      Still not JSON on the next run: a card.
-    - stuck: a layout whose change couldn't go into the fork. It stays unseen, so the next run
-      tries again, and nothing installs meanwhile (an install would overwrite it). Conflict copies
-      and cards wait for the commit, so a retry makes no new ones."""
+    - Invalid JSON (mid-write) is skipped, stays unseen and holds this run's install; card on 2nd run."""
     made, stuck, bad = [], [], set()
     head = tip(c)
     ms = st.setdefault("machines", {})
     now = time.time()
-    for name, path in LAYOUTS.items():
-        fork = subprocess.run(["git", "-C", c["repo"], "show", f"{head}:{path}"], capture_output=True).stdout or None
-        if fork is None:
-            continue
+    fl = fork_layouts(c["repo"], head)
+    all_names = sorted(
+        set(fl) | {n for look in looks.values() for n in look.get("layouts", {}) if is_syncable_layout(n)}
+    )
+    pending_deletes = []
+
+    # Phase 1: creates & edits (plus edit-vs-delete conflict detection).
+    for name in all_names:
+        path = fl.get(name) or fork_path_for(name)
+        fork = git_show(c["repo"], head, path)
         want = norm(src, fork)
-        sides = []
+        edit_sides = []
+        del_sides = []
+        deleted_in_fork_conflict = False
         for m, look in looks.items():
-            got = look["layouts"].get(name)
-            if not got:
+            got = look.get("layouts", {}).get(name)
+            me = ms.setdefault(m, {})
+            seen = me.setdefault("layouts", {}).get(name)
+            sent = me.get("sent", {}).get(name)
+            if got is None:
+                if fork is not None and name not in CORE_LAYOUTS and seen is not None:
+                    del_sides.append(m)
                 continue
             text = base64.b64decode(got["text"])
             runs = st.setdefault("bad_layouts", {})
@@ -315,49 +490,182 @@ def layouts_back(c, st, looks, src):
             if runs.pop(f"{m}:{name}", None):
                 clear(st, f"bad:{m}:{name}")
             n = norm(src, text)
-            seen = ms.setdefault(m, {}).setdefault("layouts", {}).get(name)
-            if seen is not None and n != want and n != seen:
-                sides.append((got["mtime"], m, text, n))
-        if not sides:
+            if fork is not None:
+                if seen is not None and n != want and n != seen:
+                    edit_sides.append((got["mtime"], m, text, n))
+            else:
+                if sent is None:
+                    # Brand-new personal layout created on m.
+                    edit_sides.append((got["mtime"], m, text, n))
+                elif n != sent:
+                    # Layout was deleted from fork, but m edited it before syncing: edit beats delete.
+                    edit_sides.append((got["mtime"], m, text, n))
+                    deleted_in_fork_conflict = True
+        if edit_sides:
+            if fork is not None and any(ms[m].get("sent", {}).get(name) not in (None, want) for _, m, _, _ in edit_sides):
+                at = float(git(c["repo"], "log", "-1", "--format=%ct", head, "--", path) or 0)
+                edit_sides.append((at, "fork", fork, want))
+            edit_sides.sort(key=lambda x: (x[0], x[1]))
+            _, winner, text, n = edit_sides[-1]
+            recent = [t for t in st.setdefault("layout_commits", {}).get(name, []) if now - t < 3600]
+            st["layout_commits"][name] = recent
+            looping = winner != "fork" and len(recent) >= LOOP_MAX
+            lost = edit_sides if looping else [x for x in edit_sides[:-1] if x[3] != n]
+            if not looping and winner != "fork":
+                try:
+                    commit_file(c, head, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
+                except (Fail, ValueError) as e:
+                    card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", f"{e}\nNothing installs until it can.")
+                    stuck.append(name)
+                    continue
+                head = tip(c)
+                fl[name] = path
+                ms.setdefault(winner, {}).setdefault("sent", {})[name] = n
+                recent.append(now)
+                clear(st, f"layout:{name}")
+                made.append(f"{name} from {winner}")
+            if lost:
+                keep = os.path.join(CONF, "conflicts", time.strftime("%Y%m%d-%H%M%S"))
+                os.makedirs(keep, exist_ok=True)
+                for _, m, t, _ in lost:
+                    with open(os.path.join(keep, f"{m}-{name}"), "wb") as f:
+                        f.write(t)
+                others = ", ".join(m for _, m, _, _ in lost)
+                if looping:
+                    card(st, f"loop:{name}", f"Layout {name} keeps changing",
+                         f"It went into the fork {len(recent)} times in the last hour, so these changes were dropped and "
+                         f"the fork's copy goes back out. The changed copies ({others}) are saved in {keep}.")
+                else:
+                    card(st, f"conflict:{name}", f"Layout {name} changed in two places",
+                         f"{winner}'s newer copy won. The other ({others}) is saved in {keep}.")
+            elif not looping and (del_sides or deleted_in_fork_conflict):
+                where = ", ".join(sorted(del_sides)) if del_sides else "the fork"
+                card(st, f"conflict:{name}", f"Layout {name} was edited and deleted",
+                     f"Kept {winner}'s edited copy over deletion on {where}. Delete it again once synced if you don't want it.")
+        elif del_sides:
+            pending_deletes.append((name, path, want, del_sides))
+
+    # Phase 2: active layout choice (shared.json "layout" -> ben/layout.json).
+    want_choice = fork_choice(c["repo"], head)
+    choice_sides = []
+    for m, look in looks.items():
+        lc = look.get("layout_choice") or {}
+        runs = st.setdefault("bad_layouts", {})
+        if lc.get("bad"):
+            bad.add((m, "layout_choice"))
+            if "layout_choice" not in stuck:
+                stuck.append("layout_choice")
+            runs[f"{m}:layout_choice"] = runs.get(f"{m}:layout_choice", 0) + 1
+            if runs[f"{m}:layout_choice"] >= 2:
+                card(st, f"bad:{m}:layout_choice", f"shared.json on {m} isn't valid",
+                     "It wasn't valid JSON on two runs in a row. Nothing installs until it's fixed.")
             continue
-        if any(ms[m].get("sent", {}).get(name) not in (None, want) for _, m, _, _ in sides):
-            at = float(git(c["repo"], "log", "-1", "--format=%ct", head, "--", path) or 0)
-            sides.append((at, "fork", fork, want))
-        sides.sort(key=lambda x: x[0])
-        _, winner, text, n = sides[-1]
-        recent = [t for t in st.setdefault("layout_commits", {}).get(name, []) if now - t < 3600]
-        st["layout_commits"][name] = recent
+        if runs.pop(f"{m}:layout_choice", None):
+            clear(st, f"bad:{m}:layout_choice")
+        cur_choice = lc.get("name")
+        if not valid_layout_name(cur_choice):
+            continue
+        me = ms.setdefault(m, {})
+        seen_choice = me.get("layout_choice")
+        if seen_choice is not None and cur_choice != want_choice and cur_choice != seen_choice:
+            target = cur_choice + ".json"
+            if target in fl or target in HERDR_SHIPPED:
+                choice_sides.append((lc.get("mtime", 0), m, cur_choice))
+            else:
+                card(st, f"choice-missing:{m}:{cur_choice}", f"Layout {cur_choice} chosen on {m} isn't synced",
+                     f"Skipping active-layout switch to {cur_choice!r}: {target} is missing from the fork.")
+    if choice_sides:
+        if want_choice is not None and any(ms[m].get("sent_choice") not in (None, want_choice) for _, m, _ in choice_sides):
+            at = float(git(c["repo"], "log", "-1", "--format=%ct", head, "--", LAYOUT_CHOICE_PATH) or 0)
+            choice_sides.append((at, "fork", want_choice))
+        choice_sides.sort(key=lambda x: (x[0], x[1]))
+        _, winner, win_choice = choice_sides[-1]
+        recent = [t for t in st.setdefault("layout_commits", {}).get("layout_choice", []) if now - t < 3600]
+        st["layout_commits"]["layout_choice"] = recent
         looping = winner != "fork" and len(recent) >= LOOP_MAX
-        lost = sides if looping else [x for x in sides[:-1] if x[3] != n]
+        lost = choice_sides if looping else [x for x in choice_sides[:-1] if x[2] != win_choice]
         if not looping and winner != "fork":
+            payload = (json.dumps({"layout": win_choice}, indent=2) + "\n").encode()
             try:
-                commit_file(c, head, path, with_live(src, text, fork), f"layouts: {name} from {winner}")
+                commit_file(c, head, LAYOUT_CHOICE_PATH, payload, f"layouts: active layout {win_choice} from {winner}")
             except (Fail, ValueError) as e:
-                card(st, f"layout:{name}", f"Layout {name} couldn't go into the fork", f"{e}\nNothing installs until it can.")
-                stuck.append(name)
-                continue
-            head = tip(c)
-            recent.append(now)
-            clear(st, f"layout:{name}")
-            made.append(f"{name} from {winner}")
-        if lost:
+                card(st, "layout:choice", "Active layout choice couldn't go into the fork", f"{e}\nNothing installs until it can.")
+                stuck.append("layout_choice")
+            else:
+                head = tip(c)
+                want_choice = win_choice
+                ms.setdefault(winner, {})["sent_choice"] = win_choice
+                recent.append(now)
+                clear(st, "layout:choice")
+                made.append(f"active layout {win_choice} from {winner}")
+        if lost and "layout_choice" not in stuck:
             keep = os.path.join(CONF, "conflicts", time.strftime("%Y%m%d-%H%M%S"))
             os.makedirs(keep, exist_ok=True)
-            for _, m, t, _ in lost:
-                with open(os.path.join(keep, f"{m}-{name}"), "wb") as f:
-                    f.write(t)
-            others = ", ".join(m for _, m, _, _ in lost)
+            with open(os.path.join(keep, "layout-choice.json"), "w", encoding="utf-8") as f:
+                json.dump({"winner": {"side": winner, "layout": win_choice},
+                           "lost": [{"side": m, "layout": ch, "mtime": ts} for ts, m, ch in lost]}, f, indent=2)
+                f.write("\n")
+            others = ", ".join(f"{m} ({ch})" for _, m, ch in lost)
             if looping:
-                card(st, f"loop:{name}", f"Layout {name} keeps changing",
-                     f"It went into the fork {len(recent)} times in the last hour, so these changes were dropped and "
-                     f"the fork's copy goes back out. The changed copies ({others}) are saved in {keep}.")
+                card(st, "loop:layout_choice", "Active layout keeps changing",
+                     f"It went into the fork {len(recent)} times in the last hour, so these switches ({others}) were dropped "
+                     f"and the fork's choice ({want_choice}) goes back out. Details saved in {keep}.")
             else:
-                card(st, f"conflict:{name}", f"Layout {name} changed in two places",
-                     f"{winner}'s newer copy won. The other ({others}) is saved in {keep}.")
+                card(st, "conflict:layout_choice", "Active layout changed in two places",
+                     f"{winner}'s newer choice ({win_choice}) won over {others}. Details saved in {keep}.")
+
+    # Phase 3: deletes of non-core layouts (only when not active and not edited in the fork).
+    for name, path, want, del_sides in pending_deletes:
+        if want_choice and name == want_choice + ".json":
+            card(st, f"delete-active:{name}", f"Refused to delete active layout {name}",
+                 f"{name} was missing on {', '.join(sorted(del_sides))}, but it is still the active layout ({want_choice}). "
+                 f"It will be restored on install.")
+            continue
+        if any(ms[m].get("sent", {}).get(name) not in (None, want) for m in del_sides):
+            card(st, f"conflict:{name}", f"Layout {name} was edited and deleted",
+                 f"Kept the fork's newer copy over deletion on {', '.join(sorted(del_sides))}. Delete it again once synced if you don't want it.")
+            continue
+        recent = [t for t in st.setdefault("layout_commits", {}).get(name, []) if now - t < 3600]
+        st["layout_commits"][name] = recent
+        if len(recent) >= LOOP_MAX:
+            card(st, f"loop:{name}", f"Layout {name} keeps changing",
+                 f"It changed {len(recent)} times in the last hour, so the deletion on {', '.join(sorted(del_sides))} was dropped.")
+            continue
+        who = ", ".join(sorted(del_sides))
+        try:
+            commit_file(c, head, path, None, f"layouts: remove {name} (deleted on {who})")
+        except (Fail, ValueError) as e:
+            card(st, f"layout:{name}", f"Layout {name} removal couldn't go into the fork", f"{e}\nNothing installs until it can.")
+            stuck.append(name)
+            continue
+        head = tip(c)
+        fl.pop(name, None)
+        recent.append(now)
+        clear(st, f"layout:{name}")
+        made.append(f"remove {name} (deleted on {who})")
+
+    # Record latest seen state for every non-stuck layout and layout choice.
     for m, look in looks.items():
-        for name, got in look["layouts"].items():
-            if name not in stuck and (m, name) not in bad:
-                ms.setdefault(m, {}).setdefault("layouts", {})[name] = norm(src, base64.b64decode(got["text"]))
+        me = ms.setdefault(m, {})
+        seen_map = me.setdefault("layouts", {})
+        cur_lay = look.get("layouts", {})
+        for name, got in cur_lay.items():
+            if is_syncable_layout(name) and name not in stuck and (m, name) not in bad:
+                h = norm(src, base64.b64decode(got["text"]))
+                seen_map[name] = h
+                if name in fl and me.get("sent", {}).get(name) is None:
+                    fork_h = norm(src, git_show(c["repo"], head, fl[name]))
+                    if h == fork_h:
+                        me.setdefault("sent", {})[name] = fork_h
+        for name in list(seen_map):
+            if name not in cur_lay and name not in stuck and (m, name) not in bad:
+                seen_map.pop(name, None)
+        if "layout_choice" not in stuck and (m, "layout_choice") not in bad:
+            cur_choice = (look.get("layout_choice") or {}).get("name")
+            if valid_layout_name(cur_choice):
+                me["layout_choice"] = cur_choice
+                if want_choice and cur_choice == want_choice and me.get("sent_choice") is None:
+                    me["sent_choice"] = want_choice
     return made, stuck
 
 
@@ -471,9 +779,33 @@ def differ(want, marks):
     return sorted(rel for rel, m in want.items() if marks.get(rel) != m)
 
 
+def layout_diffs(repo, head, src, look, me=None):
+    """Differences between a machine's layouts/active-choice and the fork at head."""
+    diffs = []
+    fl = fork_layouts(repo, head)
+    got_lay = look.get("layouts", {})
+    for n, path in sorted(fl.items()):
+        want_h = norm(src, git_show(repo, head, path))
+        got = got_lay.get(n)
+        if got is None:
+            diffs.append(f"{APP}/layouts/{n} (missing)")
+        elif norm(src, base64.b64decode(got["text"])) != want_h:
+            diffs.append(f"{APP}/layouts/{n}")
+        elif got.get("missing_live"):
+            diffs.append(f"{APP}/layouts/{n} (missing mod: {', '.join(got['missing_live'])})")
+    if me:
+        for n in sorted(me.get("sent", {})):
+            if n not in fl and n in got_lay:
+                diffs.append(f"{APP}/layouts/{n} (removed in fork)")
+    want_choice = fork_choice(repo, head)
+    got_choice = (look.get("layout_choice") or {}).get("name")
+    if want_choice and got_choice != want_choice:
+        diffs.append(f"{APP}/shared.json layout ({got_choice!r} != {want_choice!r})")
+    return diffs
+
+
 def install_on(name, ssh, commit, d, want, st, blob):
-    payload = {"op": "install", "commit": commit, "keep": KEEP, "layouts": list(LAYOUTS), "paths": sorted(want),
-               "here": ssh is None}
+    payload = {"op": "install", "commit": commit, "keep": KEEP, "paths": sorted(want), "here": ssh is None}
     res = call(ssh, payload, blob if ssh else b"")
     me = st["machines"].setdefault(name, {})
     if res["install"]["code"] != 0:
@@ -482,17 +814,37 @@ def install_on(name, ssh, commit, d, want, st, blob):
     doctor = res.get("doctor", {})
     if doctor.get("code"):
         raise Fail("installed, but `shepherdr doctor` failed:\n" + "\n".join(doctor["tail"]))
+    d_lay = dir_layouts(d)
+    sent_hashes = {}
+    for n, path in sorted(d_lay.items()):
+        try:
+            with open(os.path.join(d, path), "rb") as f:
+                want_h = norm(d, f.read())
+        except OSError:
+            continue
+        sent_hashes[n] = want_h
+        got = res.get("layouts", {}).get(n)
+        if got is None or norm(d, base64.b64decode(got["text"])) != want_h:
+            bad.append(f"{APP}/layouts/{n}")
+        elif got.get("missing_live"):
+            bad.append(f"{APP}/layouts/{n} (missing mod: {', '.join(got['missing_live'])})")
+    for n in sorted(me.get("sent", {})):
+        if n not in d_lay and n in res.get("layouts", {}):
+            bad.append(f"{APP}/layouts/{n} (not removed)")
+    want_choice = dir_choice(d)
+    got_choice = (res.get("layout_choice") or {}).get("name")
+    if want_choice and got_choice != want_choice:
+        bad.append(f"{APP}/shared.json layout ({got_choice!r} != {want_choice!r})")
     if bad:
         raise Fail(f"installed, but {len(bad)} file(s) differ from the server's:\n" + "\n".join(bad[:30]))
     me.update({"commit": commit, "at": int(time.time()), "source": res.get("source"), "marks": want})
-    for n, got in res["layouts"].items():
-        me.setdefault("layouts", {})[n] = norm(d, base64.b64decode(got["text"]))
-    for n, path in LAYOUTS.items():
-        try:
-            with open(os.path.join(d, path), "rb") as f:
-                me.setdefault("sent", {})[n] = norm(d, f.read())
-        except OSError:
-            pass
+    me["layouts"] = {n: norm(d, base64.b64decode(got["text"]))
+                     for n, got in res.get("layouts", {}).items() if is_syncable_layout(n)}
+    me["sent"] = sent_hashes
+    if want_choice:
+        me["sent_choice"] = want_choice
+    if valid_layout_name(got_choice):
+        me["layout_choice"] = got_choice
     return res
 
 
@@ -524,7 +876,7 @@ def run(c, st, wait):
                 continue
             me["online"] = True
             try:
-                looks[name] = call(ssh, {"op": "look", "layouts": list(LAYOUTS)}, timeout=60)
+                looks[name] = call(ssh, {"op": "look"}, timeout=60)
                 clear(st, f"look:{name}")
             except Fail as e:
                 card(st, f"look:{name}", f"Couldn't read {name}", str(e))
@@ -535,7 +887,9 @@ def run(c, st, wait):
         if stuck:
             return 1
         head = tip(c)
-        behind = [(n, s) for n, s in machines(c) if n in looks and st["machines"][n].get("commit") != head]
+        behind = [(n, s) for n, s in machines(c)
+                  if n in looks and (st["machines"][n].get("commit") != head
+                                     or bool(layout_diffs(c["repo"], head, src, looks[n], st["machines"][n])))]
         if not behind:
             return 0
         try:
@@ -583,21 +937,29 @@ def quiet(c):
 
 def status(c, st, check):
     head = tip(c)
-    say(f"branch {c['branch']} at {head[:8]}")
+    want_choice = fork_choice(c["repo"], head)
+    say(f"branch {c['branch']} at {head[:8]}" + (f" (layout: {want_choice})" if want_choice else ""))
     want = None
+    src = os.path.join(SRC, "current") if os.path.isdir(os.path.join(SRC, "current")) else c["repo"]
     if check:
-        _, want = prepare(c, head)
+        src, want = prepare(c, head)
     bad = 0
     for name, ssh in machines(c):
         me = st.get("machines", {}).get(name, {})
         at = me.get("commit")
+        ch = me.get("layout_choice")
         line = f"  {name:8} {at[:8] if at else 'never':9} {'current' if at == head else 'behind'}"
+        if ch and not check:
+            line += f"  layout={ch}"
         if check:
             if not online(ssh):
                 line += ", offline"
             else:
-                res = call(ssh, {"op": "look", "layouts": list(LAYOUTS), "paths": sorted(want)}, timeout=120)
-                diff = differ(want, res["marks"])
+                res = call(ssh, {"op": "look", "paths": sorted(want)}, timeout=120)
+                live_ch = (res.get("layout_choice") or {}).get("name")
+                if live_ch:
+                    line += f"  layout={live_ch}"
+                diff = differ(want, res["marks"]) + layout_diffs(c["repo"], head, src, res, me)
                 bad += len(diff)
                 line += f", {len(diff)} file(s) differ from {head[:8]}" + "".join(f"\n      {r}" for r in diff[:20])
         elif me.get("online") is False:

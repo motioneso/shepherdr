@@ -1,5 +1,7 @@
-"""ben/deploy/shepherdr-deploy: layouts coming back into the fork, live blocks kept, and the server
-drift guard. Uses throwaway git repos only; nothing reaches a machine and no card is posted."""
+"""ben/deploy/shepherdr-deploy: layouts (creates, edits, deletes, active choice) coming back into
+the fork, live blocks kept, conflicts, and the server drift guard. Uses throwaway git repos only;
+nothing reaches a machine and no card is posted."""
+import ast
 import base64
 import importlib.machinery
 import importlib.util
@@ -26,8 +28,10 @@ def load(name, path):
 
 
 deploy = load("shepherdr_deploy_under_test", os.path.join(ROOT, "ben", "deploy", "shepherdr-deploy"))
+ben_install = load("ben_install_under_test", os.path.join(ROOT, "bin", "ben-install"))
 
 PATH = "ben/layouts/shepherdr-here.json"
+CHOICE_PATH = "ben/layout.json"
 
 
 def layout(panel, term=None):
@@ -36,8 +40,17 @@ def layout(panel, term=None):
         {"id": "side", "type": "block", "content": {"mod": panel}}]}, indent=2).encode()
 
 
-def look(text, mtime=0):
-    return {"layouts": {"shepherdr-here.json": {"text": base64.b64encode(text).decode(), "mtime": mtime}}}
+def look(text=None, mtime=0, extra=None, choice=None, choice_mtime=0, choice_bad=False):
+    lays = {}
+    if text is not None:
+        lays["shepherdr-here.json"] = {"text": base64.b64encode(text).decode(), "mtime": mtime}
+    if extra:
+        for name, (b, mt) in extra.items():
+            lays[name] = {"text": base64.b64encode(b).decode(), "mtime": mt}
+    out = {"layouts": lays}
+    if choice is not None or choice_bad:
+        out["layout_choice"] = {"name": choice, "mtime": choice_mtime, "live": False, "bad": choice_bad}
+    return out
 
 
 def sh(*args, cwd):
@@ -54,12 +67,13 @@ class Layouts(unittest.TestCase):
         sh("git", "config", "user.name", "t", cwd=self.repo)
         with open(os.path.join(self.repo, PATH), "wb") as f:
             f.write(layout("tasks", {"agent": "focused"}))
+        with open(os.path.join(self.repo, CHOICE_PATH), "w") as f:
+            json.dump({"layout": "shepherdr-here"}, f)
         sh("git", "add", ".", cwd=self.repo)
         sh("git", "commit", "-q", "-m", "start", cwd=self.repo)
         self.c = {"repo": self.repo, "branch": "main"}
         self.cards = []
         self.patches = [mock.patch.object(deploy, "CONF", os.path.join(self.dir, "conf")),
-                        mock.patch.object(deploy, "LAYOUTS", {"shepherdr-here.json": PATH}),
                         mock.patch.object(deploy, "card", lambda st, key, title, body: self.cards.append(key)),
                         mock.patch.object(deploy, "say", lambda *a: None)]
         for p in self.patches:
@@ -70,8 +84,8 @@ class Layouts(unittest.TestCase):
             p.stop()
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def fork(self):
-        return json.loads(sh("git", "show", f"main:{PATH}", cwd=self.repo))
+    def fork(self, path=PATH):
+        return json.loads(sh("git", "show", f"main:{path}", cwd=self.repo))
 
     def commits(self):
         return int(sh("git", "rev-list", "--count", "main", cwd=self.repo))
@@ -213,6 +227,214 @@ class Layouts(unittest.TestCase):
         self.assertEqual(deploy.layouts_back(c, st, {"m": look(layout("inbox"))}, ROOT), (["shepherdr-here.json from m"], []))
         self.assertEqual(json.loads(sh("git", "show", f"main:{PATH}", cwd=bare))["children"][1]["content"], {"mod": "inbox"})
         self.assertEqual(sh("git", "status", "--porcelain", cwd=self.repo), "")
+
+    def test_new_layout_created_on_machine_syncs_and_blanks_live_blocks(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks")), "b": look(layout("tasks"))}, ROOT)
+        new_lay = layout("custom", {"terminal": "xbmx-1/t99"})
+        made, stuck = deploy.layouts_back(
+            self.c, st,
+            {"a": look(layout("tasks"), extra={"throwaway.json": (new_lay, time.time())}), "b": look(layout("tasks"))},
+            ROOT,
+        )
+        self.assertEqual((made, stuck), (["throwaway.json from a"], []))
+        tree = self.fork("ben/layouts/throwaway.json")
+        self.assertEqual(tree["children"][1]["content"], {"mod": "custom"})
+        self.assertEqual(tree["children"][0]["content"], {"agent": "focused"}, "machine live block leaked into fork")
+        # Machine b is detected as missing throwaway.json by layout_diffs.
+        diffs = deploy.layout_diffs(self.repo, deploy.tip(self.c), ROOT, look(layout("tasks"), choice="shepherdr-here"), st["machines"]["b"])
+        self.assertIn(".config/herdr-app/layouts/throwaway.json (missing)", diffs)
+
+    def test_new_layout_created_on_both_machines_newest_wins(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks")), "b": look(layout("tasks"))}, ROOT)
+        now = time.time()
+        made, stuck = deploy.layouts_back(
+            self.c, st,
+            {"a": look(layout("tasks"), extra={"both.json": (layout("from-a"), now - 30)}),
+             "b": look(layout("tasks"), extra={"both.json": (layout("from-b"), now)})},
+            ROOT,
+        )
+        self.assertEqual((made, stuck), (["both.json from b"], []))
+        self.assertEqual(self.fork("ben/layouts/both.json")["children"][1]["content"], {"mod": "from-b"})
+        self.assertEqual(self.cards, ["conflict:both.json"])
+
+    def test_layout_deleted_on_one_machine_removed_from_fork_and_not_readded_by_offline(self):
+        st = {}
+        throw = layout("temp")
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), extra={"temp.json": (throw, 10)}),
+                                         "b": look(layout("tasks"))}, ROOT)
+        # Simulate both machines having received temp.json.
+        h = deploy.norm(ROOT, throw)
+        st["machines"]["a"]["sent"]["temp.json"] = h
+        st["machines"]["a"]["layouts"]["temp.json"] = h
+        st["machines"]["b"]["sent"] = {"shepherdr-here.json": deploy.norm(ROOT, layout("tasks")), "temp.json": h}
+        st["machines"]["b"]["layouts"]["temp.json"] = h
+        # Machine a deletes temp.json while b is offline.
+        made, stuck = deploy.layouts_back(self.c, st, {"a": look(layout("tasks"))}, ROOT)
+        self.assertEqual((made, stuck), (["remove temp.json (deleted on a)"], []))
+        self.assertNotIn("temp.json", deploy.fork_layouts(self.repo, deploy.tip(self.c)))
+        # Machine b comes back online still holding unchanged temp.json: must NOT re-add it.
+        made2, stuck2 = deploy.layouts_back(self.c, st, {"a": look(layout("tasks")),
+                                                         "b": look(layout("tasks"), extra={"temp.json": (throw, 10)})}, ROOT)
+        self.assertEqual((made2, stuck2), ([], []))
+        self.assertNotIn("temp.json", deploy.fork_layouts(self.repo, deploy.tip(self.c)))
+        diffs = deploy.layout_diffs(self.repo, deploy.tip(self.c), ROOT,
+                                    look(layout("tasks"), extra={"temp.json": (throw, 10)}, choice="shepherdr-here"),
+                                    st["machines"]["b"])
+        self.assertIn(".config/herdr-app/layouts/temp.json (removed in fork)", diffs)
+
+    def test_edit_beats_delete_online_and_offline(self):
+        st = {}
+        throw = layout("temp")
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), extra={"temp.json": (throw, 10)}),
+                                         "b": look(layout("tasks"))}, ROOT)
+        h = deploy.norm(ROOT, throw)
+        for m in ("a", "b"):
+            st["machines"][m].setdefault("sent", {})["temp.json"] = h
+            st["machines"][m].setdefault("layouts", {})["temp.json"] = h
+        # Online: a deletes temp.json, b edits temp.json -> b's edit wins.
+        made, stuck = deploy.layouts_back(self.c, st, {"a": look(layout("tasks")),
+                                                       "b": look(layout("tasks"), extra={"temp.json": (layout("edited"), 20)})}, ROOT)
+        self.assertEqual((made, stuck), (["temp.json from b"], []))
+        self.assertEqual(self.fork("ben/layouts/temp.json")["children"][1]["content"], {"mod": "edited"})
+        self.assertEqual(self.cards, ["conflict:temp.json"])
+        # Offline: fork removes temp.json (a deleted it), then offline b edits it -> b's edit beats delete.
+        self.cards.clear()
+        st["layout_commits"].pop("temp.json", None)
+        h2 = deploy.norm(ROOT, layout("edited"))
+        st["machines"]["a"]["sent"]["temp.json"] = h2
+        st["machines"]["a"]["layouts"]["temp.json"] = h2
+        st["machines"]["b"]["sent"]["temp.json"] = h2
+        st["machines"]["b"]["layouts"]["temp.json"] = h2
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks"))}, ROOT)
+        self.assertNotIn("temp.json", deploy.fork_layouts(self.repo, deploy.tip(self.c)))
+        made2, stuck2 = deploy.layouts_back(self.c, st, {"b": look(layout("tasks"), extra={"temp.json": (layout("b-edit"), 30)})}, ROOT)
+        self.assertEqual((made2, stuck2), (["temp.json from b"], []))
+        self.assertEqual(self.fork("ben/layouts/temp.json")["children"][1]["content"], {"mod": "b-edit"})
+        self.assertEqual(self.cards, ["conflict:temp.json"])
+
+    def test_missing_live_mod_triggers_layout_sync(self):
+        lk = look(layout("tasks"), choice="shepherdr-here")
+        lk["layouts"]["shepherdr-here.json"]["missing_live"] = ["art-xbmx-1-stale"]
+        diffs = deploy.layout_diffs(self.repo, deploy.tip(self.c), ROOT, lk)
+        self.assertEqual(diffs, [".config/herdr-app/layouts/shepherdr-here.json (missing mod: art-xbmx-1-stale)"])
+
+    def test_refuses_to_delete_active_layout_or_core_layout(self):
+        # Add layouts/shepherdr.json to repo.
+        os.makedirs(os.path.join(self.repo, "layouts"), exist_ok=True)
+        with open(os.path.join(self.repo, "layouts", "shepherdr.json"), "wb") as f:
+            f.write(layout("core"))
+        sh("git", "add", "layouts/shepherdr.json", cwd=self.repo)
+        sh("git", "commit", "-q", "-m", "add core layout", cwd=self.repo)
+        st = {}
+        deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), extra={"shepherdr.json": (layout("core"), 10)}, choice="shepherdr-here")}, ROOT)
+        # Machine a deletes both shepherdr-here.json (active!) and shepherdr.json (core!).
+        made, stuck = deploy.layouts_back(self.c, st, {"a": look(None, choice="shepherdr-here")}, ROOT)
+        self.assertEqual((made, stuck), ([], []))
+        fl = deploy.fork_layouts(self.repo, deploy.tip(self.c))
+        self.assertIn("shepherdr-here.json", fl)
+        self.assertIn("shepherdr.json", fl)
+        self.assertIn("delete-active:shepherdr-here.json", self.cards)
+
+    def test_layout_choice_sync_create_switch_delete_and_conflict(self):
+        st = {}
+        # First look is a starting point (machine a on "main" doesn't overwrite fork's "shepherdr-here").
+        made, stuck = deploy.layouts_back(self.c, st, {"a": look(layout("tasks"), choice="main"),
+                                                       "b": look(layout("tasks"), choice="shepherdr-here")}, ROOT)
+        self.assertEqual((made, stuck), ([], []))
+        self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "shepherdr-here")
+        # Machine b switches to a brand-new layout "scratch" in the same run (Phase 1 creates -> Phase 2 switches).
+        made, stuck = deploy.layouts_back(
+            self.c, st,
+            {"a": look(layout("tasks"), choice="main"),
+             "b": look(layout("tasks"), extra={"scratch.json": (layout("s"), 50)}, choice="scratch", choice_mtime=50)},
+            ROOT,
+        )
+        self.assertEqual(stuck, [])
+        self.assertEqual(made, ["scratch.json from b", "active layout scratch from b"])
+        self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "scratch")
+        # Machine b switches back to "shepherdr-here" AND deletes scratch.json in the same run (Phase 2 -> Phase 3).
+        sh_h = deploy.norm(ROOT, layout("s"))
+        st["machines"]["b"].setdefault("sent", {})["scratch.json"] = sh_h
+        st["machines"]["b"]["sent_choice"] = "scratch"
+        made, stuck = deploy.layouts_back(
+            self.c, st,
+            {"b": look(layout("tasks"), choice="shepherdr-here", choice_mtime=60)},
+            ROOT,
+        )
+        self.assertEqual(stuck, [])
+        self.assertEqual(made, ["active layout shepherdr-here from b", "remove scratch.json (deleted on b)"])
+        self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "shepherdr-here")
+        self.assertNotIn("scratch.json", deploy.fork_layouts(self.repo, deploy.tip(self.c)))
+        # Both machines switch active layout before syncing: newest wins, loser saved in conflicts/.
+        st["machines"]["a"]["layout_choice"] = "shepherdr-here"
+        st["machines"]["a"]["sent_choice"] = "shepherdr-here"
+        st["machines"]["b"]["layout_choice"] = "shepherdr-here"
+        st["machines"]["b"]["sent_choice"] = "shepherdr-here"
+        now = time.time()
+        made, stuck = deploy.layouts_back(
+            self.c, st,
+            {"a": look(layout("tasks"), choice="main", choice_mtime=now - 20),
+             "b": look(layout("tasks"), choice="win98", choice_mtime=now)},
+            ROOT,
+        )
+        self.assertEqual((made, stuck), (["active layout win98 from b"], []))
+        self.assertEqual(deploy.fork_choice(self.repo, deploy.tip(self.c)), "win98")
+        self.assertIn("conflict:layout_choice", self.cards)
+        cdirs = os.listdir(os.path.join(deploy.CONF, "conflicts"))
+        self.assertTrue(any(os.path.isfile(os.path.join(deploy.CONF, "conflicts", d, "layout-choice.json")) for d in cdirs))
+
+    def test_corrupt_shared_json_holds_install_and_cards_on_second_run(self):
+        st = {}
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"), choice="shepherdr-here")}, ROOT)
+        self.assertEqual(deploy.layouts_back(self.c, st, {"m": look(layout("tasks"), choice_bad=True)}, ROOT),
+                         ([], ["layout_choice"]))
+        self.assertEqual(self.cards, [])
+        deploy.layouts_back(self.c, st, {"m": look(layout("tasks"), choice_bad=True)}, ROOT)
+        self.assertEqual(self.cards, ["bad:m:layout_choice"])
+
+    def test_herdr_shipped_and_backups_never_sync(self):
+        for bad in ("main.json", "terminals.json", "win98.json", "shepherdr-here.json.bak-1106", ".hidden.json", "../evil.json"):
+            self.assertFalse(deploy.is_syncable_layout(bad), bad)
+        for good in ("shepherdr.json", "shepherdr-here.json", "ranger-board.json", "gene53-test.json"):
+            self.assertTrue(deploy.is_syncable_layout(good), good)
+
+
+class LiveSwitch(unittest.TestCase):
+    def test_ben_install_calls_herdr_app_layout_switch_when_running(self):
+        d = tempfile.mkdtemp(prefix="ben-install-live-")
+        try:
+            app = os.path.join(d, ".config", "herdr-app")
+            os.makedirs(os.path.join(app, "layouts"))
+            with open(os.path.join(app, "layouts", "shepherdr-here.json"), "w") as f:
+                json.dump({"id": "root", "type": "row", "children": []}, f)
+            with open(os.path.join(app, "shared.json"), "w") as f:
+                json.dump({"layout": "shepherdr", "sidebar.width": 200}, f)
+            src_choice = os.path.join(d, "layout.json")
+            with open(src_choice, "w") as f:
+                json.dump({"layout": "shepherdr-here"}, f)
+            calls = []
+            def fake_run(argv, **k):
+                calls.append(argv)
+                if argv[1] == "status":
+                    return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"layout": "shepherdr"}), stderr="")
+                return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+            log = []
+            with mock.patch.object(ben_install, "find_herdr_app", lambda: "/usr/bin/herdr-app"), \
+                 mock.patch.object(ben_install.subprocess, "run", fake_run):
+                got = ben_install.apply_layout_choice(src_choice, app, "20261130-130000", True, True, False, log)
+            self.assertEqual(got, "shepherdr-here")
+            self.assertEqual(calls[1], ["/usr/bin/herdr-app", "do", "layout.switch", '{"name": "shepherdr-here"}'])
+            self.assertTrue(os.path.isfile(os.path.join(app, ".shepherdr-backup", "20261130-130000-ben", "shared.json")))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_python_3_9_syntax_on_deploy_and_remote(self):
+        for p in (os.path.join(ROOT, "ben", "deploy", "shepherdr-deploy"), os.path.join(ROOT, "bin", "ben-install")):
+            with open(p, encoding="utf-8") as fh:
+                ast.parse(fh.read(), p, feature_version=(3, 9))
+        ast.parse(deploy.REMOTE, "shepherdr-deploy:REMOTE", feature_version=(3, 9))
 
 
 class Call(unittest.TestCase):
