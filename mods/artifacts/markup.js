@@ -11,7 +11,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, props, exec, appHome, home, agents, settings } from "herdr";
-import { zoomOf, layoutPx } from "./core/zoom.js";
 import * as A from "./artifact.js";
 
 const KEY = "artifacts.markup";
@@ -98,6 +97,16 @@ function layer(m, t) {
     .when(Boolean(shown), (el) => el.child(mark(inLayout(shown), t)))
     // The note box hides while you draw, so the picture taken on release shows the artifact.
     .when(!p, (el) => el.child(card(m, t)));
+}
+
+// core/zoom.js's zoomOf and layoutPx, kept here because herdr-artifact copies this file into each artifact
+// on its own, where ./core/ doesn't exist. core/zoom.test.js checks they stay equal.
+function zoomOf(settings) {
+  const z = Number(settings?.zoom);
+  return Number.isFinite(z) && z > 0 ? z : 1;
+}
+function layoutPx(px, zoom = 1) {
+  return typeof px === "number" && Number.isFinite(px) ? px / zoom : px;
 }
 
 // A rect in window px as layout px.
