@@ -33,6 +33,7 @@ import { words, howAnswered } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
 import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError } from "./core/chat-view.js";
+import { paneOf, loadSelf, learnSelf } from "./own-pane.js";
 // Sending the person's words, as the web app does (core/send.js).
 import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
 import { AskCards, linkCtl } from "./cards.js";
@@ -171,6 +172,8 @@ let bound = false;
 
 export default class Chat extends View {
   init(_props, cx) {
+    // Labels written on another machine read right once this computer's names are in (own-pane.js).
+    cx.spawn(async (cx) => { await loadSelf(); try { cx.notify(); } catch {} });
     // The Tasks panel's drill-in view (props { panel: true }): its header (props { head: true })
     // and its body, a nested Chat for the task's worker, made with its own props ({ inner: true,
     // thread: true, terminal, ... }).
@@ -936,6 +939,7 @@ export default class Chat extends View {
       const own = this.slot ? this.slotRec()?.pane ?? null : null;
       const local = localAddress(this.addr, { remotes: machines().map((m) => m.name).filter(Boolean), terminals: terminals(), panes: panes(), own });
       if (local !== this.addr) {
+        learnSelf(this.machine);
         this.addr = local;
         this.machine = null;
         // Its restarts carry the origin on its labels, which the first address didn't find.
@@ -1470,7 +1474,7 @@ export default class Chat extends View {
   slotPane() {
     const rec = this.slotRec();
     if (rec?.pane && panes().some((p) => p.pane === rec.pane)) return rec.pane;
-    const taken = new Set(terminals().filter((k) => k.state === "live").map((k) => k.labels?.["herdr.chat"]).filter(Boolean));
+    const taken = new Set(terminals().filter((k) => k.state === "live").map((k) => paneOf(k.labels?.["herdr.chat"])).filter(Boolean));
     const tab = rec?.tab ?? focused()?.tab;
     const free = panes().filter((p) => p.mod === "chat" && p.tab === tab && !taken.has(p.pane));
     return free.length === 1 ? free[0].pane : null;
@@ -3662,7 +3666,7 @@ export default class Chat extends View {
     if (!this.addr && this.role) return this.slotPane();
     // A thread's pane is the one its opener recorded for this worker (openThread()).
     if (this.thread) return threadOf(this.addr);
-    const c = terminals().find((x) => x.address === this.addr)?.labels?.["herdr.chat"] ?? null;
+    const c = paneOf(terminals().find((x) => x.address === this.addr)?.labels?.["herdr.chat"] ?? null);
     if (c && panes().some((p) => p.pane === c && p.mod === "chat")) this.lastPane = c;
     return c || (this.swapping ? this.lastPane : null);
   }
@@ -3736,7 +3740,7 @@ export default class Chat extends View {
       // A worker runs as its coordinator's hc child, with no space of its own: its parent's chat
       // takes it; one whose parent shows no chat goes to the coordinator of the space asked.
       const parent = terminals().find((k) => k.address === tq.terminal)?.parent ?? null;
-      const pc = parent && terminals().find((k) => k.address === parent)?.labels?.["herdr.chat"];
+      const pc = parent && paneOf(terminals().find((k) => k.address === parent)?.labels?.["herdr.chat"]);
       const parentChat = Boolean(pc) && panes().some((p) => p.pane === pc && p.mod === "chat");
       if (parent === this.addr || (!parentChat && (!tq.space || tq.space === space))) {
         this.threadReqAt = tq.at;

@@ -7,6 +7,7 @@
 
 import { focused, shared, machines, exec, hc, appHome, notify } from "herdr";
 import { panes, terminals, spaces } from "./live.js";
+import { paneOf } from "./own-pane.js";
 
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const STATES = ["working", "blocked", "done", "idle"];
@@ -20,7 +21,7 @@ export function chatAgents() {
   const now = focused()?.pane;
   const out = [];
   for (const k of terminals()) {
-    const pane = k.labels?.["herdr.chat"];
+    const pane = paneOf(k.labels?.["herdr.chat"]);
     const p = pane && chats.get(pane);
     if (!p || k.state !== "live" || own.has(k.address)) continue;
     const e = { terminal: k.address };

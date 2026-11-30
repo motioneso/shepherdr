@@ -10,6 +10,7 @@
 
 import { appHome, home, exec, hc, readTextFile, writeTextFile } from "herdr";
 import { terminals, spaces, panes } from "./live.js";
+import { paneOf } from "./own-pane.js";
 import { serviceRuns } from "./service.js";
 
 // The ask's label and the words the agent hears: core/secrets.js, shared with the web app.
@@ -35,9 +36,14 @@ export function placeOf(address) {
   for (let i = 0; i < 5 && t; i++) {
     const l = t.labels ?? {};
     // An agent parked behind its chat has only herdr.chat=<chat pane>: the chat's space.
-    const chat = l["herdr.chat"] && panes().find((p) => p.pane === qualify(machine, l["herdr.chat"]));
-    const sp = SPACE_LABELS.map((k) => l[k]).find(Boolean) ?? (chat && spaces().find((s) => s.tabs?.some((x) => x.id === chat.tab))?.id);
+    // A label naming this computer's pane is local as it stands; otherwise it is the terminal's machine's.
+    const own = paneOf(l["herdr.chat"]);
+    const chat = own && panes().find((p) => p.pane === (own !== l["herdr.chat"] ? own : qualify(machine, own)));
+    const sp = SPACE_LABELS.map((k) => l[k]).find(Boolean);
     if (sp) return { machine, space: qualify(machine, sp) };
+    // The chat pane's space, already as this window names it.
+    const shown = chat && spaces().find((s) => s.tabs?.some((x) => x.id === chat.tab))?.id;
+    if (shown) return { machine, space: shown };
     if (!t.parent) break;
     const p = qualify(machine, t.parent);
     t = terminals().find((x) => x.address === p);

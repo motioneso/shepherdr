@@ -17,6 +17,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, run, theme, home, exec, hc, notify, nextCommand, shared, setShared } from "herdr";
 import { panes, terminals, inRender } from "./live.js";
+import { paneOf } from "./own-pane.js";
 import { apSpace, apWatch, apPoll, apChip, apHeartbeatLink, COMPACT_BELOW } from "./autopilot.js";
 import { button as uiButton, segmented, TEXT, RADIUS, toast, plainError } from "./ui.js";
 import { on as addonOn } from "./addons.js";
@@ -45,7 +46,7 @@ const chatty = (p) => Boolean(p?.terminal) && (["claude-code", "codex", "antigra
 const chatPanes = () => new Set(panes().filter((p) => p.mod === CHAT).map((p) => p.pane));
 // The chat pane showing a terminal, if one is open.
 function chatOf(terminal) {
-  const c = terminals().find((x) => x.address === terminal)?.labels?.[LABEL];
+  const c = paneOf(terminals().find((x) => x.address === terminal)?.labels?.[LABEL]);
   return c && chatPanes().has(c) ? c : null;
 }
 // A Coordinator tab's chat with no agent yet (mods/coordinator records it in shared
@@ -53,7 +54,7 @@ function chatOf(terminal) {
 const lazySlot = (pane) => Object.values(shared("coordinator.slots") ?? {}).find((r) => r?.pane === pane) ?? null;
 
 // The agent a chat pane shows.
-const agentOf = (chat) => terminals().find((x) => x.labels?.[LABEL] === chat && x.state === "live")?.address ?? null;
+const agentOf = (chat) => terminals().find((x) => paneOf(x.labels?.[LABEL]) === chat && x.state === "live")?.address ?? null;
 
 // One app command, waited for (the swap's steps must go in order).
 async function app(name, args) {

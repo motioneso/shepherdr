@@ -165,3 +165,4 @@ describe("a chat whose agent can't be looked up", () => {
     expect(lookupError("t1", null, "warn\nhc: socket closed\n").body).toContain("hc says: hc: socket closed");
   });
 });
+
