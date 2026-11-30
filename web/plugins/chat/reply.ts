@@ -59,7 +59,7 @@ const lit = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 
 /** scroll a message into view (opened, if it was folded) and light it up for a moment; false when the chat no longer
     has it. card: its card (a question) rather than its words, with the card's buttons in view */
-export function jumpTo(chat: string, id: string, { card = false } = {}) {
+export function jumpTo(chat: string, id: string, { card = false, block = 'center' }: { card?: boolean; block?: 'start' | 'center' } = {}) {
   unfold(id)
   const at = `[data-chat="${CSS.escape(chat)}"]`
   const el = document.querySelector<HTMLElement>(`[data-msg="${CSS.escape(id)}"]${at}`)
@@ -70,7 +70,7 @@ export function jumpTo(chat: string, id: string, { card = false } = {}) {
   const tall = !!box && box.offsetHeight > innerHeight * 0.7
   // the chat lets go of its bottom and leaves the scroll alone while it glides there: setting it would stop the glide
   anchor.dispatchEvent(new Event('chat-jump', { bubbles: true }))
-  ;(box ?? el ?? anchor).scrollIntoView({ block: tall ? 'end' : 'center', behavior: still() ? 'auto' : 'smooth' })
+  ;(box ?? el ?? anchor).scrollIntoView({ block: tall ? 'end' : block, behavior: still() ? 'auto' : 'smooth' })
   anchor.removeAttribute('data-flash')
   // read layout once, so the light starts over when it is tapped again
   void anchor.offsetWidth

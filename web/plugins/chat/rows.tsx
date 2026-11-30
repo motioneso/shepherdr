@@ -15,7 +15,7 @@ import { ForkIcon, openPicker, RewindIcon } from '@plugins/reactions/client.tsx'
 import { Markdown } from './markdown.tsx'
 import { jumpTo, startReply } from './reply.ts'
 
-const { WORDS, clock, bandActs, bandOrder, imagesLine, fitThumbs, THUMB_GAP, questionsBelow } = CV as unknown as {
+const { WORDS, clock, bandActs, bandOrder, imagesLine, fitThumbs, THUMB_GAP, questionsBelow, pinnedPreview, pinnedUserInBounds } = CV as unknown as {
   WORDS: Record<string, string>
   questionsBelow: (n: number) => string
   clock: (at?: number) => string
@@ -24,8 +24,15 @@ const { WORDS, clock, bandActs, bandOrder, imagesLine, fitThumbs, THUMB_GAP, que
   imagesLine: (n: number) => string
   fitThumbs: (sizes: ({ w: number; h: number } | null)[], width?: number) => { boxes: { w: number; h: number }[]; h: number }
   THUMB_GAP: number
+  pinnedPreview: (r: { text?: string; images?: number; paths?: string[]; files?: ({ name?: string } | string)[] }, maxChars?: number) => string
+  pinnedUserInBounds: (
+    count: number,
+    measure: (i: number) => { id: string; text: string; top: number; bottom: number } | null,
+    topEdge: number,
+    o?: { pinned?: boolean; leadIn?: number },
+  ) => { id: string; text: string } | null
 }
-export { WORDS, questionsBelow }
+export { WORDS, questionsBelow, pinnedPreview, pinnedUserInBounds }
 
 /** the small words of a quiet row: 12px, dim, as the window's */
 const quiet = 'text-[0.75rem]/5 text-fg3 phone:text-[0.8125rem]/5'

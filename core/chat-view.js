@@ -327,3 +327,116 @@ export function lookupError(addr, out, stderr = "") {
     : String(stderr).trim() ? `hc says: ${String(stderr).trim().split("\n").pop()}` : "hc didn't answer.";
   return { title: WORDS.cantReach, body: `This chat follows ${addr}. ${why} It keeps trying.` };
 }
+
+// ---- pinned user message bar (scrolled-up context) -------------------------------------------
+// When the chat is scrolled up, a slim bar pinned to the top shows the person's own message that
+// the visible replies answer — the nearest message of theirs above the top of the view. Agents'
+// messages, launch briefs, and messages from other agents (`from`) never appear in it.
+
+const PINNED_PREVIEW_MAX = 400;
+
+// True when a desktop chat row is one of the person's own messages (never an agent reply, brief,
+// or message from another agent) and has something to show in the bar.
+export function isOwnUserRow(r) {
+  if (!r || (r.kind !== "user" && r.kind !== "pending") || r.from) return false;
+  if (typeof r.text === "string" && r.text.trim()) return true;
+  return Boolean((r.paths?.length ?? 0) > 0 || (r.images ?? 0) > 0 || (r.files?.length ?? 0) > 0);
+}
+
+// One-line preview for the pinned bar: collapses newlines/whitespace on a bounded prefix so
+// huge pasted messages stay O(1) and single-line truncation adds an ellipsis cleanly.
+export function pinnedPreview(r, maxChars = PINNED_PREVIEW_MAX) {
+  const raw = String(r?.text ?? "").trimStart();
+  if (raw) {
+    const cut = raw.length > maxChars;
+    const head = (cut ? raw.slice(0, maxChars) : raw).replace(/\s+/g, " ").trim();
+    return cut ? `${head}…` : head;
+  }
+  const imgs = (r?.paths?.length ?? 0) || (r?.images ?? 0);
+  if (imgs > 0) return imagesLine(imgs);
+  if (r?.files?.length) {
+    return r.files.map((f) => (typeof f === "string" ? f : f?.name ?? "")).filter(Boolean).join(", ");
+  }
+  return "";
+}
+
+// Sorted index of the person's own message rows: [{ index, id, row }]. Built once when rows change
+// (or extended incrementally from a reused prefix) so lookups on scroll/render are O(log M).
+export function buildUserRowIndex(rows, { prev = null, reuseBefore = 0 } = {}) {
+  let out;
+  let start = 0;
+  if (Array.isArray(prev) && reuseBefore > 0) {
+    // Keep entries strictly before `reuseBefore` via binary search.
+    let lo = 0, hi = prev.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (prev[mid].index < reuseBefore) lo = mid + 1;
+      else hi = mid;
+    }
+    out = prev.slice(0, lo);
+    start = reuseBefore;
+  } else {
+    out = [];
+  }
+  for (let i = start; i < rows.length; i++) {
+    const r = rows[i];
+    if (isOwnUserRow(r)) out.push({ index: i, id: r.id, row: r });
+  }
+  return out;
+}
+
+// The person's message to pin at the top of a virtualized chat list for visible `range`
+// (`{ start, end }`), or null when at the bottom (`pinned`), when nothing of theirs is above the
+// view, or when the next message of theirs is already right at the top of the view. O(log M).
+export function pinnedUserRow(index, rows, range, { pinned = false } = {}) {
+  if (pinned || !range || !index?.length || !(range.end > range.start)) return null;
+  const start = range.start;
+  if (start <= 0) return null;
+  let lo = 0, hi = index.length - 1, pos = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (index[mid].index < start) { pos = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  if (pos < 0) return null;
+  // If the next message of the person's is already at the top of the view (or only preceded by
+  // empty spacing / a day separator / its own reply quote line), hide the bar instead of flashing
+  // the previous message over it.
+  const next = index[pos + 1];
+  if (next && next.index < range.end) {
+    let onlyLeadIn = true;
+    for (let i = start; i < next.index; i++) {
+      const k = rows[i]?.kind;
+      if (k !== "gap" && k !== "day" && k !== "replyref") { onlyLeadIn = false; break; }
+    }
+    if (onlyLeadIn) return null;
+  }
+  const hit = index[pos];
+  const text = pinnedPreview(hit.row);
+  if (!text) return null;
+  return { index: hit.index, id: hit.id, text };
+}
+
+// DOM/web counterpart: binary searches `count` ordered user-message elements using lazy
+// `measure(i) -> { id, text, top, bottom }` against viewport `topEdge`, so only O(log M) nodes
+// are measured per scroll event. Returns `{ id, text }` or null.
+export function pinnedUserInBounds(count, measure, topEdge, { pinned = false, leadIn = 28 } = {}) {
+  if (pinned || count <= 0) return null;
+  let lo = 0, hi = count - 1, pos = -1;
+  let hit = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const m = measure(mid);
+    if (!m) { hi = mid - 1; continue; }
+    if (m.bottom <= topEdge + 2) { pos = mid; hit = m; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  if (pos < 0 || !hit) return null;
+  if (pos + 1 < count) {
+    const next = measure(pos + 1);
+    if (next && next.top <= topEdge + leadIn && next.bottom > topEdge + 2) return null;
+  }
+  const text = String(hit.text ?? "").trim();
+  if (!text) return null;
+  return { id: hit.id, text };
+}

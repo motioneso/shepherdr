@@ -4,6 +4,9 @@ import { afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 // so real Herdr mods can run their full render(cx) / draw(cx) pipeline inside Bun tests.
 let nodesById = new Map();
 let elementCount = 0;
+let scrollCalls = [];
+let timers = [];
+let vlistRange = null;
 
 function chain() { return this; }
 const elProto = new Proxy(
@@ -19,7 +22,7 @@ const elProto = new Proxy(
 
 class FakeEl {
   constructor() {
-    this._node = { id: null, onClick: null, texts: [] };
+    this._node = { id: null, onClick: null, texts: [], children: [] };
   }
   id(id) {
     this._node.id = id;
@@ -32,6 +35,11 @@ class FakeEl {
   }
   child(c) {
     if (typeof c === "string" || typeof c === "number") this._node.texts.push(String(c));
+    else if (c?._node) this._node.children.push(c._node);
+    return this;
+  }
+  children(arr) {
+    if (Array.isArray(arr)) for (const c of arr) this.child(c);
     return this;
   }
   when(cond, fn) {
@@ -39,6 +47,7 @@ class FakeEl {
     return this;
   }
 }
+const collectTexts = (node) => (node ? [...node.texts, ...node.children.flatMap(collectTexts)] : []);
 Object.setPrototypeOf(FakeEl.prototype, elProto);
 
 function makeEl() {
@@ -62,8 +71,8 @@ class FakeInputState {
 }
 class FakeScrollHandle {
   static new() { return new FakeScrollHandle(); }
-  scroll_to_item() {}
-  scroll_to_bottom() {}
+  scroll_to_item(index, align) { scrollCalls.push({ kind: "item", index, align }); }
+  scroll_to_bottom() { scrollCalls.push({ kind: "bottom" }); }
   release() {}
 }
 
@@ -128,10 +137,11 @@ let state = {
 
 const fakeCx = {
   notify() {},
+  stop_propagation() {},
   spawn() {},
   focus_handle: () => ({ focus() {} }),
   bind_keys() {},
-  timer: { after() {}, every() {} },
+  timer: { after(ms, fn) { timers.push({ ms, fn }); }, every() {} },
 };
 
 const bestOf = (n, fn) => Math.min(...Array.from({ length: n }, () => {
@@ -169,9 +179,10 @@ beforeAll(async () => {
     Editor: { new: () => makeEl() },
     VirtualListScrollHandle: FakeScrollHandle,
     v_virtual_list: (_id, len, _sizes, keyFn, renderRange) => {
-      const end = Math.min(len, 12);
-      for (let i = 0; i < end; i++) keyFn(i);
-      if (end > 0) renderRange({ start: 0, end });
+      const start = vlistRange ? Math.max(0, Math.min(len, vlistRange.start)) : 0;
+      const end = vlistRange ? Math.max(start, Math.min(len, vlistRange.end)) : Math.min(len, 12);
+      for (let i = start; i < end; i++) keyFn(i);
+      if (end > start) renderRange({ start, end });
       return makeEl();
     },
     Scrollbar: { vertical: () => makeEl() },
@@ -246,6 +257,9 @@ afterEach(() => {
     window: { active: true, platform: "linux", buttons: false },
   };
   resetReadCounts();
+  scrollCalls = [];
+  timers = [];
+  vlistRange = null;
 });
 
 describe("Artifacts panel render budget (1,200+ items)", () => {
@@ -927,3 +941,223 @@ describe("Chat panel render budget (1,000 messages + 1,000 spaceTasks)", () => {
     expect(keyAfter).not.toBe(keyBefore);
   });
 });
+
+describe("Chat pinned user-message bar (GENE-52)", () => {
+  const makeChat = (items) => {
+    state.props = { terminal: "t0" };
+    state.spaces = [{ id: "sp-0", active: true, folder: "/work/general", tabs: [{ id: "tb-0" }] }];
+    state.panes = [{ pane: "p-0", tab: "tb-0", mod: "chat", terminal: null }];
+    state.terminals = [
+      { address: "t0", name: "coord-0", state: "live", status: "idle", turn: 1, labels: { "herdr.chat": "p-0", "herdr.role": "coordinator", "herdr.coordinator.space": "sp-0" } },
+      { address: "t1", name: "reviewer", state: "live", status: "idle", labels: { "herdr.role": "reviewer" } },
+    ];
+    state.agents = [{ address: "t0", status: "idle", program: { name: "Claude Code" } }];
+    const panel = new Chat();
+    panel.init({ terminal: "t0", role: "coordinator" }, fakeCx);
+    panel.phase = "ready";
+    panel.kind = "claude";
+    panel.start = 0;
+    panel.folder = "/work/general";
+    panel.t = state.terminals[0];
+    panel.conv = { items, reactions: new Map(), queued: () => [] };
+    panel.width = 760;
+    panel.height = 800;
+    panel.listH = 700;
+    return panel;
+  };
+
+  test("chooses the right user message, hides at the bottom and when on screen, and clicks scroll + highlight", () => {
+    const t0 = Date.now() - 600_000;
+    const items = [
+      { id: "brief-0", kind: "user", at: t0, from: "t1 reviewer", text: "Review note from another agent" },
+      { id: "u-1", kind: "user", at: t0 + 1000, text: "First prompt from Ben\nwith a second line" },
+      { id: "a-1", kind: "agent", at: t0 + 2000, text: "First answer.\n\n```js\nconst x = 1;\n```\n\nMore details after code." },
+      { id: "brief-1", kind: "user", at: t0 + 3000, from: "t1 reviewer", text: "Another agent chime-in" },
+      { id: "u-2", kind: "user", at: t0 + 4000, text: "Second prompt from Ben" },
+      { id: "a-2", kind: "agent", at: t0 + 5000, text: "Second answer.\n\n```ts\nconst y = 2;\n```\n\nClosing explanation." },
+    ];
+    const panel = makeChat(items);
+    panel.render(fakeCx);
+    const rows = panel.rowsMemo.rows;
+    const u1Idx = rows.findIndex((r) => r.id === "u-1");
+    const a1LastIdx = rows.findIndex((r) => r.id === "a-1:2");
+    const brief1Idx = rows.findIndex((r) => r.id === "brief-1");
+    const u2Idx = rows.findIndex((r) => r.id === "u-2");
+    const a2LastIdx = rows.findIndex((r) => r.id === "a-2:2");
+
+    // 1. At the bottom (pinned = true): bar is hidden.
+    panel.pinned = true;
+    panel.range = { start: a2LastIdx, end: rows.length };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    expect(nodesById.get("chat-pinned-user")).toBeUndefined();
+
+    // 2. Scrolled up into a-1: bar shows u-1 collapsed to one line.
+    panel.pinned = false;
+    panel.range = { start: a1LastIdx, end: Math.min(rows.length, a1LastIdx + 5) };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    const bar1 = nodesById.get("chat-pinned-user");
+    expect(bar1).toBeDefined();
+    expect(collectTexts(bar1)).toContain("First prompt from Ben with a second line");
+
+    // 3. Scrolled onto another agent's message (brief-1): still shows u-1, never the agent/brief.
+    panel.range = { start: brief1Idx, end: Math.min(rows.length, brief1Idx + 4) };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    expect(collectTexts(nodesById.get("chat-pinned-user"))).toContain("First prompt from Ben with a second line");
+
+    // 4. Scrolled so u-2 is on screen: bar hides.
+    panel.range = { start: u2Idx, end: Math.min(rows.length, u2Idx + 4) };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    expect(nodesById.get("chat-pinned-user")).toBeUndefined();
+
+    // 5. Scrolled past u-2 into a-2: bar updates to u-2.
+    panel.range = { start: a2LastIdx, end: rows.length };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    const bar2 = nodesById.get("chat-pinned-user");
+    expect(bar2).toBeDefined();
+    expect(collectTexts(bar2)).toContain("Second prompt from Ben");
+
+    // 6. Clicking the bar scrolls to u-2 at the top and flashes it briefly.
+    scrollCalls = [];
+    timers = [];
+    bar2.onClick({}, fakeCx);
+    expect(scrollCalls).toContainEqual({ kind: "item", index: u2Idx, align: "top" });
+    expect(panel.flash).toEqual({ id: "u-2", on: true });
+    expect(panel.anchor?.id).toBe("u-2");
+    expect(panel.anchor?.jump).toBe(true);
+    const fadeTimer = timers.find((t) => t.ms === 80);
+    const clearTimer = timers.find((t) => t.ms === 1400);
+    expect(fadeTimer).toBeDefined();
+    expect(clearTimer).toBeDefined();
+    fadeTimer.fn(fakeCx);
+    expect(panel.flash).toEqual({ id: "u-2", on: false });
+    clearTimer.fn(fakeCx);
+    expect(panel.flash).toBeNull();
+
+    // 7. Once the jump lands on u-2, the bar hides.
+    panel.range = { start: u2Idx, end: Math.min(rows.length, u2Idx + 5) };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    expect(nodesById.get("chat-pinned-user")).toBeUndefined();
+
+    // 8. When virtual list range changes during scroll, one sync redraw is scheduled.
+    timers = [];
+    panel.pinnedSync = false;
+    vlistRange = { start: a2LastIdx, end: rows.length };
+    panel.render(fakeCx);
+    const syncTimer = timers.find((t) => t.ms === 0);
+    expect(syncTimer).toBeDefined();
+    syncTimer.fn(fakeCx);
+    expect(panel.pinnedSync).toBe(false);
+
+    // 9. Dragging scrollbar up off the bottom (without wheel) unpins, and dragging back down re-pins.
+    panel.pinned = true;
+    panel.stick = false;
+    panel.pinnedSync = false;
+    panel.anchor = null;
+    vlistRange = { start: a2LastIdx, end: rows.length };
+    panel.render(fakeCx);
+    expect(panel.pinned).toBe(true);
+    vlistRange = { start: a1LastIdx, end: a1LastIdx + 4 };
+    panel.render(fakeCx);
+    expect(panel.pinned).toBe(false);
+    vlistRange = { start: a2LastIdx, end: rows.length };
+    panel.render(fakeCx);
+    expect(panel.pinned).toBe(true);
+
+    // 10. Stale row index passed to jumpToRow resolves by id, and scrollbar drag after landing clears jump anchor.
+    scrollCalls = [];
+    panel.jumpToRow(0, "u-2", fakeCx);
+    expect(scrollCalls).toContainEqual({ kind: "item", index: u2Idx, align: "top" });
+    expect(panel.anchor?.jump).toBe(true);
+    vlistRange = { start: u2Idx, end: u2Idx + 4 };
+    panel.render(fakeCx);
+    expect(panel.anchor?.jump).toBe(true);
+    vlistRange = { start: u2Idx + 2, end: u2Idx + 6 };
+    panel.render(fakeCx);
+    expect(panel.anchor).toBeNull();
+  });
+
+  test("render-budget test: 2,400 messages stays under 50ms with zero per-scroll re-indexing", () => {
+    const baseTime = Date.now() - 2_400 * 60_000;
+    const items = [];
+    for (let i = 0; i < 1200; i++) {
+      items.push({
+        id: `u-${i}`,
+        kind: "user",
+        at: baseTime + i * 2000,
+        text: `Question ${i}: please check module ${i % 40} and report findings.`,
+      });
+      items.push({
+        id: `a-${i}`,
+        kind: "agent",
+        at: baseTime + i * 2000 + 1000,
+        text: `Answer ${i}: checked module ${i % 40}, everything looks healthy and verified.`,
+      });
+    }
+    expect(items.length).toBe(2400);
+
+    const panel = makeChat(items);
+    // Warm up JIT with a small slice first.
+    panel.conv = { items: items.slice(0, 4), reactions: new Map(), queued: () => [] };
+    panel.render(fakeCx);
+    panel.rowsMemo = null;
+    panel.userIdxMemo = null;
+    panel.conv = { items, reactions: new Map(), queued: () => [] };
+
+    // Cold render builds rows + user index once.
+    panel.render(fakeCx);
+    expect(panel.rowsMemo.rows.length).toBeGreaterThan(6000);
+    expect(panel.userIdxMemo.index.length).toBe(1200);
+
+    // Scrolling through 20 different positions while scrolled up reuses the exact same index
+    // reference (no full-conversation scan per scroll) and stays well under the 50ms budget.
+    panel.pinned = false;
+    const savedIndex = panel.userIdxMemo.index;
+    const totalRows = panel.rowsMemo.rows.length;
+    const midRow = panel.rowsMemo.rows.findIndex((r) => r.id === "a-600");
+    expect(midRow).toBeGreaterThan(2000);
+
+    panel.range = { start: midRow, end: Math.min(totalRows, midRow + 12) };
+    vlistRange = { ...panel.range };
+    resetReadCounts();
+    panel.render(fakeCx);
+    expect(panel.userIdxMemo.index).toBe(savedIndex);
+    expect(collectTexts(nodesById.get("chat-pinned-user"))).toContain(
+      "Question 600: please check module 0 and report findings.",
+    );
+
+    let step = 0;
+    const scrollMs = bestOf(5, () => {
+      const target = Math.min(totalRows - 15, 300 + (step++ % 20) * 250);
+      panel.range = { start: target, end: target + 12 };
+      vlistRange = { ...panel.range };
+      panel.render(fakeCx);
+    });
+    expect(panel.userIdxMemo.index).toBe(savedIndex);
+    expect(scrollMs).toBeLessThan(50);
+
+    // Appending a new turn incrementally extends userIdxMemo from the reused prefix under 50ms.
+    let seq = 1200;
+    const appendMs = bestOf(5, () => {
+      items.push({ id: `u-${seq}`, kind: "user", at: Date.now(), text: `Appended prompt ${seq}` });
+      items.push({ id: `a-${seq}`, kind: "agent", at: Date.now() + 1, text: `Appended reply ${seq}` });
+      seq++;
+      panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+      panel.render(fakeCx);
+    });
+    expect(panel.userIdxMemo.index.length).toBe(seq);
+    expect(appendMs).toBeLessThan(50);
+  });
+});
+
