@@ -17,6 +17,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { theme, props, closeOverlay, readTextFile, settings, exec, appHome, window as win } from "herdr";
 import { initArtifactBar, artifactBar, closeArtifactBar } from "./artifact-bar.js";
 import { toast, TEXT, RADIUS } from "./ui.js";
+import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
 
 const BAR = 48;                      // the toolbar's height
 const MARGIN = 24;                   // room around a fitted image
@@ -187,8 +188,11 @@ export default class ImageViewer extends View {
     cx.notify();
   }
 
+  // The app reports positions and sizes in window px; this view lays out at zoom 1.
+  z() { return zoomOf(settings()); }
+
   down(e, cx) {
-    const at = e.local_position;
+    const at = layoutPoint(e.local_position, this.z());
     const img = this.img();
     if (!img || !at) return;
     const r = this.rect();
@@ -201,7 +205,7 @@ export default class ImageViewer extends View {
   move(e, cx) {
     const p = this.press;
     if (!p) return;
-    const dx = e.position.x - p.x, dy = e.position.y - p.y;
+    const dx = layoutPx(e.position.x - p.x, this.z()), dy = layoutPx(e.position.y - p.y, this.z());
     if (Math.abs(dx) + Math.abs(dy) > 3) p.moved = true;
     if (!this.dragging) return;
     this.ox = p.ox + dx;
@@ -220,7 +224,7 @@ export default class ImageViewer extends View {
 
   wheel(e, cx) {
     if (!this.img()) return;
-    const at = e.local_position;
+    const at = layoutPoint(e.local_position, this.z());
     const lines = e.delta_lines && (e.delta_lines.x || e.delta_lines.y);
     const zoomKey = e.modifiers?.control || e.modifiers?.platform;
     if (zoomKey || lines) {
@@ -301,7 +305,7 @@ export default class ImageViewer extends View {
     return v_flex().id("viewer").w(props()?.width ?? this.size.width).h(props()?.height ?? this.size.height)
       .bg(backdrop(t))
       .track_focus(this.handle)
-      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .on_size_change((size, cx) => { this.size = layoutSize(size, this.z()); cx.notify(); })
       .on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_move((e, cx) => this.move(e, cx))
       .on_mouse_up("left", (_e, cx) => this.up(cx))

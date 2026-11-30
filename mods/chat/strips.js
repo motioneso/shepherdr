@@ -139,8 +139,9 @@ export function hit(s, x, inner, widths) {
 export const innerOf = ({ left, right }) => ({ left: left + 1 + PAD, right: right - 1 - PAD });
 
 // Every control of these strips drawn once out of sight, each reporting its width (for hit()).
-// Built in render, outside the list, where handlers are allowed.
-export function measure(t, strips, widths, onChange) {
+// Built in render, outside the list, where handlers are allowed. Widths are kept in layout px:
+// the app reports them in window px, so they are divided by the zoom.
+export function measure(t, strips, widths, onChange, zoom = 1) {
   const ctls = [];
   for (const s of strips) {
     if (s.kind === "head") ctls.push(...(s.links ?? []));
@@ -151,6 +152,6 @@ export function measure(t, strips, widths, onChange) {
   }
   return div().absolute().top(0).left(0).h(0).overflow_hidden().opacity(0)
     .child(h_flex().items_start().children(ctls.map((c) => div().id(`mwb-${c.id}`).flex_none()
-      .on_size_change((size, cx) => { if (widths.get(c.id) !== size.width) { widths.set(c.id, size.width); onChange?.(cx); } })
+      .on_size_change((size, cx) => { const w = size.width / zoom; if (widths.get(c.id) !== w) { widths.set(c.id, w); onChange?.(cx); } })
       .child(c.lead ? div().flex_none().pr(2).text_size(TEXT.label).child(c.lead) : ctlEl(t, c, "mw-")))));
 }

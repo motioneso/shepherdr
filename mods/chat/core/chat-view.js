@@ -133,6 +133,39 @@ export function bandOrder(side, acts, { time = true, react = true } = {}) {
   return side === "user" ? [...lead, ...smiley, "pills"] : ["pills", ...smiley, ...lead.reverse()];
 }
 
+// The band's sizes in layout px (zoom 1): its places and the presses on it both use these.
+export const BAND = { column: 760, act: 22, gap: 2, pill: 46, pillGap: 4, pillEdge: 6 };
+
+// The chat column's left and right edges in a pane `width` layout px wide.
+export function columnEdges(width) {
+  const outer = Math.min(width, BAND.column + 36);
+  const left = (width - outer) / 2 + 18;
+  return { left, right: left + outer - 36 };
+}
+
+// A band's parts in order, each with its left edge in the pane: { what, x, w, hover?, pill?, text? }. The time
+// takes a fixed width, so the places never depend on how its digits draw. Many pills in a narrow pane leave the
+// time out, so the row stays inside the column. `time`: clock()'s words, or empty for none.
+export function bandLayout({ left, right, side, acts, pills = [], time = "", react = true }) {
+  const { act, gap, pill, pillGap, pillEdge } = BAND;
+  const parts = [];
+  let at = 0;
+  const add = (what, w, g, more = {}) => { at += parts.length ? g : 0; parts.push({ what, x: at, w, ...more }); at += w; };
+  const room = right - left, timeW = time ? (time.length > 5 ? 82 : 38) + gap : 0;
+  const need = acts.length * (act + gap) + act + pills.length * (pill + pillEdge);
+  for (const what of bandOrder(side, acts, { time: Boolean(time) && need + timeW <= room, react })) {
+    if (what === "time") add("time", timeW - gap, gap, { hover: true, text: time });
+    else if (what === "pills") pills.forEach((p, i) => add(`pill:${p.emoji}`, pill, i ? pillGap : pillEdge, { pill: p }));
+    else add(what, act, what === "react" && side !== "user" ? pillEdge : gap, { hover: true });
+  }
+  const x0 = side === "user" ? right - at : left;
+  for (const p of parts) p.x += x0;
+  return { x: x0, w: at, parts };
+}
+
+// The part of a band a press at `x` (layout px) was on, or null. The time isn't a button.
+export const bandHit = (band, x) => band.parts.find((p) => p.what !== "time" && x >= p.x && x <= p.x + p.w) ?? null;
+
 // A message another agent sent with hc often names its sender in its first words ("From HERD-76 (t12u?): …"). The
 // quiet row already says who, so its preview starts after them; the name stands in when the sender's address is
 // unknown.
