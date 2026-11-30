@@ -1,0 +1,91 @@
+import { describe, expect, test } from 'bun:test'
+import { addressOf, badgeCount, doneArgs, doneCards, fallbackTarget, linkify, openCards, replyLine, type InboxCard } from './inbox.ts'
+
+const card = (over: Partial<InboxCard> = {}): InboxCard => ({
+  id: 'c-1',
+  kind: 'question',
+  title: 'Pick a branch',
+  body: 'Which branch?',
+  terminal: 't1',
+  task: 'GENE-20',
+  options: ['A', 'B'],
+  created: 1000,
+  state: 'open',
+  reply: '',
+  answered_at: 0,
+  space: 'sp1',
+  tab: 'tb1',
+  ...over,
+})
+
+describe('shared/inbox pure card helpers', () => {
+  test('openCards returns open cards newest created first', () => {
+    const out = openCards([
+      card({ id: 'old', created: 100 }),
+      card({ id: 'done', state: 'done', created: 999 }),
+      card({ id: 'new', created: 500 }),
+    ])
+    expect(out.map((c) => c.id)).toEqual(['new', 'old'])
+  })
+
+  test('doneCards returns done cards newest answered_at first, capped at limit', () => {
+    const many = Array.from({ length: 35 }, (_, i) =>
+      card({ id: `d-${i}`, state: 'done', answered_at: i * 100 }),
+    )
+    const out = doneCards([card({ id: 'open', state: 'open' }), ...many])
+    expect(out).toHaveLength(30)
+    expect(out[0].id).toBe('d-34')
+    expect(out[29].id).toBe('d-5')
+  })
+
+  test('badgeCount counts only open cards', () => {
+    expect(badgeCount([card({ id: 'a' }), card({ id: 'b', state: 'done' }), card({ id: 'c' })])).toBe(2)
+  })
+
+  test('replyLine uses task ref when present, else title', () => {
+    expect(replyLine(card({ task: 'GENE-20', title: 'Foo' }), 'Yes')).toBe('Re: GENE-20 - Yes')
+    expect(replyLine(card({ task: '', title: 'Foo' }), 'Yes')).toBe('Re: Foo - Yes')
+  })
+
+  test('addressOf prefixes remote machine and returns null without terminal', () => {
+    expect(addressOf(null, card({ terminal: 't2bc' }))).toBe('t2bc')
+    expect(addressOf('xbmx-1', card({ terminal: 't2bc' }))).toBe('xbmx-1/t2bc')
+    expect(addressOf('xbmx-1', card({ terminal: '' }))).toBeNull()
+  })
+
+  test('fallbackTarget prefers Coordinator/Assistant in same space, then same tab', () => {
+    const agents = [
+      { address: 't-other', space: 'sp2', tab: 'tb1', tab_name: 'Coordinator' },
+      { address: 't-tab', space: 'sp1', tab: 'tb1', tab_name: 'Shell' },
+      { address: 't-coord', space: 'sp1', tab: 'tb0', tab_name: 'Coordinator' },
+    ]
+    expect(fallbackTarget(agents, null, card({ space: 'sp1', tab: 'tb1' }))).toBe('t-coord')
+    expect(
+      fallbackTarget(
+        agents.filter((a) => a.address !== 't-coord'),
+        null,
+        card({ space: 'sp1', tab: 'tb1' }),
+      ),
+    ).toBe('t-tab')
+    expect(
+      fallbackTarget(
+        [{ address: 'm1/t9', space: 'm1/sp1', tab: 'm1/tb2', tab_name: 'Assistant' }],
+        'm1',
+        card({ space: 'sp1', tab: 'tb1' }),
+      ),
+    ).toBe('m1/t9')
+    expect(fallbackTarget(agents, 'm1', card({ space: 'sp1', tab: 'tb1' }))).toBeNull()
+  })
+
+  test('doneArgs joins reply to --reply= so leading dashes work', () => {
+    expect(doneArgs(card({ id: 'c-1' }), '')).toEqual(['done', 'c-1'])
+    expect(doneArgs(card({ id: 'c-1' }), '-no-wait')).toEqual(['done', 'c-1', '--reply=-no-wait'])
+  })
+
+  test('linkify turns bare URLs into markdown links while preserving existing links and trailing punctuation', () => {
+    expect(linkify('See https://example.com/a, ok.')).toBe('See [https://example.com/a](https://example.com/a), ok.')
+    expect(linkify('Already [here](https://example.com) and <https://a.test>')).toBe(
+      'Already [here](https://example.com) and <https://a.test>',
+    )
+  })
+})

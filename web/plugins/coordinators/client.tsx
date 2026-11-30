@@ -14,7 +14,8 @@ import { openWorktree } from '@client/screens/Worktree.tsx'
 import { act, definePlugin, getState, has, registry, removeSpace, setUI, useSnap, useStore, useUI } from '@client/kernel.ts'
 import { Dialog } from '@client/rowmenu.tsx'
 import { sectionOf, Switch } from '@client/Settings.tsx'
-import { AttentionBadge, DiffIcon, Dot, field, FolderIcon, ic, IconButton, KeyboardIcon, Menu, MenuItem, MenuLabel, MenuSeparator, ModelIcon, MoreIcon, PageIcon, PlanIcon, PlusIcon, Primary, RenameIcon, RestartIcon, SplitIcon, TasksIcon, TermIcon, XIcon } from '@client/ui.tsx'
+import { AttentionBadge, DiffIcon, Dot, field, FolderIcon, ic, IconButton, InboxBadge, InboxIcon, KeyboardIcon, Menu, MenuItem, MenuLabel, MenuSeparator, ModelIcon, MoreIcon, PageIcon, PlanIcon, PlusIcon, Primary, RenameIcon, RestartIcon, SplitIcon, TasksIcon, TermIcon, XIcon } from '@client/ui.tsx'
+import { badgeCount } from '@shared/inbox.ts'
 import { openAddSpace } from '@plugins/places/add.tsx'
 import { toast } from '@plugins/alerts/toasts.tsx'
 import { openKeybinds } from '@plugins/keyboard/client.tsx'
@@ -353,7 +354,7 @@ function Tab({ place, t, on, i, drag }: { place: Place; t: BarTab; on: boolean; 
 
 /** 3.0's side panels' buttons, one style for all: the icon, its word where the bar has room (the open one keeps it),
  *  a count after it (Tasks': what needs you and what is Ready, everywhere). The open one pressed again hides it. */
-type Panel = 'files' | 'changes' | 'tasks' | 'artifacts'
+type Panel = 'files' | 'changes' | 'tasks' | 'artifacts' | 'inbox'
 
 function PanelButton({ place, id, label, Icon, roomy, badge }: { place: Place; id: Panel; label: string; Icon: (p: { className?: string }) => ReactNode; roomy: boolean; badge?: ReactNode }) {
   const on = useUI((u) => u.side === id && !u.sideShut)
@@ -363,7 +364,7 @@ function PanelButton({ place, id, label, Icon, roomy, badge }: { place: Place; i
       aria-pressed={on}
       aria-label={label}
       onClick={() => {
-        setUI(on ? { sideShut: true } : { side: id, sideShut: false })
+        setUI(on ? { sideShut: true, inboxCard: null } : { side: id, sideShut: false, ...(id !== 'inbox' ? { inboxCard: null } : {}) })
         panels.save(place.id, on ? null : id)
       }}
       className={clsx('press-dim flex h-7 shrink-0 items-center gap-1.5 rounded-full pl-2 text-[0.8125rem] coarse:h-9', roomy || on || badge ? 'pr-2.5' : 'pr-2', on ? 'bg-sel text-fg' : 'text-fg2 hover:bg-hover hover:text-fg')}
@@ -393,6 +394,12 @@ function TasksCount() {
   return <AttentionBadge need={snap.needs.length} ready={ready} scope="everywhere" />
 }
 
+/** the Inbox button's count: open cards in the Inbox (herdr-inbox), as the desktop Inbox tab shows it */
+function InboxCount() {
+  const snap = useSnap()!
+  return <InboxBadge count={badgeCount(snap.inbox?.cards ?? [])} />
+}
+
 /** 3.0's tab bar, over the middle on a desktop and a tablet: the tabs (Settings › Window › Show tabs off: none), +, and
  *  the side panels' buttons. The window's minimize, maximize and close are the browser's. */
 function TabBar({ place }: { place: Place }) {
@@ -415,8 +422,8 @@ function TabBar({ place }: { place: Place }) {
     const all = panels.all()
     if (!(place.id in all)) return
     const want = all[place.id]
-    if ((want === 'artifacts' && !registry.views.artifacts) || ((want === 'files' || want === 'changes') && !(getState().snap?.panels ?? []).includes(want))) return
-    setUI(want ? { side: want, sideShut: false } : { sideShut: true })
+    if ((want === 'artifacts' && !registry.views.artifacts) || (want === 'inbox' && !registry.views.inbox) || ((want === 'files' || want === 'changes') && !(getState().snap?.panels ?? []).includes(want))) return
+    setUI(want ? { side: want, sideShut: false, ...(want !== 'inbox' ? { inboxCard: null } : {}) } : { sideShut: true, inboxCard: null })
   }, [place.id])
   const herdr = snap.panels ?? ['files', 'changes']
   // the app menu (the window's, where no tab is under the pointer): New space, Keybinds
@@ -444,6 +451,7 @@ function TabBar({ place }: { place: Place }) {
       {herdr.includes('changes') ? <PanelButton place={place} id="changes" label="Changes" Icon={DiffIcon} roomy={roomy} /> : null}
       <PanelButton place={place} id="tasks" label="Tasks" Icon={TasksIcon} roomy={roomy} badge={<TasksCount />} />
       {registry.views.artifacts ? <PanelButton place={place} id="artifacts" label="Artifacts" Icon={PageIcon} roomy={roomy} /> : null}
+      {registry.views.inbox ? <PanelButton place={place} id="inbox" label="Inbox" Icon={InboxIcon} roomy={roomy} badge={<InboxCount />} /> : null}
     </div>
   )
 }
