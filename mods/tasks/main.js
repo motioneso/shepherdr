@@ -684,10 +684,12 @@ export default class Tasks extends View {
   }
 
   // The circle of a To do row marks the task done (herdr-task done); the press stops here, so the row does not open.
+  // The work runs in cx.spawn: a handler's own cx is gone after its first await, so the reload and the error
+  // notice after the command would throw and the list would not change.
   doneButton(p, key, glyph) {
     return div().id(`done-${key}`).w(14).h(14).flex().items_center().justify_center().cursor_pointer()
       .tooltip("Mark done")
-      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.complete(p, cx); })
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); cx.spawn(async (cx) => this.complete(p, cx)); })
       .child(glyph);
   }
 
