@@ -41,6 +41,7 @@ MARKUP = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "markup
 # A recipe artifact (recipe.json, Shepherdr 3.1) is drawn by the shared recipe view: copied into its installed mod.
 RECIPE_VIEW = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "recipe-view.js")
 RECIPE_CORE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "core", "recipe.js")
+PERSON_SEND_CORE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "core", "person-send.js")
 RECIPE_TYPES = {"heading", "text", "list", "table", "chart", "stats", "image", "pair", "code", "callout", "columns", "tabs",
                 "details", "divider", "choice", "form", "button"}
 NOTES = os.path.join(STORE, "notes")
@@ -296,7 +297,8 @@ def copy_files(src, files, dst):
 def helper(art, mod, agent, machine=None, custom=False):
     """artifact.js, written into the installed mod: who made it and how to answer them."""
     return f"""// Written by herdr-artifact each time this artifact is installed. Don't edit: it's replaced.
-import {{ hc }} from "herdr";
+import {{ exec }} from "herdr";
+import {{ sendAsPerson }} from "./person-send.js";
 
 export const id = {json.dumps(art["id"])};
 export const title = {json.dumps(art["title"])};
@@ -319,10 +321,99 @@ export const custom = {json.dumps(bool(custom))};
 export async function reply(text) {{
   if (!agent) return false;
   const body = `<hc from="artifact" id="${{id}}" version="${{version}}" title=${{JSON.stringify(title)}}>\\n${{text}}\\n</hc>`;
-  const r = await hc(["send", agent, body]);
+  const r = await sendAsPerson(exec, agent, body);
   return r.code === 0;
 }}
 """
+
+
+def write_helper(dst, art, mod, agent, machine=None, custom=False):
+    """Writes artifact.js and its person-send.js dependency into an installed or staged artifact."""
+    shutil.copy2(PERSON_SEND_CORE, os.path.join(dst, "person-send.js"))
+    with open(os.path.join(dst, "artifact.js"), "w") as f:
+        f.write(helper(art, mod, agent, machine, custom))
+
+
+def send_as_person(target, text):
+    """Sends text via hc connect terminal.send with no caller so an inherited HC_TERMINAL_ID never outer-wraps it."""
+    hc = os.environ.get("SHEPHERDR_HC") or shutil.which("hc")
+    if not hc:
+        for cand in (os.path.join(HOME, ".local", "bin", "hc"), "/opt/homebrew/bin/hc", "/usr/local/bin/hc"):
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                hc = cand
+                break
+    if not hc:
+        raise Fail("herdr-core (hc) is not installed.")
+    env = dict(os.environ)
+    for k in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SCOPE", "HC_CORE_ID"):
+        env.pop(k, None)
+    try:
+        proc = subprocess.Popen(
+            [hc, "connect"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    except OSError as e:
+        raise Fail(str(e))
+
+    def read_reply(want_id):
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                err = proc.stderr.read().strip() if proc.stderr else ""
+                raise Fail(err or f"Couldn't send it to {target}.")
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and msg.get("id") == want_id:
+                return msg
+
+    try:
+        try:
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"generation": 1}}) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            err = proc.stderr.read().strip() if proc.stderr else ""
+            raise Fail(err or str(e))
+        hello = read_reply(1)
+        if "error" in hello:
+            raise Fail((hello["error"] or {}).get("message") or f"Couldn't send it to {target}.")
+        try:
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "terminal.send", "params": {"terminal": target, "text": text}}) + "\n")
+            proc.stdin.flush()
+        except (BrokenPipeError, OSError) as e:
+            err = proc.stderr.read().strip() if proc.stderr else ""
+            raise Fail(err or str(e))
+        reply = read_reply(2)
+        if "error" in reply:
+            raise Fail((reply["error"] or {}).get("message") or f"Couldn't send it to {target}.")
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream:
+                    stream.close()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
 
 
 WRAPPER = """// Written by herdr-artifact: the artifact (artifact-main.js) with Mark up laid over it
@@ -372,8 +463,7 @@ def write_mod(src, files, art, mod, agent, machine=None):
     meta["place"] = "none"
     with open(os.path.join(tmp, "mod.json"), "w") as f:
         json.dump(meta, f, indent=2)
-    with open(os.path.join(tmp, "artifact.js"), "w") as f:
-        f.write(helper(art, mod, agent, machine, not is_recipe(files)))
+    write_helper(tmp, art, mod, agent, machine, not is_recipe(files))
     with open(os.path.join(tmp, ".version"), "w") as f:
         # The version, and which Mark up it carries (a newer one reinstalls it on the next open).
         f.write(f"{art['version']} {markup_hash() if os.path.isfile(os.path.join(tmp, 'artifact-markup.js')) else ''}".strip() + "\n")
@@ -438,8 +528,7 @@ def check(src, files, art):
             copy_files(src, files, stage)
             if is_recipe(files):
                 recipe_parts(stage)
-            with open(os.path.join(stage, "artifact.js"), "w") as f:
-                f.write(helper(art, f"art-{art['id']}", None))
+            write_helper(stage, art, f"art-{art['id']}", None)
             if look == "light":
                 stage_theme(stage, True)
             r = run(["herdr-app", "check", stage, "--print-spec"])
@@ -1046,9 +1135,7 @@ def cmd_note(o):
     if image:
         lines.append(f"The artifact as they saw it, the spot outlined in blue: {image}")
     body = f'<hc from="artifact" id="{attr(a["id"])}" version="{v}" title="{attr(a["title"])}"{on}>\n' + "\n\n".join(lines) + "\n</hc>"
-    r = run(["hc", "send", to, body])
-    if r.returncode != 0:
-        raise Fail(r.stderr.strip() or r.stdout.strip() or f"Couldn't send it to {to}.")
+    send_as_person(to, body)
     out = {"to": to, "why": why, "version": v, "image": image}
     print(json.dumps(out) if o.json else f"Sent to {to} ({why}).")
     return 0
@@ -1336,8 +1423,7 @@ def cmd_convert(o):
             with tempfile.TemporaryDirectory(prefix="herdr-artifact-convert-") as d:
                 stage = os.path.join(d, f"art-{a['id']}")
                 copy_files(src, files, stage)
-                with open(os.path.join(stage, "artifact.js"), "w") as f:
-                    f.write(helper(a, f"art-{a['id']}", None))
+                write_helper(stage, a, f"art-{a['id']}", None)
                 r = run(["herdr-app", "check", stage, "--print-spec"])
             if r.returncode != 0:
                 failed.append((a["id"], "it doesn't draw"))
