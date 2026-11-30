@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./zoom.js";
 import { columnEdges, bandLayout, bandHit, bandActs } from "./chat-view.js";
 
@@ -36,4 +37,16 @@ describe("a click on a drawn hover button hits that button at any zoom", () => {
     const band = bandLayout({ ...columnEdges(W), side: "agent", acts, time: "10:42" });
     expect(bandHit(band, press(band, "reply"))?.what).toBe("copy");
   });
+});
+
+// herdr-artifact copies the window's markup.js into each artifact alone, so it keeps its own zoomOf and layoutPx.
+test("the artifacts' Mark up keeps the same zoomOf and layoutPx as this file", () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const fn = (src, name) => src.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))?.[0];
+  const core = read("./zoom.js"), markup = read("../mods/artifacts/markup.js");
+  expect(markup).not.toMatch(/from "\.\/core\//);
+  for (const name of ["zoomOf", "layoutPx"]) {
+    expect(fn(markup, name)).toBeTruthy();
+    expect(fn(markup, name)).toBe(fn(core, name));
+  }
 });

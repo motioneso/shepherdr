@@ -82,6 +82,49 @@ class Artifacts(unittest.TestCase):
         self.assertEqual(a["files"], ["recipe.json"])
         self.assertEqual(a["versions"][-1]["kind"], "recipe")
 
+    def imports_missing(self, mod):
+        """Each ./ import in the installed mod's .js files that names no file in its folder."""
+        import re
+        d = os.path.join(A.APP, "mods", mod)
+        gone = []
+        for root, _, names in os.walk(d):
+            for n in names:
+                if n.endswith(".js"):
+                    with open(os.path.join(root, n)) as f:
+                        for rel in re.findall(r'from\s+"(\.{1,2}/[^"]+)"', f.read()):
+                            if not os.path.isfile(os.path.normpath(os.path.join(root, rel))):
+                                gone.append(f"{os.path.relpath(os.path.join(root, n), d)}: {rel}")
+        return gone
+
+    def test_an_installed_artifact_finds_every_file_it_imports(self):
+        d = os.path.join(self.dir, "report")
+        with mock.patch("sys.stdout"):
+            A.cmd_new(types.SimpleNamespace(dir=d, custom=False))
+        self.publish(d, title="Coverage")
+        os.makedirs(os.path.join(A.APP, "mods"))
+        mod = A.local_mod(self.only()[0]["id"])
+        self.assertTrue(os.path.isfile(os.path.join(A.APP, "mods", mod, "artifact-markup.js")))
+        self.assertEqual(self.imports_missing(mod), [])
+
+    def test_an_artifact_installed_with_a_broken_mark_up_is_replaced_on_its_next_open(self):
+        d = os.path.join(self.dir, "report")
+        with mock.patch("sys.stdout"):
+            A.cmd_new(types.SimpleNamespace(dir=d, custom=False))
+        self.publish(d, title="Coverage")
+        os.makedirs(os.path.join(A.APP, "mods"))
+        aid = self.only()[0]["id"]
+        mod = A.local_mod(aid)
+        m = os.path.join(A.APP, "mods", mod)
+        with open(os.path.join(m, "artifact-markup.js"), "w") as f:
+            f.write('import { zoomOf } from "./core/zoom.js";\n')
+        with open(os.path.join(m, ".version")) as f:
+            version = f.read().split()[0]
+        with open(os.path.join(m, ".version"), "w") as f:
+            f.write(f"{version} 0123456789ab\n")
+        self.assertNotEqual(self.imports_missing(mod), [])
+        self.assertEqual(A.local_mod(aid), mod)
+        self.assertEqual(self.imports_missing(mod), [])
+
     def test_a_custom_panel_needs_custom(self):
         d = self.panel()
         with self.assertRaisesRegex(A.Fail, "recipe"):
