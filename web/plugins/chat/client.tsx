@@ -1600,8 +1600,9 @@ export function SecretCard({ ask, chat, source }: { ask: SecretAsk; chat: Chat; 
       const r = (await act({ type: 'secret', level, name: ask.name, value, card: { chat: chat.key, id: ask.id } })) as { ok?: boolean; error?: string }
       if (r?.ok === false) setErr(r.error ?? "That didn't go through.")
       else setValue('')
-    } catch {
-      setErr("That didn't go through: Shepherdr can't be reached.")
+    } catch (e) {
+      // a refusal from the server (400 with its words) shows as it is; only a failed request is "can't be reached"
+      setErr(e instanceof TypeError ? "That didn't go through: Shepherdr can't be reached." : e instanceof Error && e.message ? e.message : "That didn't go through.")
     } finally {
       setBusy(false)
     }
