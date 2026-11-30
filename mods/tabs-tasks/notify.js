@@ -11,12 +11,12 @@ export { NOTIFY, NOTIFY_DEFAULT, NOTIFY_HINT, spaceOfTerminal } from "./core/not
 
 const stored = () => shared("notify") ?? {};
 
-export const notifyEverywhere = () => everywhereOf(stored());
-export const notifyMachine = (m) => machineLevel(stored(), m);
-export const notifyMachineOwn = (m) => machineOwn(stored(), m);
-export const notifyOf = (space) => spaceLevel(stored(), space);
-export const notifyOwn = (space) => spaceOwn(stored(), space);
-export const muted = (space) => notifyOf(space) === "Off";
+export const notifyEverywhere = (s = stored()) => everywhereOf(s);
+export const notifyMachine = (m, s = stored()) => machineLevel(s, m);
+export const notifyMachineOwn = (m, s = stored()) => machineOwn(s, m);
+export const notifyOf = (space, s = stored()) => spaceLevel(s, space);
+export const notifyOwn = (space, s = stored()) => spaceOwn(s, space);
+export const muted = (space, s = stored()) => notifyOf(space, s) === "Off";
 
 export const setNotify = (space, value) => setShared("notify", withSpace(stored(), space, value));
 export const setNotifyMachine = (m, value) => setShared("notify", withMachine(stored(), m, value));

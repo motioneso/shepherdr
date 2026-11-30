@@ -46,6 +46,32 @@ export const isCoordinatorTab = (tabId, all = terminals(), ps = null) => {
   return Boolean(coordinatorIn(tabId, all, ps) || slotIn(tabId, undefined, ps));
 };
 
+// Every coordinator tab id in one O(terminals + panes + slots) pass, for callers sorting or checking many tabs.
+export function coordinatorTabIds(all = terminals(), ps = panes(), slots = shared("coordinator.slots") ?? {}) {
+  const ids = new Set();
+  const chatPaneToTab = new Map();
+  const paneToTab = new Map();
+  for (const p of ps) {
+    paneToTab.set(p.pane, p.tab);
+    if (p.mod === "chat") chatPaneToTab.set(p.pane, p.tab);
+  }
+  for (const k of all) {
+    if (!isCoordinator(k)) continue;
+    const directTab = k.labels?.["herdr.tab"];
+    if (directTab) {
+      const [machine] = split(k.address);
+      ids.add(machine ? `${machine}/${directTab}` : directTab);
+    }
+    const chat = paneOf(k.labels?.["herdr.chat"]);
+    const chatTab = chat && chatPaneToTab.get(chat);
+    if (chatTab) ids.add(chatTab);
+  }
+  for (const s of Object.values(slots ?? {})) {
+    if (s?.tab && s.pane && paneToTab.get(s.pane) === s.tab) ids.add(s.tab);
+  }
+  return ids;
+}
+
 // A space's coordinator tab, or null. One terminals() and panes() for all its tabs.
 export function coordinatorTab(space, all = terminals(), ps = null) {
   if (!space) return null;

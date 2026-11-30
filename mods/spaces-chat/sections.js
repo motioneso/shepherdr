@@ -23,9 +23,9 @@ export function data() {
 const save = (d) => setShared(KEY, d);
 const same = (a, b) => (a ?? null) === (b ?? null);
 
-export const sectionsOf = (machine) => data().sections.filter((s) => same(s.machine, machine));
-export const sectionOf = (space) => data().sections.find((s) => s.spaces.includes(space)) ?? null;
-export const iconOf = (space) => data().icons[space] ?? null;
+export const sectionsOf = (machine, d = data()) => d.sections.filter((s) => same(s.machine, machine));
+export const sectionOf = (space, d = data()) => d.sections.find((s) => s.spaces.includes(space)) ?? null;
+export const iconOf = (space, d = data()) => d.icons[space] ?? null;
 
 // A name a machine's other sections don't have already (case aside).
 export const nameFree = (machine, name, except) =>
@@ -92,10 +92,9 @@ export function setIcon(space, emoji) {
 
 // Spaces gone from a machine whose layout reads fine leave sections and icons quietly. A machine
 // away keeps its own: its spaces are only out of sight. Also keeps a space in one section only.
-export function prune() {
-  const d = data();
-  if (!d.sections.length && !Object.keys(d.icons).length && !d.pinned.length) return;
-  const ready = new Set(machines().filter((m) => m.layout === "ready").map((m) => m.name ?? ""));
+export function prune(ms = machines(), d = data()) {
+  if (!d.sections.length && !Object.keys(d.icons).length && !d.pinned.length) return d;
+  const ready = new Set(ms.filter((m) => m.layout === "ready").map((m) => m.name ?? ""));
   const live = new Set(spaces().map((s) => s.id));
   // Remote ids are "<machine>/<id>".
   const gone = (id) => !live.has(id) && ready.has(id.includes("/") ? id.split("/")[0] : "");
@@ -111,7 +110,12 @@ export function prune() {
   if (Object.keys(icons).length !== Object.keys(d.icons).length) changed = true;
   const pinned = d.pinned.filter((id) => !gone(id));
   if (pinned.length !== d.pinned.length) changed = true;
-  if (changed) save({ ...d, sections, icons, pinned });
+  if (changed) {
+    const next = { ...d, sections, icons, pinned };
+    save(next);
+    return next;
+  }
+  return d;
 }
 
 // Pinned: `space` to its end (or at `at`, counted without it), or out of it (`on` false).
@@ -127,8 +131,8 @@ export const foldPinned = () => { const d = data(); save({ ...d, pinnedFolded: !
 // A machine (null: this computer) as the sidebar shows it: its own name unless renamed, and an
 // emoji or none (its server or monitor icon).
 const mkey = (machine) => machine ?? "";
-export function machineLook(machine) {
-  const m = data().machines[mkey(machine)] ?? {};
+export function machineLook(machine, d = data()) {
+  const m = d.machines[mkey(machine)] ?? {};
   return { name: m.name || (machine ?? "This computer"), named: Boolean(m.name), icon: m.icon ?? null };
 }
 // "" gives the machine its own name back; no emoji, its icon.

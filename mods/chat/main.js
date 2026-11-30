@@ -168,6 +168,7 @@ function parts(text) {
   return out;
 }
 
+const EMPTY_OBJ = Object.freeze({});
 let bound = false;
 
 export default class Chat extends View {
@@ -421,7 +422,7 @@ export default class Chat extends View {
     cx.timer.every(1500, (cx) => {
       if (!this.blank) return;
       this.blank = false;
-      this.heights.clear(); this.measuredAt.clear(); this.measureGen++;
+      this.heights.clear(); this.measuredAt.clear(); this.guessMemo?.clear(); this.heightsVer = (this.heightsVer ?? 0) + 1; this.measureGen++;
       this.anchor = null; this.pinned = true; this.stick = true;
       cx.notify();
     });
@@ -501,6 +502,19 @@ export default class Chat extends View {
     this.jobStopping = new Set();
     this.anchor = null;
     this.loadingEarlier = false;
+    this.partsMemo = new Map();
+    this.imgsMemo = new Map();
+    this.imgsMemoFolder = null;
+    this.estMemo = new Map();
+    this.estMemoW = 0;
+    this.guessMemo = new Map();
+    this.artsMemo = null;
+    this.rowsMemo = null;
+    this.keysMemo = null;
+    this.sizesMemo = null;
+    this.rowsVer = (this.rowsVer ?? 0) + 1;
+    this.keysVer = (this.keysVer ?? 0) + 1;
+    this.heightsVer = (this.heightsVer ?? 0) + 1;
   }
 
   // Closing (back to the terminal, or the pane goes): the hook stops waiting on this chat, so
@@ -667,14 +681,79 @@ export default class Chat extends View {
   // The answer goes as the worker's own chat sends it (answerAsk()); every copy then closes
   // with a quiet line saying how. Typing in the box still goes to the Coordinator only.
 
-  // This space's tasks by their agents' addresses.
-  workerTasks() {
-    const space = this.assistant(), out = new Map();
-    if (!space || this.machine) return out;
-    for (const x of this.spaceTasks ?? []) {
-      if ((x.space ?? x.queue?.space) !== space || !x.ref) continue;
-      for (const a of x.live ?? []) if (a.address && !out.has(a.address)) out.set(a.address, x);
+  // Per-render snapshot cache: prevents per-message / per-worker scans of terminals(), agents(),
+  // panes(), shared() and spaceTasks inside render() (GENE-51). Guarded at 250 ms in case a render
+  // is interrupted before finally clears this.frame.
+  activeFrame() {
+    return this.frame && Date.now() - this.frame.at < 250 ? this.frame : null;
+  }
+
+  termMap() {
+    const f = this.activeFrame();
+    if (f?.termMap) return f.termMap;
+    const m = new Map();
+    for (const k of terminals()) m.set(k.address, k);
+    if (f) f.termMap = m;
+    return m;
+  }
+
+  termOf(addr) {
+    if (!addr) return null;
+    const f = this.activeFrame();
+    return f ? (this.termMap().get(addr) ?? null) : (terminals().find((x) => x.address === addr) ?? null);
+  }
+
+  agentMap() {
+    const f = this.activeFrame();
+    if (f?.agentMap) return f.agentMap;
+    const m = new Map();
+    for (const a of agents()) m.set(a.address, a);
+    if (f) f.agentMap = m;
+    return m;
+  }
+
+  paneMaps() {
+    const f = this.activeFrame();
+    if (f?.paneMaps) return f.paneMaps;
+    const byId = new Map(), byTerm = new Map(), chatIds = new Set();
+    for (const p of panes()) {
+      byId.set(p.pane, p);
+      if (p.terminal) byTerm.set(p.terminal, p);
+      if (p.mod === "chat") chatIds.add(p.pane);
     }
+    const out = { byId, byTerm, chatIds };
+    if (f) f.paneMaps = out;
+    return out;
+  }
+
+  screensStore() {
+    const f = this.activeFrame();
+    if (f && f.screens !== undefined) return f.screens;
+    const s = shared("chat.screens") ?? EMPTY_OBJ;
+    if (f) f.screens = s;
+    return s;
+  }
+
+  cardSeenStore() {
+    const f = this.activeFrame();
+    if (f && f.cardSeen !== undefined) return f.cardSeen;
+    const s = shared("chat.cardseen") ?? EMPTY_OBJ;
+    if (f) f.cardSeen = s;
+    return s;
+  }
+
+  // This space's tasks by their agents' addresses (built once per render).
+  workerTasks() {
+    const f = this.activeFrame();
+    if (f?.workerTasks) return f.workerTasks;
+    const space = this.assistant(), out = new Map();
+    if (space && !this.machine) {
+      for (const x of this.spaceTasks ?? []) {
+        if ((x.space ?? x.queue?.space) !== space || !x.ref) continue;
+        for (const a of x.live ?? []) if (a.address && !out.has(a.address)) out.set(a.address, x);
+      }
+    }
+    if (f) f.workerTasks = out;
     return out;
   }
 
@@ -709,15 +788,20 @@ export default class Chat extends View {
       }));
     }
     const order = this.taskOrder ?? [];
-    const rank = (a) => { const i = order.indexOf(a.ref); return i < 0 ? order.length : i; };
-    const out = [];
+    const rankMap = new Map();
+    for (let i = 0; i < order.length; i++) rankMap.set(order[i], i);
+    const rank = (a) => rankMap.get(a.ref) ?? order.length;
+    const out = [], seenRefs = new Set();
     for (const a of [...this.shownAsks.values()].sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1))) {
-      if (!this.answeredAsks.has(a.id) && !out.some((b) => b.ref === a.ref)) out.push(a);
+      if (!this.answeredAsks.has(a.id) && !seenRefs.has(a.ref)) { seenRefs.add(a.ref); out.push(a); }
     }
     // A worker asking for a secret (secret-card.js): its masked card too, when it asks nothing else.
     for (const [address, x] of by) {
-      for (const s of this.secretCards.items(address)) {
-        if (!out.some((b) => b.ref === x.ref)) out.push({ id: `secret:${address}:${s.name}`, terminal: address, ref: x.ref, title: x.title, words: { kind: "secret", title: `Secret: ${s.name}` }, secret: s });
+      for (const s of this.secretCards.items(address, this.termOf(address))) {
+        if (!seenRefs.has(x.ref)) {
+          seenRefs.add(x.ref);
+          out.push({ id: `secret:${address}:${s.name}`, terminal: address, ref: x.ref, title: x.title, words: { kind: "secret", title: `Secret: ${s.name}` }, secret: s });
+        }
       }
     }
     return out;
@@ -760,7 +844,7 @@ export default class Chat extends View {
   // chat (shared "chat.cardseen"), so a task's chat opened later puts its card where it
   // appeared too. New ones go out after this render (render()).
   seenAt(key) {
-    const known = shared("chat.cardseen")?.[key] ?? this.seenNew?.[key];
+    const known = this.cardSeenStore()[key] ?? this.seenNew?.[key];
     if (known) return known;
     this.seenNew = { ...(this.seenNew ?? {}), [key]: Date.now() };
     return this.seenNew[key];
@@ -777,12 +861,12 @@ export default class Chat extends View {
   // its start screen) and, in a Coordinator's chat, its tasks' workers'. Each:
   // { id, at, strips, owner (its AskCards, for keys), ask, question (a questions card) }.
   timelineCards() {
-    const out = [];
+    const out = [], screens = this.screensStore();
     for (const a of this.asks) out.push({ id: `card:${a.id}`, at: askAt(a.id), strips: this.cards.strips(a, { who: this.cli() }), owner: this.cards, ask: a, question: a.words.kind === "questions" });
     for (const a of this.sasks ?? []) {
       if (!a.kept) out.push({ id: `card:s:${a.name}`, at: this.seenAt(`s:${a.address}|${a.name}`), strips: this.secretCards.strips(a, { who: this.cli() }) });
     }
-    const own = this.addr && openCard(this.addr);
+    const own = this.addr && openCard(this.addr, screens);
     if (own) out.push({ id: `card:${own.id}`, at: own.opened, strips: screenStrips(own, { who: this.cli(),
       busy: this.screenBusy.has(own.id), error: this.screenErr.get(own.id),
       press: (i, cx) => this.pressScreen(own, i, cx), toTerminal: () => this.toTerminal() }) });
@@ -795,10 +879,11 @@ export default class Chat extends View {
       } else out.push({ id: `card:${a.id}`, at: this.afterNews(a.ref, askAt(a.id)), owner: this.workerCards, ask: a,
         strips: this.workerCards.strips(a, { who: a.ref, links: open(a.id, a.ref, a.title, a.terminal), terminal: false, chatHint: "Or write to it in its own chat." }) });
     }
-    for (const [addr, x] of this.workerTasks()) {
+    const wt = this.activeFrame()?.workerTasks ?? this.workerTasks();
+    for (const [addr, x] of wt) {
       // Its secret asks' moments, noted even while a question of its hides them (seenAt()).
-      for (const s of this.secretCards.items(addr)) if (!s.kept) this.seenAt(`s:${s.address}|${s.name}`);
-      const card = openCard(addr);
+      for (const s of this.secretCards.items(addr, this.termOf(addr))) if (!s.kept) this.seenAt(`s:${s.address}|${s.name}`);
+      const card = openCard(addr, screens);
       if (card) out.push({ id: `card:${card.id}`, at: this.afterNews(x.ref, card.opened), strips: screenStrips(card, { who: x.ref, links: open(card.id, x.ref, x.title, addr),
         busy: this.screenBusy.has(card.id), error: this.screenErr.get(card.id), press: (i, cx) => this.pressScreen(card, i, cx) }) });
     }
@@ -817,15 +902,15 @@ export default class Chat extends View {
 
   // The agent's status. Parked behind this chat it isn't in agents(); the core's word then.
   status() {
-    const a = agents().find((x) => x.address === this.addr);
+    const a = this.activeFrame() ? this.agentMap().get(this.addr) : agents().find((x) => x.address === this.addr);
     if (a) return a.status;
-    const k = terminals().find((x) => x.address === this.addr);
+    const k = this.termOf(this.addr);
     return ["working", "blocked", "done", "idle"].includes(k?.status) ? k.status : null;
   }
 
   // This chat's agent: hc get's record (locate()) with the live status and turn.
   ownTerminal() {
-    const live = terminals().find((x) => x.address === this.addr);
+    const live = this.termOf(this.addr);
     if (!this.t || this.t.address !== this.addr) return live ?? null;
     return live ? { ...this.t, status: live.status, turn: live.turn, state: live.state } : this.t;
   }
@@ -1063,6 +1148,7 @@ export default class Chat extends View {
   rebuild() {
     this.conv = new Conversation(this.kind);
     this.conv.feed(this.records);
+    this.rowsVer = (this.rowsVer ?? 0) + 1;
     // A log read from its start (a new agent's first message makes it) may already hold
     // messages sent from here.
     this.settlePending();
@@ -1114,7 +1200,7 @@ export default class Chat extends View {
       this.records = this.records.slice(-Math.floor(KEEP * 0.75));
       this.start = this.records[0].off;
       this.rebuild();
-    } else this.conv.feed(recs);
+    } else { this.conv.feed(recs); this.rowsVer = (this.rowsVer ?? 0) + 1; }
     // Your reactions just sent stay shown as sent until the log says the same.
     for (const [id, mine] of this.myReacts) {
       const logged = this.conv.reactions.get(id) ?? [];
@@ -1172,6 +1258,7 @@ export default class Chat extends View {
           const line = part.slice(nl + 1).replace(/\n$/, "");
           for (const s of want) if (s.out === off) this.results.set(s.id, resultText(line, s.id) ?? "");
         }
+        this.keysVer = (this.keysVer ?? 0) + 1;
       } catch {}
       cx.notify();
     });
@@ -1636,7 +1723,17 @@ export default class Chat extends View {
   }
 
   findQuery() {
-    return this.finding ? this.findBox.value().trim() : "";
+    const f = this.activeFrame();
+    if (f && f.findQ !== undefined) return f.findQ;
+    const q = this.finding ? this.findBox.value().trim() : "";
+    if (f) { f.findQ = q; f.findQLow = q.toLowerCase(); }
+    return q;
+  }
+
+  findQLow() {
+    const f = this.activeFrame();
+    if (f && f.findQLow !== undefined) return f.findQLow;
+    return this.findQuery().toLowerCase();
   }
 
   // Every match in the loaded conversation: [{ index (row), id, n (matches in it) }].
@@ -1679,8 +1776,8 @@ export default class Chat extends View {
   }
 
   // The find bar: the box, how many, up and down, earlier messages, close.
-  findBar(t, rows) {
-    const matches = this.findMatches(rows);
+  findBar(t, rows, preMatches = null) {
+    const matches = preMatches ?? this.findMatches(rows);
     const total = matches.reduce((n, m) => n + m.n, 0);
     const q = this.findQuery();
     const count = !q ? "" : total ? `${Math.min(this.findIdx, total - 1) + 1} of ${total}` : WORDS.noMatches;
@@ -1763,8 +1860,15 @@ export default class Chat extends View {
     const inline = new Map(), extra = [];
     if (!space) return { inline, extra };
     // A space's tasks make hundreds of lines: the last render's, unless what they're made of
-    // changed (HERD-94: a render past Herdr's 50 ms is stopped).
-    const sig = [space, this.spaceTasks, items, items.length, items[items.length - 1]?.id, this.start,
+    // changed (HERD-94: a render past Herdr's 50 ms is stopped). Key on news items + first timestamp
+    // rather than total items.length so normal chat messages don't invalidate the task-news cache.
+    let firstAt = 0, newsCount = 0, lastNewsId = null;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!firstAt && it.at) firstAt = it.at;
+      if (it.kind === "news") { newsCount++; lastNewsId = it.id; }
+    }
+    const sig = [space, this.spaceTasks, firstAt, newsCount, lastNewsId, this.start,
       (this.wasks ?? []).map((a) => a.ref).join(","), [...this.accepting].join(",")];
     if (this.newsMemo?.sig.every((v, i) => v === sig[i])) return this.newsMemo.out;
     const tasks = new Map();
@@ -1772,7 +1876,7 @@ export default class Chat extends View {
     const all = [], said = new Set();
     for (const it of items) if (it.kind === "news") { said.add(`${it.ref}:${it.event}`); all.push(it); }
     // Placed before what this chat has loaded: shown once it's scrolled back to (the top).
-    const first = items.find((x) => x.at)?.at ?? 0;
+    const first = firstAt;
     for (const [ref, x] of tasks) for (const [event, at] of [["started", x.started], ["ready", x.ready_at], ["done", x.done_at]]) {
       if (!Number.isFinite(at) || said.has(`${ref}:${event}`) || (at < first && this.start !== 0)) continue;
       all.push({ id: `tn:${ref}:${event}:${at}`, at, ref, event, text: "", made: true });
@@ -1838,7 +1942,7 @@ export default class Chat extends View {
     if (!target) return;
     this.pinned = false;
     // A jump into a folded reply opens it.
-    if (target.blk) this.unfolded.add(target.blk);
+    if (target.blk) { this.unfolded.add(target.blk); this.rowsVer = (this.rowsVer ?? 0) + 1; }
     this.scroll.scroll_to_item(rows.indexOf(target), "center");
     this.flash = { id: target.id, on: true };
   }
@@ -1909,8 +2013,10 @@ export default class Chat extends View {
   // A message's reactions as pills: { emoji, you, agent }, the log's word with yours just sent.
   pills(id) {
     if (!id) return [];
-    const list = [...(this.conv?.reactions?.get(id) ?? [])];
+    const logged = this.conv?.reactions?.get(id);
     const mine = this.myReacts.get(id);
+    if (!logged?.length && !mine?.size) return [];
+    const list = logged ? [...logged] : [];
     if (mine) for (const [emoji, on] of mine) {
       const i = list.findIndex((r) => r.by === "you" && r.emoji === emoji);
       if (on && i < 0) list.push({ emoji, by: "you" });
@@ -1972,6 +2078,7 @@ export default class Chat extends View {
     const mine = new Map(this.myReacts.get(id) ?? []);
     mine.set(emoji, on);
     this.myReacts.set(id, mine);
+    this.rowsVer = (this.rowsVer ?? 0) + 1;
     if (on) this.useEmoji(emoji);
     const line = reactionLine(emoji, text, on);
     const st = this.status();
@@ -2414,26 +2521,97 @@ export default class Chat extends View {
 
   // ---- the conversation's rows ----------------------------------------------------------------
 
+  partsOf(text) {
+    const key = String(text ?? "");
+    const memo = (this.partsMemo ??= new Map());
+    let ps = memo.get(key);
+    if (!ps) {
+      if (memo.size > 2000) memo.clear();
+      ps = parts(key);
+      memo.set(key, ps);
+    }
+    return ps;
+  }
+
+  agentImagesOf(text, ps) {
+    const key = String(text ?? "");
+    const folder = this.folder ?? "";
+    if (this.imgsMemoFolder !== folder) { this.imgsMemoFolder = folder; this.imgsMemo = new Map(); }
+    const memo = (this.imgsMemo ??= new Map());
+    let imgs = memo.get(key);
+    if (!imgs) {
+      if (memo.size > 2000) memo.clear();
+      imgs = this.agentImages(ps);
+      memo.set(key, imgs);
+    }
+    return imgs;
+  }
+
   rows() {
-    const out = [];
-    // The rows from `from` on are one message's block (spaced()).
-    const block = (from, blk) => { for (let k = from; k < out.length; k++) out[k] = { ...out[k], blk }; };
-    if (this.start === 0) out.push({ kind: "top", id: "top" });
-    else if (this.start) out.push({ kind: "loading", id: "loading" });
     const items = this.conv?.items ?? [];
-    const working = this.status() === "working";
+    const st = this.status();
+    const working = st === "working";
     const arts = this.resolveArts(items);
     // The space's tasks' news lines (newsLines()): Herdr's in place, the rest each before the
     // first thing said after its moment.
     const news = this.newsLines(items);
     this.loadAskEnds();
+    const screens = this.screensStore();
+    const wt = this.activeFrame()?.workerTasks ?? this.workerTasks();
+    const cards = this.timelineCards();
+    const queue = st === "working" || st === "blocked" ? this.conv?.queued?.() ?? [] : [];
+    const now = this.activeFrame()?.now ?? Date.now();
+    // Cached local calendar day start so day labels ("Today", "Yesterday") stay accurate across midnight.
+    if (!(now >= (this.todayStart ?? -1) && now < (this.todayEnd ?? -1))) {
+      const td = dayOf(now);
+      const dt = new Date(td);
+      this.todayStart = td;
+      this.todayEnd = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1).getTime();
+    }
+    let screenSig = "";
+    if (screens !== EMPTY_OBJ) {
+      const addScreen = (addr) => {
+        const list = addr ? cardsOf(addr, screens) : null;
+        if (list?.length) for (const c of list) if (c.state !== "open") screenSig += `${c.id}:${c.state}:${c.how ?? ""}|`;
+      };
+      addScreen(this.addr);
+      for (const addr of wt.keys()) addScreen(addr);
+    }
+    const lastItem = items.length ? items[items.length - 1] : null;
+    const cardsSig = cards.length
+      ? cards.map((c) => `${c.id}:${c.at}:${c.strips.map((s) => strips.sig(s)).join(",")}`).join("|")
+      : "";
+    const pendingSig = this.pending.length
+      ? this.pending.map((p) => `${p.id}:${p.delivered ? 1 : 0}${p.failed ? 1 : 0}${p.late ? 1 : 0}${p.waiting ?? ""}:${p.paths?.length ?? 0}`).join(",")
+      : "";
+    const queueSig = queue.length ? queue.map((q) => q.id).join(",") : "";
+    const findQ = this.findQuery();
+    // A long conversation makes thousands of rows: reuse the last render's list whenever none of
+    // its inputs changed (hover redraws, scroll, composer typing, measurement ticks).
+    const sig = [
+      this.start, items, items.length, lastItem?.id, lastItem?.text?.length, lastItem?.closed, lastItem?.steps?.length,
+      st, arts, news, this.addr, this.machine, this.kind, this.folder,
+      this.spaceTasks, this.tasks, this.firstTask, this.t?.template, this.t?.labels?.["herdr.task"],
+      this.askEnds, this.askEnds.length, screenSig, cardsSig, findQ, this.width,
+      this.rowsVer ?? 0, this.conv?.reactions?.size ?? 0,
+      this.replied, this.replied.length, pendingSig, queueSig,
+      this.note?.id, this.note?.text, this.todayStart, wt.size,
+    ];
+    if (this.rowsMemo && !this.rowsMemo.hasPendingArt && this.rowsMemo.sig.every((v, i) => v === sig[i])) {
+      return this.rowsMemo.rows;
+    }
+
+    const out = [];
+    // The rows from `from` on are one message's block (spaced()).
+    const block = (from, blk) => { for (let k = from; k < out.length; k++) out[k].blk = blk; };
+    if (this.start === 0) out.push({ kind: "top", id: "top" });
+    else if (this.start) out.push({ kind: "loading", id: "loading" });
     // Start screens answered or gone (screens.js): this agent's, and a Coordinator's workers'.
-    const screenEnds = [[this.addr, null], ...this.workerTasks()].flatMap(([addr, x]) => (addr ? cardsOf(addr) : [])
+    const screenEnds = [[this.addr, null], ...wt].flatMap(([addr, x]) => (addr ? cardsOf(addr, screens) : [])
       .filter((c) => c.state !== "open").map((c) => ({ at: x?.ref ? this.afterNews(x.ref, c.opened) : c.opened,
         row: { kind: "askend", id: `se:${c.id}`, text: `${x?.ref ? `${x.ref} · ` : ""}${c.cli}'s start screen · ${c.how}` } })));
     // Cards waiting on the person, in the timeline at their moment (DECISIONS, Chat): this
     // agent's own question in place of its "Asked you" line, the rest by time.
-    const cards = this.timelineCards();
     const ownQ = cards.find((c) => c.question && c.owner === this.cards);
     let qAt = -1;
     if (ownQ) for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "ask" && !items[i].closed) { qAt = i; break; }
@@ -2446,12 +2624,21 @@ export default class Chat extends View {
     const put = (e) => { if (e.card) putCard(e.card); else out.push(e.row); };
     let ti = 0;
     // A day's line where a new day starts (Today, Yesterday, a weekday, a date), the first too.
-    const days = new Set();
+    // Fast-path consecutive timestamps in the same local calendar day without allocating Date objects.
+    let lastDay = -1, curDayStart = -1, curDayEnd = -1;
+    const nowDate = new Date(now);
     const dated = (at) => {
       if (!(at > 1e12)) return;
+      if (at >= curDayStart && at < curDayEnd) return;
       const d = dayOf(at);
-      if (!days.has(d) && d > Math.max(-1, ...days)) { days.add(d); out.push({ kind: "day", id: `day:${d}`, text: dayLabel(at) }); }
+      const dt = new Date(d);
+      curDayStart = d;
+      curDayEnd = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1).getTime();
+      if (d > lastDay) { lastDay = d; out.push({ kind: "day", id: `day:${d}`, text: dayLabel(at, nowDate) }); }
     };
+    const ft = this.firstTask?.trim();
+    let hasPendingArt = false, hasAnyArt = false;
+    const imgPaths = [], cardStrips = [];
     for (let i = 0; i < items.length; i++) {
       let x = items[i];
       while (ti < tasks.length && x.at && tasks[ti].at < x.at) { dated(tasks[ti].at); put(tasks[ti++]); }
@@ -2459,53 +2646,54 @@ export default class Chat extends View {
       if (x.kind === "news") { const r = news.inline.get(x.id); if (r) { dated(x.at); out.push(r); } continue; }
       if (x.kind !== "mark") dated(x.at);
       if (x.kind === "artifact") {
+        hasAnyArt = true;
         // A published artifact: its card (the latest publish of it; earlier ones a line), or a
         // quiet line while the registry doesn't list it yet.
         const r = arts.get(x.id);
         if (r) out.push({ kind: "artifact", id: x.id, art: r.id, title: r.title, text: r.title, version: r.version, v: r.v, line: !r.latest });
-        else if (Date.now() - (x.at ?? 0) < 180000) out.push({ kind: "artifact", id: x.id, pending: true, text: "" });
+        else if (now - (x.at ?? 0) < 180000) { hasPendingArt = true; out.push({ kind: "artifact", id: x.id, pending: true, text: "" }); }
         continue;
       }
       // This chat started the agent from a template with the person's words as its task: the
       // template's part is a quiet row, the person's words their own message.
-      const ft = this.firstTask?.trim();
       if (i === 0 && this.start === 0 && x.kind === "user" && ft && this.t?.template && String(x.text ?? "").trim().endsWith(ft)) {
         const body = String(x.text).trim().slice(0, -ft.length).trim();
         if (body) out.push({ kind: "brief", id: `${x.id}:b`, label: "New session", text: body });
         x = { ...x, text: ft };
       }
-      if (x.kind === "user" && !(i === 0 && ft && x.text === ft) && this.brief(x, i)) {
+      const briefLbl = x.kind === "user" && !(i === 0 && ft && x.text === ft) ? this.brief(x, i) : null;
+      if (briefLbl) {
         // Not typed by the person: a launch brief or another agent's message, as a quiet row.
         // A fresh start's handover says it all in its label.
         const restart = /^<restart>/.test(x.text ?? "");
-        out.push({ kind: "brief", id: x.id, label: this.brief(x, i), text: restart ? x.text.replace(/<\/?restart>/g, "") : x.from ? unsigned(x.text) : x.text, bare: restart });
+        out.push({ kind: "brief", id: x.id, label: briefLbl, text: restart ? x.text.replace(/<\/?restart>/g, "") : x.from ? unsigned(x.text) : x.text, bare: restart });
         continue;
       }
       if (x.kind === "user") {
         const from = out.length;
         if (x.replyTo) out.push({ kind: "replyref", id: `rr:${x.id}`, to: x.replyTo, of: x.id, side: "user" });
         // Rewind goes to a prompt; a /command isn't one.
-        out.push(x);
+        out.push({ ...x });
         const chips = this.mentioned(x.text);
         if (chips.length) out.push({ kind: "chips", id: `tc:${x.id}`, tasks: chips.map((t) => ({ id: t.id, ref: taskRef(t), title: t.title })) });
-        if (x.paths?.length) out.push({ kind: "imgs", id: `i:${x.id}`, paths: x.paths });
+        if (x.paths?.length) { out.push({ kind: "imgs", id: `i:${x.id}`, paths: x.paths }); imgPaths.push(...x.paths); }
         // Its actions in a band row under it (the row above draws them too: band()).
         if (x.text) {
           const bar = { id: `b:${x.id}`, of: x.id, target: x.text, text: x.text, side: "user", at: x.at, pills: this.pills(x.id),
             acts: bandActs("user", x.text, { from: x.from }) };
-          out[out.length - 1] = { ...out[out.length - 1], bar };
+          out[out.length - 1].bar = bar;
           out.push({ kind: "band", id: `ab:${x.id}`, bar });
         }
         block(from, x.id);
         continue;
       }
       if (x.kind === "agent") {
-        const ps = parts(x.text);
+        const ps = this.partsOf(x.text);
         const first = out.length;
         // A long reply: its first lines (the part where they end cut off there), then Show more.
         const fold = this.foldOf(x, ps);
         const clip = (n) => (fold && !fold.open ? fold.clips.get(n) : undefined);
-        if (ps.length === 1 && ps[0].type === "md") out.push(clip(0) ? { ...x, clip: clip(0) } : x);
+        if (ps.length === 1 && ps[0].type === "md") out.push(clip(0) ? { ...x, clip: clip(0) } : { ...x });
         else ps.forEach((p, n) => {
           if (fold && !fold.open && n > fold.last) return;
           if (p.type === "md") out.push({ kind: "agent", id: `${x.id}:${n}`, text: p.text, clip: clip(n) });
@@ -2515,15 +2703,15 @@ export default class Chat extends View {
           }
         });
         if (fold) out.push({ kind: "fold", id: `fold:${x.id}`, of: x.id, open: fold.open });
-        const imgs = this.agentImages(ps);
-        if (imgs.length) out.push({ kind: "imgs", id: `i:${x.id}`, paths: imgs, side: "agent" });
+        const imgs = this.agentImagesOf(x.text, ps);
+        if (imgs.length) { out.push({ kind: "imgs", id: `i:${x.id}`, paths: imgs, side: "agent" }); imgPaths.push(...imgs); }
         // Every message of the agent's gets its own actions and reactions, also while it works;
         // only the one it may still be writing (the newest, while working) waits. The actions go
         // under its last row.
         if (!(working && i === items.length - 1) && out.length > first) {
           const bar = { id: `b:${x.id}`, of: x.id, target: x.text, text: x.text, side: "agent", at: x.at, pills: this.pills(x.id),
             acts: bandActs("agent", x.text, { fork: Boolean(this.kind) }) };
-          out[out.length - 1] = { ...out[out.length - 1], bar };
+          out[out.length - 1].bar = bar;
           out.push({ kind: "band", id: `ab:${x.id}`, bar });
         }
         block(first, x.id);
@@ -2534,40 +2722,56 @@ export default class Chat extends View {
     // question (log.js answers()): they are the newest thing said, so they go last.
     // What was typed while it works (here, in the web app or its terminal) waits in its CLI's
     // queue until it takes it at its next step: shown at once, quietly, as Queued.
-    const st = this.status();
-    const queue = st === "working" || st === "blocked" ? this.conv?.queued?.() ?? [] : [];
     const inQueue = new Set(queue.map((q) => norm(q.text)));
-    if (this.replied.length || this.pending.length || queue.length) dated(Date.now());
+    if (this.replied.length || this.pending.length || queue.length) dated(now);
     for (const r of this.replied) out.push({ kind: "user", id: `rp:${r.id}`, text: r.text });
     for (const p of this.pending) {
       const from = out.length;
       if (p.replyTo) out.push({ kind: "replyref", id: `rr:${p.id}`, to: p.replyTo, of: p.id, side: "user" });
       const queued = p.delivered && inQueue.has(norm(p.text)) ? WORDS.inQueue : undefined;
       out.push({ kind: "pending", id: p.id, text: p.text, files: p.files, failed: p.failed, late: p.late, waiting: p.waiting ?? queued, delivered: p.delivered });
-      if (p.paths?.length) out.push({ kind: "imgs", id: `i:${p.id}`, paths: p.paths, faded: !p.delivered });
+      if (p.paths?.length) { out.push({ kind: "imgs", id: `i:${p.id}`, paths: p.paths, faded: !p.delivered }); imgPaths.push(...p.paths); }
       block(from, p.id);
     }
-    for (const q of queue) {
-      if (this.pending.some((p) => norm(p.text) === norm(q.text))) continue;
-      const from = out.length;
-      out.push({ kind: "pending", id: `q:${q.id}`, text: q.text, files: q.images ? [imagesLine(q.images)] : [], delivered: true, waiting: WORDS.inQueue });
-      block(from, `q:${q.id}`);
+    if (queue.length) {
+      const pendingNorms = new Set(this.pending.map((p) => norm(p.text)));
+      for (const q of queue) {
+        if (pendingNorms.has(norm(q.text))) continue;
+        const from = out.length;
+        out.push({ kind: "pending", id: `q:${q.id}`, text: q.text, files: q.images ? [imagesLine(q.images)] : [], delivered: true, waiting: WORDS.inQueue });
+        block(from, `q:${q.id}`);
+      }
     }
     if (this.note) out.push({ kind: "note", id: this.note.id, text: this.note.text });
     if (out.length) out.push({ kind: "end", id: "end" });
-    return this.spaced(out);
+    for (const r of out) if (r.kind === "cardstrip") cardStrips.push(r.s);
+    const spaced = this.spaced(out);
+    this.rowsMemo = { sig, rows: spaced, hasPendingArt, hasAnyArt, imgPaths, cardStrips };
+    return spaced;
   }
 
   // How a long reply folds, or null when it's short (or holds what Find looks for): { open,
   // clips: part → px its words show, last: the last part shown }. Its parts' heights are
   // estimated from their words; one drawn (natural) shorter than that isn't folded after all.
   foldOf(x, ps) {
-    const q = this.findQuery().toLowerCase();
+    const q = this.findQLow();
     if (q && String(x.text).toLowerCase().includes(q)) return null;
     const w = Math.max(240, Math.floor(Math.min(this.width, COLUMN) * 0.8)) - 24;
-    const est = ps.map((p) => (p.type === "md" ? wrapLines(p.text, w) * LINE_H : 34 + 16 + p.code.split("\n").length * 19));
+    if (this.estMemoW !== w) { this.estMemoW = w; this.estMemo = new Map(); }
+    const memo = (this.estMemo ??= new Map());
+    const textKey = String(x.text ?? "");
+    let cached = memo.get(textKey);
+    if (!cached) {
+      if (memo.size > 2000) memo.clear();
+      const est = ps.map((p) => (p.type === "md" ? wrapLines(p.text, w) * LINE_H : 34 + 16 + p.code.split("\n").length * 19));
+      let total = 0;
+      for (let i = 0; i < est.length; i++) total += est[i];
+      cached = { est, total };
+      memo.set(textKey, cached);
+    }
+    const { est, total } = cached;
     const drawn = ps.length === 1 ? this.natural.get(x.id) : null;
-    if ((drawn ?? est.reduce((a, b) => a + b, 0)) <= FOLD_TALL * LINE_H) return null;
+    if ((drawn ?? total) <= FOLD_TALL * LINE_H) return null;
     if (this.unfolded.has(x.id)) return { open: true, clips: new Map(), last: ps.length - 1 };
     const clips = new Map();
     let left = FOLD * LINE_H, last = ps.length - 1;
@@ -2585,6 +2789,7 @@ export default class Chat extends View {
   // down brings its start back into view.
   toggleFold(row, rows) {
     this.pinned = false;
+    this.rowsVer = (this.rowsVer ?? 0) + 1;
     if (!this.unfolded.has(row.of)) { this.unfolded.add(row.of); return; }
     this.unfolded.delete(row.of);
     const i = rows.findIndex((r) => r.blk === row.of && r.kind !== "replyref");
@@ -2629,7 +2834,29 @@ export default class Chat extends View {
   // the message with (text: "From HERD-76: …"), else "Another agent".
   sender(from, text = null) {
     // core/chat-view.js: the web app's chat names senders the same way.
-    return senderName(from, text, { find: (a) => terminals().find((x) => x.address === a), machine:this.machine, taskOf: (a) => this.workerTasks().get(a)?.ref ?? null });
+    const f = this.activeFrame();
+    if (f) {
+      const byFrom = (f.senderByFrom ??= new Map());
+      if (byFrom.has(from)) return byFrom.get(from);
+      const cache = (f.senderCache ??= new Map());
+      const head = text == null ? "" : String(text).trimStart().slice(0, 160);
+      const ck = `${from}\0${head}`;
+      if (cache.has(ck)) return cache.get(ck);
+      const tm = this.termMap();
+      const wt = f.workerTasks ?? this.workerTasks();
+      // If `from` alone resolves without falling back to signedBy(text), cache by `from` alone
+      // so hundreds of messages from the same worker skip regex parsing on every message.
+      const withoutText = senderName(from, null, { find: (a) => tm.get(a) ?? null, machine: this.machine, taskOf: (a) => wt.get(a)?.ref ?? null });
+      if (!withoutText.startsWith("Another agent")) {
+        byFrom.set(from, withoutText);
+        return withoutText;
+      }
+      const name = senderName(from, text, { find: (a) => tm.get(a) ?? null, machine: this.machine, taskOf: (a) => wt.get(a)?.ref ?? null });
+      cache.set(ck, name);
+      return name;
+    }
+    const wt = this.workerTasks();
+    return senderName(from, text, { find: (a) => terminals().find((x) => x.address === a), machine: this.machine, taskOf: (a) => wt.get(a)?.ref ?? null });
   }
 
   // Whose ask a card shows: the CLI's short name ("Claude asks").
@@ -2654,11 +2881,15 @@ export default class Chat extends View {
 
   // What a row's height depends on: measured once per key and width.
   key(x) {
+    if (x.kind === "gap" || x.kind === "band") return `${x.id}|${x.h}`;
+    if (x.kind === "end") return "end|10";
     const q = this.findQuery();
-    const found = q && String(x.text ?? x.code ?? "").toLowerCase().includes(q.toLowerCase()) ? `|f:${q}` : "";
+    const found = q && String(x.text ?? x.code ?? "").toLowerCase().includes(this.findQLow()) ? `|f:${q}` : "";
     const open = (x.kind === "tools" || x.kind === "brief") && this.opened.has(x.id);
     const shown = open && x.steps ? x.steps.filter((s) => this.results.get(s.id) != null).length : 0;
-    return `${x.id}|${x.kind}${x.closed ? `.${x.closed}` : ""}|${open ? `o${x.steps?.length ?? 1}.${shown}` : ""}|${x.text?.length ?? x.code?.length ?? 0}|${x.from ? 1 : 0}${x.failed ? 1 : 0}${x.late ? 1 : 0}${x.waiting ? 1 : 0}${x.images ? 1 : 0}${x.files?.length ?? 0}|${x.paths?.length ?? 0}${x.paths?.every((p) => this.views[p]) ? "v" : ""}|${(x.pills ?? []).map((p) => p.emoji + (p.you ? 1 : 0) + (p.agent ? 1 : 0)).join("")}|${x.bar ? "b" : ""}${x.kind === "artifact" ? `|a${x.version ?? ""}${x.line ? "l" : ""}${x.pending ? "p" : ""}` : ""}${x.kind === "tasknews" ? `|${x.accept ? "a" : ""}` : ""}${x.kind === "cardstrip" ? `|cs${x.sig}${x.first ? "F" : ""}${x.last ? "L" : ""}` : ""}|${x.clip ? `c${x.clip}` : ""}${x.open ? "o" : ""}${x.kind === "day" ? x.text : ""}|${x.top0 ? "T" : ""}${x.bot0 ? "B" : ""}${x.h ?? ""}${found}`;
+    const pills = x.pills?.length ? x.pills.map((p) => p.emoji + (p.you ? 1 : 0) + (p.agent ? 1 : 0)).join("") : "";
+    const paths = x.paths?.length ? `${x.paths.length}${x.paths.every((p) => this.views[p]) ? "v" : ""}` : "0";
+    return `${x.id}|${x.kind}${x.closed ? `.${x.closed}` : ""}|${open ? `o${x.steps?.length ?? 1}.${shown}` : ""}|${x.text?.length ?? x.code?.length ?? 0}|${x.from ? 1 : 0}${x.failed ? 1 : 0}${x.late ? 1 : 0}${x.waiting ? 1 : 0}${x.images ? 1 : 0}${x.files?.length ?? 0}|${paths}|${pills}|${x.bar ? "b" : ""}${x.kind === "artifact" ? `|a${x.version ?? ""}${x.line ? "l" : ""}${x.pending ? "p" : ""}` : ""}${x.kind === "tasknews" ? `|${x.accept ? "a" : ""}` : ""}${x.kind === "cardstrip" ? `|cs${x.sig}${x.first ? "F" : ""}${x.last ? "L" : ""}` : ""}|${x.clip ? `c${x.clip}` : ""}${x.open ? "o" : ""}${x.kind === "day" ? x.text : ""}|${x.top0 ? "T" : ""}${x.bot0 ? "B" : ""}${x.h ?? ""}${found}`;
   }
 
   // A row's height before it is measured: bands and gaps are as tall as spaced() made them.
@@ -2936,6 +3167,7 @@ export default class Chat extends View {
     if (row.kind === "tools") {
       if (this.opened.has(key)) this.opened.delete(key);
       else { this.opened.add(key); this.loadResults(row, cx); }
+      this.keysVer = (this.keysVer ?? 0) + 1;
     } else if (row.kind === "codehead") this.copy(row.code, row.id, cx);
     else if (row.kind === "pending" && row.failed) { const p = this.pending.find((x) => x.id === row.id); if (p?.msg) this.retry(p, cx); }
     else if (row.kind === "artifact" && row.art) this.openArtifact(row);
@@ -2956,7 +3188,7 @@ export default class Chat extends View {
       if (c?.kind === "input") (c.state ?? null)?.focus();
       else c?.fn?.(cx);
     }
-    else if (row.kind === "brief") { if (this.opened.has(key)) this.opened.delete(key); else this.opened.add(key); }
+    else if (row.kind === "brief") { if (this.opened.has(key)) this.opened.delete(key); else this.opened.add(key); this.keysVer = (this.keysVer ?? 0) + 1; }
     else if (row.kind === "fold") {
       // Only on its words (as rowBare() draws them: the column's edge, the bubble's padding in).
       const off = (this.press?.x ?? -1) - this.edges().left - 12;
@@ -3309,6 +3541,7 @@ export default class Chat extends View {
     cx.timer.after(0, (cx) => cx.spawn(async (cx) => {
       const got = await attach.viewable(want, this.machine);
       Object.assign(this.views, got);
+      this.keysVer = (this.keysVer ?? 0) + 1;
       const missed = want.filter((p) => !got[p]);
       if (missed.length && this.machine) {
         this.viewRetried ??= new Set();
@@ -3596,12 +3829,13 @@ export default class Chat extends View {
   // toast. So this does what Herdr does: a sound when it needs the person, or finished while
   // they weren't looking, and a toast unless they're looking; and looking marks done as seen.
   alerts(cx) {
-    const k = terminals().find((x) => x.address === this.addr);
+    const k = this.termOf(this.addr);
     // A Coordinator's chat on screen is read (unread.js): its space's row in the sidebar goes back to normal.
     if (!this.thread && unread(k) && onScreen(k)) markRead(k);
     const st = k?.status ?? null;
     const mine = this.myPane();
-    const parked = Boolean(k) && !panes().some((p) => p.terminal === this.addr);
+    const pm = this.paneMaps();
+    const parked = Boolean(k) && !pm.byTerm.has(this.addr);
     const looking = Boolean(mine) && focused()?.pane === mine && window()?.active;
     if (parked && looking && st === "done") {
       const seen = shared("chat.seen") ?? {};
@@ -3615,7 +3849,7 @@ export default class Chat extends View {
     if (assistant(k) && !notifies(k, st === "done" ? "message" : "need")) return;
     if (settings()?.sounds?.enabled !== false) playSound(st);
     if (looking) return;
-    const tab = panes().find((p) => p.pane === mine)?.tab;
+    const tab = pm.byId.get(mine)?.tab;
     toast({
       title: `${toastWho(k)} · ${st === "blocked" ? "Needs you" : "Finished"}`,
       body: (st === "blocked" ? this.asking() : null) ?? k.title ?? "",
@@ -3632,7 +3866,11 @@ export default class Chat extends View {
   // Map item id -> { id, title, version (its latest), v (this publish's), latest }.
   resolveArts(items) {
     // core/chat-view.js: the web app's chat finds them the same way.
-    return resolveArtifacts(items, this.arts, String(this.addr ?? "").split("/").pop());
+    const sig = [items, items.length, items[items.length - 1]?.id, this.arts, this.addr];
+    if (this.artsMemo?.sig.every((v, i) => v === sig[i])) return this.artsMemo.out;
+    const out = resolveArtifacts(items, this.arts, String(this.addr ?? "").split("/").pop());
+    this.artsMemo = { sig, out };
+    return out;
   }
 
   // Every artifact on the agent's machine (~/.herdr/artifacts, one registry per folder): read
@@ -3666,15 +3904,20 @@ export default class Chat extends View {
     if (!this.addr && this.role) return this.slotPane();
     // A thread's pane is the one its opener recorded for this worker (openThread()).
     if (this.thread) return threadOf(this.addr);
-    const c = paneOf(terminals().find((x) => x.address === this.addr)?.labels?.["herdr.chat"] ?? null);
-    if (c && panes().some((p) => p.pane === c && p.mod === "chat")) this.lastPane = c;
+    const c = paneOf(this.termOf(this.addr)?.labels?.["herdr.chat"] ?? null);
+    if (c && this.paneMaps().chatIds.has(c)) this.lastPane = c;
     return c || (this.swapping ? this.lastPane : null);
   }
 
   // One copy of Herdr's live lists for the whole render (live.js): a render past Herdr's 50 ms
   // is stopped, and the chat then shows "This view could not be re-rendered".
   render(cx) {
-    return inRender(() => this.draw(cx));
+    return inRender(() => {
+      const now = Date.now();
+      this.frame = { at: now, now };
+      try { return this.draw(cx); }
+      finally { this.frame = null; }
+    });
   }
 
   draw(cx) {
@@ -3735,13 +3978,14 @@ export default class Chat extends View {
     // task, title, space, at }; the coordinator chat in that space opens it.
     const tq = shared("chat.threadreq");
     if (tq && tq.at !== this.threadReqAt && Date.now() - tq.at < 5000 && this.role === "coordinator" && mine) {
-      const tab = panes().find((p) => p.pane === mine)?.tab;
+      const pm = this.paneMaps();
+      const tab = pm.byId.get(mine)?.tab;
       const space = spaces().find((x) => x.tabs.some((t) => t.id === tab))?.id;
       // A worker runs as its coordinator's hc child, with no space of its own: its parent's chat
       // takes it; one whose parent shows no chat goes to the coordinator of the space asked.
-      const parent = terminals().find((k) => k.address === tq.terminal)?.parent ?? null;
-      const pc = parent && paneOf(terminals().find((k) => k.address === parent)?.labels?.["herdr.chat"]);
-      const parentChat = Boolean(pc) && panes().some((p) => p.pane === pc && p.mod === "chat");
+      const parent = this.termOf(tq.terminal)?.parent ?? null;
+      const pc = parent && paneOf(this.termOf(parent)?.labels?.["herdr.chat"]);
+      const parentChat = Boolean(pc) && pm.chatIds.has(pc);
       if (parent === this.addr || (!parentChat && (!tq.space || tq.space === space))) {
         this.threadReqAt = tq.at;
         setShared("chat.threadack", tq.at);
@@ -3802,7 +4046,7 @@ export default class Chat extends View {
     this.wasks = this.workerAsks(cx);
     // Secrets asked for: this agent's, and its workers' (shown with their asks); another machine's
     // agents using one are answered from here (secrets.js serveRemote()).
-    this.sasks = this.addr ? this.secretCards.items(this.addr) : [];
+    this.sasks = this.addr ? this.secretCards.items(this.addr, this.termOf(this.addr)) : [];
     this.secretCards.prepare([...this.sasks, ...this.wasks.filter((a) => a.secret).map((a) => a.secret)], cx);
     secrets.serveRemote(terminals());
     if (this.focusSecret) {
@@ -3811,6 +4055,7 @@ export default class Chat extends View {
       else if (ask && this.secretCards.ready(ask)) { this.focusSecret = null; cx.timer.after(0, () => this.secretCards.focus(ask)); }
     }
     const rows = this.rows();
+    const meta = this.rowsMemo?.rows === rows ? this.rowsMemo : null;
     // First-seen times this render found (seenAt()), shared once it's done; the newest 60 kept.
     if (this.seenNew && !this.seenFlush) {
       this.seenFlush = true;
@@ -3821,7 +4066,9 @@ export default class Chat extends View {
       });
     }
     // A publish the registry doesn't list yet: read it again in a few seconds.
-    if (rows.some((r) => r.kind === "artifact" && r.pending) || (this.conv?.items ?? []).some((x) => x.kind === "artifact") && !this.arts) {
+    const pendingArt = meta ? meta.hasPendingArt : rows.some((r) => r.kind === "artifact" && r.pending);
+    const anyArt = meta ? meta.hasAnyArt : (this.conv?.items ?? []).some((x) => x.kind === "artifact");
+    if (pendingArt || (anyArt && !this.arts)) {
       this.loadArts(cx);
       if (!this.artsTick) { this.artsTick = true; cx.timer.after(3500, (cx) => { this.artsTick = false; cx.notify(); }); }
     }
@@ -3830,21 +4077,53 @@ export default class Chat extends View {
     const current = found.length ? this.findRow(found) : null;
     if (this.findJump && current) { this.findJump = false; this.pinned = false; this.scroll.scroll_to_item(current.index, "center"); }
     const lit = new Set(found.map((m) => m.id));
-    this.needViews([...this.files.filter((f) => f.image).map((f) => f.path), ...rows.flatMap((r) => (r.kind === "imgs" ? r.paths : []))], cx);
+    const fileImgs = this.files.length ? this.files.filter((f) => f.image).map((f) => f.path) : [];
+    const rowImgs = meta ? meta.imgPaths : rows.flatMap((r) => (r.kind === "imgs" ? r.paths : []));
+    if (fileImgs.length || rowImgs.length) this.needViews(fileImgs.length ? [...fileImgs, ...rowImgs] : rowImgs, cx);
     // What sits under the list (an ask card, the working line) changes its height: stay on the newest.
-    const below = `${this.asks.length}|${this.sasks.map((a) => a.name + (a.kept ? "+" : "")).join(",")}|${this.wasks.map((a) => a.id).join(",")}|${[this.addr, ...this.workerTasks().keys()].map((a) => openCard(a)?.id ?? "").join("")}|${st}|${this.focused}|${this.queue.length}|${Boolean(this.call)}|${this.files.length}|${Boolean(this.quote)}`;
+    const screens = this.screensStore();
+    const wt = this.activeFrame()?.workerTasks ?? this.workerTasks();
+    const below = `${this.asks.length}|${this.sasks.map((a) => a.name + (a.kept ? "+" : "")).join(",")}|${this.wasks.map((a) => a.id).join(",")}|${[this.addr, ...wt.keys()].map((a) => openCard(a, screens)?.id ?? "").join("")}|${st}|${this.focused}|${this.queue.length}|${Boolean(this.call)}|${this.files.length}|${Boolean(this.quote)}`;
     if (below !== this.below) { this.below = below; if (this.pinned) this.stick = true; }
-    if (Math.abs(this.heightsFor - this.width) > 1) { this.heights.clear(); this.measuredAt.clear(); this.heightsFor = this.width; this.measureGen++; }
-    const keys = rows.map((x) => this.key(x));
-    // Every size a real number of pixels: one NaN, zero or runaway height leaves the list blank.
-    const sizes = rows.map((x, i) => {
-      let h = this.heights.get(keys[i]) ?? this.guess(x);
-      // Plain replies are measured a little short: they get room for it.
-      if (x.kind === "agent" && !x.clip) h += 18 + (h > 250 ? Math.round((h - 250) * 0.12) : 0);
-      // The row's drawn height: its hover actions sit at this row's foot, over the band row's.
-      if (Number.isFinite(h) && h > 0) this.fullH.set(x.id, Math.min(h, 40000));
-      return Number.isFinite(h) && h > 0 ? Math.min(h, 40000) : 60;
-    });
+    if (Math.abs(this.heightsFor - this.width) > 1) {
+      this.heights.clear(); this.measuredAt.clear(); this.guessMemo?.clear();
+      this.heightsFor = this.width; this.heightsVer = (this.heightsVer ?? 0) + 1; this.measureGen++;
+    }
+    const findQ = this.findQuery();
+    const kv = this.keysVer ?? 0;
+    let keys;
+    if (this.keysMemo && this.keysMemo.rows === rows && this.keysMemo.findQ === findQ && this.keysMemo.kv === kv) {
+      keys = this.keysMemo.keys;
+    } else {
+      keys = rows.map((x) => this.key(x));
+      this.keysMemo = { rows, findQ, kv, keys };
+    }
+    const hv = this.heightsVer ?? 0;
+    let sizes;
+    if (this.sizesMemo && this.sizesMemo.rows === rows && this.sizesMemo.keys === keys && this.sizesMemo.hv === hv && this.sizesMemo.w === this.width) {
+      sizes = this.sizesMemo.sizes;
+    } else {
+      const guessMemo = (this.guessMemo ??= new Map());
+      if (guessMemo.size > 6000) guessMemo.clear();
+      // Every size a real number of pixels: one NaN, zero or runaway height leaves the list blank.
+      sizes = rows.map((x, i) => {
+        let h = this.heights.get(keys[i]);
+        if (h === undefined) {
+          if (x.kind === "band" || x.kind === "gap") h = x.h;
+          else if (x.kind === "end") h = 10;
+          else {
+            h = guessMemo.get(keys[i]);
+            if (h === undefined) { h = this.guessBare(x); guessMemo.set(keys[i], h); }
+          }
+        }
+        // Plain replies are measured a little short: they get room for it.
+        if (x.kind === "agent" && !x.clip) h += 18 + (h > 250 ? Math.round((h - 250) * 0.12) : 0);
+        // The row's drawn height: its hover actions sit at this row's foot, over the band row's.
+        if (Number.isFinite(h) && h > 0) this.fullH.set(x.id, Math.min(h, 40000));
+        return Number.isFinite(h) && h > 0 ? Math.min(h, 40000) : 60;
+      });
+      this.sizesMemo = { rows, keys, hv, w: this.width, sizes };
+    }
     this.follow_bottom(rows);
     // Following the newest, the list sits at its end: the scroll position is exactly that.
     if (this.pinned && this.listH) this.scrollTop = Math.max(0, sizes.reduce((a, b) => a + b, 0) - (this.listH - 8));
@@ -3899,7 +4178,7 @@ export default class Chat extends View {
         .child(Scrollbar.vertical("chat-rows").absolute().inset_0())
         .child(this.measurer(rows, keys, t))
         // Cards' controls measured (strips.js hit()), and where question cards' keys come in.
-        .child(strips.measure(t, rows.filter((r) => r.kind === "cardstrip").map((r) => r.s), this.cardW, (cx) => cx.notify(), this.z())
+        .child(strips.measure(t, meta ? meta.cardStrips : rows.filter((r) => r.kind === "cardstrip").map((r) => r.s), this.cardW, (cx) => cx.notify(), this.z())
           .child(div().id("mw-accept").flex_none().on_size_change((size, cx) => { const w = layoutPx(size.width, this.z()); if (this.cardW.get("accept") !== w) { this.cardW.set("accept", w); cx.notify(); } })
             .child(this.acceptButton(false))))
         .child(this.cards.sink("own")).child(this.workerCards.sink("worker"))
@@ -3920,7 +4199,7 @@ export default class Chat extends View {
               .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none()).child(label)));
         });
     return root
-      .when(this.finding, (el) => el.child(this.findBar(t, rows)))
+      .when(this.finding, (el) => el.child(this.findBar(t, rows, found)))
       .child(body)
       .when(Boolean(this.error), (el) => el.child(div().flex_none().px(18).py(4).text_size(12).text_color(t.blocked).truncate().child(this.error)))
       .child(this.statusLine(t, st) ?? div())
@@ -3934,18 +4213,34 @@ export default class Chat extends View {
   // Rows not measured yet, drawn once out of sight at the list's width; their heights go to
   // the list, which then places every row exactly. Those near what is shown go first.
   measurer(rows, keys, t) {
-    const near = this.anchor && Date.now() < this.anchor.until
+    const now = this.activeFrame()?.now ?? Date.now();
+    const near = this.anchor && now < this.anchor.until
       ? Math.max(0, rows.findIndex((r) => r.id === this.anchor.id))
       : this.range ? this.range.start : rows.length - 1;
     // Rows never measured, nearest first; and, measured again, the rows on screen and those
     // measured in the last few seconds: markdown can lay out a moment after its first frame (a
     // long message first measures as one line), so a height is never taken once and kept.
-    const now = Date.now();
     const lo = Math.max(0, (this.range?.start ?? rows.length) - 2), hi = Math.min(rows.length, (this.range?.end ?? 0) + 2);
-    const fresh = rows.map((_, i) => i).filter((i) => !this.heights.has(keys[i]))
-      .sort((a, b) => Math.abs(a - near) - Math.abs(b - near)).slice(0, 30);
-    const again = rows.map((_, i) => i).filter((i) => this.heights.has(keys[i]) && ((i >= lo && i < hi) || now - (this.measuredAt.get(keys[i]) ?? 0) < 4000));
-    const order = [...new Set([...fresh, ...again])].slice(0, 60);
+    const fixed = (r) => r.kind === "gap" || r.kind === "band" || r.kind === "end";
+    const order = [], inOrder = new Set();
+    if (rows.length > 0) {
+      const c = Math.max(0, Math.min(rows.length - 1, near));
+      if (!fixed(rows[c]) && !this.heights.has(keys[c])) { order.push(c); inOrder.add(c); }
+      for (let d = 1; order.length < 30 && (c - d >= 0 || c + d < rows.length); d++) {
+        const a = c - d, b = c + d;
+        if (a >= 0 && !fixed(rows[a]) && !this.heights.has(keys[a])) { order.push(a); inOrder.add(a); }
+        if (order.length < 30 && b < rows.length && !fixed(rows[b]) && !this.heights.has(keys[b])) { order.push(b); inOrder.add(b); }
+      }
+    }
+    if (this.heights.size > 0) {
+      for (let i = 0; i < rows.length && order.length < 60; i++) {
+        if (inOrder.has(i) || fixed(rows[i]) || !this.heights.has(keys[i])) continue;
+        if ((i >= lo && i < hi) || now - (this.measuredAt.get(keys[i]) ?? 0) < 4000) {
+          inOrder.add(i);
+          order.push(i);
+        }
+      }
+    }
     return div().absolute().top(0).left(0).w(this.width).h(0).overflow_hidden().opacity(0)
       .child(v_flex().w_full().children(order.map((i) => div().id(`m${this.measureGen}-${keys[i]}`).flex_none().w_full()
         .on_size_change((size, cx) => {
@@ -3953,6 +4248,7 @@ export default class Chat extends View {
           const h = layoutPx(size.height, this.z());
           if (this.heights.get(keys[i]) === h) return;
           this.heights.set(keys[i], h);
+          this.heightsVer = (this.heightsVer ?? 0) + 1;
           if (this.pinned) this.stick = true;
           if (this.anchor && Date.now() < this.anchor.until) this.reanchor = true;
           cx.notify();

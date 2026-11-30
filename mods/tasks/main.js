@@ -245,6 +245,47 @@ export default class Tasks extends View {
     return f && Date.now() - f.at < 250 ? f : null;
   }
 
+  termOf(address) {
+    if (!address) return null;
+    const f = this.activeFrame();
+    if (!f) return terminals().find((t) => t.address === address) ?? null;
+    if (!f.termByAddr) {
+      f.termByAddr = new Map();
+      const ts = (f.terminals ??= terminals());
+      for (const t of ts) if (!f.termByAddr.has(t.address)) f.termByAddr.set(t.address, t);
+    }
+    return f.termByAddr.get(address) ?? null;
+  }
+
+  spaceIndex() {
+    const f = this.activeFrame();
+    if (f?.spaceIdx) return f.spaceIdx;
+    const byId = new Map(), byKey = new Map();
+    for (const s of spaces()) {
+      if (!byId.has(s.id)) byId.set(s.id, s);
+      const k = `${s.machine ?? ""}\0${s.folder ?? ""}`;
+      if (!byKey.has(k)) byKey.set(k, s);
+    }
+    const idx = { byId, byKey };
+    if (f) f.spaceIdx = idx;
+    return idx;
+  }
+
+  listIndex() {
+    const f = this.activeFrame();
+    if (f?.listIdx) return f.listIdx;
+    const byFolder = new Map(), bySlug = new Map();
+    for (const l of this.lists) {
+      const fk = `${l.machine ?? ""}\0${l.folder ?? ""}`;
+      if (!byFolder.has(fk)) byFolder.set(fk, l);
+      const sk = `${l.machine ?? ""}\0${l.slug ?? ""}`;
+      if (!bySlug.has(sk)) bySlug.set(sk, l);
+    }
+    const idx = { byFolder, bySlug };
+    if (f) f.listIdx = idx;
+    return idx;
+  }
+
   // Live non-shell task terminals indexed once per render by "<machine>\0<slug>#<id>".
   liveMap() {
     const f = this.activeFrame();
@@ -792,15 +833,17 @@ export default class Tasks extends View {
   // Resolve a Needs-you item's { machine, folder, name } from its folder, its terminal's task or
   // space labels (covering pane-less task workers and parked Coordinators), or agents().
   needWhere(x) {
+    const f = this.activeFrame();
     const m = x.machine ?? (x.terminal ? machineOf(x.terminal) : null);
+    const { byId: spById, byKey: spByKey } = this.spaceIndex();
     if (x.folder) {
-      const list = this.lists.find((l) => (l.machine ?? null) === m && l.folder === x.folder);
-      const sp = spaces().find((s) => (s.machine ?? null) === m && s.folder === x.folder);
+      const list = this.listIndex().byFolder.get(`${m ?? ""}\0${x.folder}`) ?? null;
+      const sp = spByKey.get(`${m ?? ""}\0${x.folder}`) ?? null;
       const fallback = String(x.folder).split("/").filter(Boolean).pop() ?? null;
       return { machine: m, folder: x.folder, name: x.name ?? (list ? placeName(list) : sp?.name ?? fallback) };
     }
     if (x.terminal) {
-      const k = terminals().find((t) => t.address === x.terminal);
+      const k = this.termOf(x.terminal);
       const labels = k?.labels ?? {};
       const taskLabel = labels["herdr.task"];
       if (taskLabel) {
@@ -811,11 +854,11 @@ export default class Tasks extends View {
       const sid = labels["herdr.coordinator.space"] ?? labels["herdr.space"] ?? labels["herdr.task.space"];
       if (sid) {
         const full = m && !String(sid).includes("/") ? `${m}/${sid}` : String(sid);
-        const sp = spaces().find((s) => s.id === full || s.id === sid);
+        const sp = spById.get(full) ?? spById.get(String(sid)) ?? null;
         if (sp) return { machine: sp.machine ?? m, folder: sp.folder ?? null, name: sp.name };
       }
-      const ag = agents().find((a) => a.address === x.terminal);
-      const sp = ag?.space ? spaces().find((s) => s.id === ag.space) : null;
+      const ag = f ? (f.agents ??= new Map(agents().map((a) => [a.address, a]))).get(x.terminal) : agents().find((a) => a.address === x.terminal);
+      const sp = ag?.space ? spById.get(ag.space) ?? null : null;
       if (sp) return { machine: sp.machine ?? m, folder: sp.folder ?? null, name: sp.name };
       if (ag?.space_name) return { machine: m, folder: null, name: ag.space_name };
     }
@@ -1063,8 +1106,23 @@ export default class Tasks extends View {
   // An automation (herdr-task auto), by its name (no id), and on the right when it runs next
   // ("Didn't start" in red, the error on the title's hover). A click opens its last task.
   autoRow(list, a, placed, t, whereNames = null) {
-    const last = list.tasks.find((x) => `${list.prefix}-${x.id}` === a.last_task);
-    const p = last && (placed.find((q) => q.task === last) ?? this.place(list, last));
+    const f = this.activeFrame();
+    let last = null;
+    if (a.last_task) {
+      const pre = `${list.prefix}-`;
+      if (list._byId && String(a.last_task).startsWith(pre)) {
+        const num = Number(String(a.last_task).slice(pre.length));
+        last = list._byId.get(num) ?? list.tasks.find((x) => `${list.prefix}-${x.id}` === a.last_task) ?? null;
+      } else {
+        last = list.tasks.find((x) => `${list.prefix}-${x.id}` === a.last_task) ?? null;
+      }
+    }
+    let placedByTask = f?.placedByTask;
+    if (last && !placedByTask) {
+      placedByTask = new Map(placed.map((q) => [q.task, q]));
+      if (f) f.placedByTask = placedByTask;
+    }
+    const p = last && (placedByTask?.get(last) ?? this.place(list, last));
     const go = p ? this.target(p) : null;
     const err = a.last_error?.message;
     // Why it won't run as planned goes on the second line, as every reason does; when it runs next stays on the right.
@@ -1130,7 +1188,7 @@ export default class Tasks extends View {
 
   // The task an agent works on (its herdr.task label), as its id, when its list is loaded.
   taskRef(address) {
-    const key = terminals().find((k) => k.address === address)?.labels?.["herdr.task"];
+    const key = this.termOf(address)?.labels?.["herdr.task"];
     const [slug, id] = String(key ?? "").split("#");
     const list = key && this.listOf(slug, machineOf(address));
     if (list) return refOf(list, { id });
@@ -1143,7 +1201,7 @@ export default class Tasks extends View {
   // loaded here (another folder's, without All): read once from its file, so its row has its id.
   readPrefixes(list, cx) {
     for (const it of list) {
-      const key = it.terminal && terminals().find((k) => k.address === it.terminal)?.labels?.["herdr.task"];
+      const key = it.terminal && this.termOf(it.terminal)?.labels?.["herdr.task"];
       const slug = String(key ?? "").split("#")[0];
       const m = machineOf(it.terminal), at = `${m ?? ""} ${slug}`;
       if (!slug || this.prefixes.has(at) || this.listOf(slug, m)) continue;
@@ -1159,7 +1217,7 @@ export default class Tasks extends View {
 
   // A machine's list, by its slug (the herdr.task label's first part).
   listOf(slug, machine) {
-    return this.lists.find((l) => l.slug === slug && (l.machine ?? null) === (machine ?? null)) ?? null;
+    return this.listIndex().bySlug.get(`${machine ?? ""}\0${slug ?? ""}`) ?? null;
   }
 
   // What a row says of where it is, on its right, as far as its group doesn't say it already
@@ -1172,9 +1230,12 @@ export default class Tasks extends View {
 
   // The title of the task an agent works on (its herdr.task label), when its list is loaded.
   taskTitle(address) {
-    const key = terminals().find((k) => k.address === address)?.labels?.["herdr.task"];
+    const key = this.termOf(address)?.labels?.["herdr.task"];
     const [slug, id] = String(key ?? "").split("#");
-    return (key && this.listOf(slug, machineOf(address))?.tasks.find((x) => String(x.id) === id)?.title) || null;
+    const list = key ? this.listOf(slug, machineOf(address)) : null;
+    if (!list) return null;
+    const task = list._byId ? list._byId.get(Number(id)) : list.tasks.find((x) => String(x.id) === id);
+    return task?.title || null;
   }
 
   // Reads what each ask asks, once (the hook's request file; the chat shows the same card).
@@ -1356,8 +1417,10 @@ export default class Tasks extends View {
   // settings), else it's done. "Accepting…" while the Accept card's accept runs (shared
   // "tasks.accepting", accepting()).
   acceptButton(p, _t) {
+    const f = this.activeFrame();
+    const map = f ? (f.accepting ??= shared("tasks.accepting") ?? {}) : (shared("tasks.accepting") ?? {});
     const key = `${p.list.machine ?? ""}:${p.list.folder}:${refOf(p.list, p.task)}`;
-    const busy = accepting(key);
+    const busy = accepting(key, map, f?.at);
     return button(`accept-${key}`, busy ? "Accepting…" : "Accept", { kind: "primary", size: "xs", disabled: busy, onClick: () => this.accept(p) });
   }
 
@@ -1482,9 +1545,9 @@ function openThread({ terminal = null, task = null, title = null, key = null, lo
 
 // The Accept card's accept under way (shared "tasks.accepting" = { "<machine>:<folder>:<ref>": at },
 // mods/accept-card): its row says "Accepting…". One older than 10 minutes was left by a quit.
-function accepting(key) {
-  const at = shared("tasks.accepting")?.[key];
-  return typeof at === "number" && Date.now() - at < 600000;
+function accepting(key, map = shared("tasks.accepting"), now = Date.now()) {
+  const at = map?.[key];
+  return typeof at === "number" && now - at < 600000;
 }
 
 // Needs you's mark, whatever is needed: Shepherdr's red dot. What is needed shows in the row's words only.

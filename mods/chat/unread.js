@@ -24,13 +24,31 @@ export const assistantOf = (space, ts = terminals()) => assistantIn(space, ts);
 // What a mark sent already covers, until the core has it.
 const asked = new Map();
 
-export function unread(k) {
-  return isUnread(k, shared("chat.seen") ?? {}, asked.get(k?.address) ?? 0);
+export function unread(k, seen = shared("chat.seen") ?? {}) {
+  return isUnread(k, seen, asked.get(k?.address) ?? 0);
 }
 
 // The ids of the spaces whose Coordinator has something new. A muted one (Notify: Off) never is.
 export function unreadSpaces(sp, ts = terminals()) {
-  return new Set(sp.filter((s) => !muted(s.id) && unread(assistantOf(s, ts))).map((s) => s.id));
+  const notifyStore = shared("notify") ?? {};
+  const seen = shared("chat.seen") ?? {};
+  const bySpace = new Map();
+  for (const k of ts) {
+    if (k.state !== "live" || k.labels?.["herdr.role"] !== "coordinator") continue;
+    const sid = k.labels?.["herdr.coordinator.space"];
+    if (!sid) continue;
+    const m = String(k.address).includes("/") ? String(k.address).split("/")[0] : "";
+    const key = `${m}\0${sid}`;
+    if (!bySpace.has(key)) bySpace.set(key, k);
+  }
+  const out = new Set();
+  for (const s of sp) {
+    if (muted(s.id, notifyStore)) continue;
+    const id = String(s.id).split("/").pop();
+    const coord = bySpace.get(`${s.machine ?? ""}\0${id}`);
+    if (coord && unread(coord, seen)) out.add(s.id);
+  }
+  return out;
 }
 
 export function markRead(k) {
@@ -53,6 +71,27 @@ export function onScreen(k, ps = panes()) {
 
 // Every Coordinator on screen is read.
 export function readShown(ts = terminals()) {
+  if (!window()?.active) return;
+  const focusTab = focused()?.tab;
+  if (!focusTab) return;
+  const seen = shared("chat.seen") ?? {};
+  const threads = shared("chat.threads") ?? {};
   const ps = panes();
-  for (const k of ts) if (unread(k) && onScreen(k, ps)) markRead(k);
+  const byTerm = new Map();
+  const chatByPane = new Map();
+  let zoomedPane = null;
+  for (const x of ps) {
+    if (x.terminal && !byTerm.has(x.terminal)) byTerm.set(x.terminal, x);
+    if (x.mod === "chat") chatByPane.set(x.pane, x);
+    if (x.tab === focusTab && x.zoomed && !zoomedPane) zoomedPane = x.pane;
+  }
+  for (const k of ts) {
+    if (!unread(k, seen)) continue;
+    const chat = paneOf(k.labels?.["herdr.chat"]);
+    const p = byTerm.get(k.address) ?? (chat ? chatByPane.get(chat) : null);
+    if (!p || p.tab !== focusTab) continue;
+    if (p.mod === "chat" && threads[p.pane]) continue;
+    if (zoomedPane && zoomedPane !== p.pane) continue;
+    markRead(k);
+  }
 }

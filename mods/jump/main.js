@@ -61,21 +61,24 @@ function autoPrefix(folder) {
   return p.toUpperCase();
 }
 
+const splitWords = (q) => String(q).toLowerCase().split(/\s+/).filter(Boolean);
+
 // Every word typed is in one of these, any case.
 function matches(q, ...fields) {
+  const words = Array.isArray(q) ? q : splitWords(q);
   const all = fields.filter((f) => f !== undefined && f !== null && f !== "").join(" ").toLowerCase();
-  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => all.includes(w));
+  return words.every((w) => all.includes(w));
 }
 
 const machineOf = (address) => (address?.includes("/") ? address.split("/")[0] : null);
 const machineName = (m) => m ?? "This computer";
-const tilde = (p) => { const h = home(); return h && p && (p === h || p.startsWith(h + "/")) ? `~${p.slice(h.length)}` : p; };
+const tilde = (p, h = home()) => (h && p && (p === h || p.startsWith(h + "/")) ? `~${p.slice(h.length)}` : p);
 const capital = (s) => (s && /^[a-z](?![A-Z])/.test(s) ? s[0].toUpperCase() + s.slice(1) : s);
 
 // "now", "5m ago", "3h ago", "2d ago", else the date.
-function ago(at) {
+function ago(at, now = Date.now()) {
   if (!at) return null;
-  const m = Math.floor((Date.now() - at) / 60000);
+  const m = Math.floor((now - at) / 60000);
   if (m < 1) return "now";
   if (m < 60) return `${m}m ago`;
   if (m < 1440) return `${Math.floor(m / 60)}h ago`;
@@ -157,27 +160,42 @@ export default class Jump extends View {
   }
 
   // What a space is called, as the sidebar says it: its own name, else its repo's or its folder's, "Home" at home.
-  nameOf(s) {
+  nameOf(s, homeDir = home()) {
     const repo = this.repos.get(`${s.machine ?? ""}|${s.folder}`) ?? null;
-    return spaceName(s, { repo, home: s.machine ? null : home(), named: Boolean(s.named) });
+    return spaceName(s, { repo, home: s.machine ? null : homeDir, named: Boolean(s.named) });
   }
 
   // The space working in a folder on a machine, by name.
-  spaceAt(machine, folder) {
+  spaceAt(machine, folder, byKey = null) {
+    if (byKey) return byKey.get(`${machine ?? ""}\0${folder ?? ""}`) ?? null;
     return spaces().find((s) => (s.machine ?? null) === (machine ?? null) && s.folder === folder) ?? null;
   }
 
-  // A task's live agents: terminals labelled with its key on its folder's machine.
-  live(list, task) {
-    const key = `${list.slug}#${task.id}`, m = list.machine ?? null;
+  // Live non-shell task terminals indexed once per render by "<machine>\0<slug>#<id>".
+  liveIndex() {
     const shown = new Map(agents().map((a) => [a.address, a]));
-    return terminals().filter((k) => k.state === "live" && k.labels?.["herdr.task"] === key && machineOf(k.address) === m)
-      .filter((k) => k.program?.key !== "shell" && !k.program?.shell)
-      .map((k) => ({ address: k.address, status: shown.get(k.address)?.status ?? k.status, turn: k.turn, role: k.labels?.["herdr.role"] ?? "worker" }));
+    const byTask = new Map();
+    for (const k of terminals()) {
+      const tk = k.labels?.["herdr.task"];
+      if (!tk || k.state !== "live" || k.program?.key === "shell" || k.program?.shell) continue;
+      const m = machineOf(k.address);
+      const entry = { address: k.address, status: shown.get(k.address)?.status ?? k.status, turn: k.turn, role: k.labels?.["herdr.role"] ?? "worker" };
+      const key = `${m ?? ""}\0${tk}`;
+      let arr = byTask.get(key);
+      if (!arr) { arr = []; byTask.set(key, arr); }
+      arr.push(entry);
+    }
+    return byTask;
+  }
+
+  // A task's live agents: terminals labelled with its key on its folder's machine.
+  live(list, task, byTask = null) {
+    const key = `${list.machine ?? ""}\0${list.slug}#${task.id}`;
+    return (byTask ?? this.liveIndex()).get(key) ?? [];
   }
 
   // A task's status as the Tasks panel names it, in short (its full rules: tasks/main.js place()).
-  status(task, live) {
+  status(task, live, now = Date.now()) {
     const st = task.state;
     if (["todo", "queued", "done"].includes(st)) return st;
     if (task.attention || live.some((a) => a.status === "blocked")) return "needs";
@@ -186,62 +204,110 @@ export default class Jump extends View {
     if (live.some((a) => a.status === "working")) return "working";
     const last = task.agents?.[task.agents.length - 1];
     const started = Math.max(0, ...[task.started, last?.at].filter((x) => typeof x === "number"));
-    if (!last?.ended && Date.now() - started < 90000) return "working";
+    if (!last?.ended && now - started < 90000) return "working";
     return "needs";
   }
 
-  items(q) {
-    const out = [];
+  // Build raw candidate buckets without computing live status or formatting subtitles for
+  // rows that won't be shown (rows() only decorates the visible slice per group).
+  itemsByKind(q) {
+    const buckets = { space: [], task: [], artifact: [], machine: [] };
     const icons = shared("spaces-chat")?.icons ?? {};
-    const remote = machines().some((m) => m.name);
-    for (const s of spaces()) {
-      const where = [remote ? machineName(s.machine) : null, tilde(s.folder) || "~"].filter(Boolean).join(" · ");
-      const name = this.nameOf(s);
-      if (q && !matches(q, name, s.folder, tilde(s.folder), machineName(s.machine))) continue;
-      const at = Math.max(0, ...s.tabs.map((t) => t.changed_at ?? 0));
-      out.push({ kind: "space", key: `s:${s.id}`, id: s.id, icon: icons[s.id] ?? "#", label: name, sub: where, at, active: s.active, status: s.status });
+    const ms = machines();
+    const remote = ms.some((m) => m.name);
+    const sp = spaces();
+    const homeDir = home();
+    const now = Date.now();
+    const words = q ? splitWords(q) : null;
+    const spaceByKey = new Map();
+    const spaceNameById = new Map();
+    const countByMachine = new Map();
+    for (const s of sp) {
+      const mk = s.machine ?? "";
+      countByMachine.set(mk, (countByMachine.get(mk) ?? 0) + 1);
+      const fk = `${mk}\0${s.folder ?? ""}`;
+      if (!spaceByKey.has(fk)) spaceByKey.set(fk, s);
+      const name = this.nameOf(s, homeDir);
+      spaceNameById.set(s.id, name);
+      const tf = tilde(s.folder, homeDir);
+      const mn = machineName(s.machine);
+      if (words && !matches(words, name, s.folder, tf, mn)) continue;
+      let at = 0;
+      for (const tab of s.tabs) if ((tab.changed_at ?? 0) > at) at = tab.changed_at;
+      buckets.space.push({ kind: "space", key: `s:${s.id}`, id: s.id, icon: icons[s.id] ?? "#", label: name, at, active: s.active, status: s.status, _mn: mn, _tf: tf });
     }
-    for (const [, lists] of this.lists) for (const list of lists) for (const task of list.tasks) {
-      if (task.archived && !q) continue;
-      const ref = `${list.prefix}-${task.id}`;
-      const space = this.spaceAt(list.machine, list.folder);
-      const place = [space ? this.nameOf(space) : list.name, remote ? machineName(list.machine) : null].filter(Boolean).join(" · ");
-      const live = task.state === "running" || task.state === "ready" ? this.live(list, task) : [];
-      const status = this.status(task, live);
-      const line = status === "working" ? task.progress?.text : status === "needs" ? task.waits ?? task.attention : task.summary;
-      if (q && !matches(q, ref, task.title, task.progress?.text, task.summary, task.waits, task.attention, space ? this.nameOf(space) : null, list.name, machineName(list.machine))) continue;
-      const at = Math.max(0, ...[task.archived, task.done_at, task.ready_at, task.progress?.at, task.started, task.created].filter((x) => typeof x === "number"));
-      out.push({ kind: "task", key: `t:${list.machine ?? ""}:${list.slug}#${task.id}`, ref, label: task.title, live, status, pct: task.progress?.done,
-        sub: [task.archived ? "Archived" : STATUS[status], line && capital(String(line).split("\n")[0]), place].filter(Boolean).join(" · "), at });
+    for (const [, lists] of this.lists) for (const list of lists) {
+      const space = this.spaceAt(list.machine, list.folder, spaceByKey);
+      const spName = space ? spaceNameById.get(space.id) : null;
+      const mn = machineName(list.machine);
+      const place = [spName ?? list.name, remote ? mn : null].filter(Boolean).join(" · ");
+      for (const task of list.tasks) {
+        if (task.archived && !q) continue;
+        const ref = `${list.prefix}-${task.id}`;
+        if (words && !matches(words, ref, task.title, task.progress?.text, task.summary, task.waits, task.attention, spName, list.name, mn)) continue;
+        const at = Math.max(0, task.archived || 0, task.done_at || 0, task.ready_at || 0, task.progress?.at || 0, task.started || 0, task.created || 0);
+        buckets.task.push({ kind: "task", key: `t:${list.machine ?? ""}:${list.slug}#${task.id}`, ref, label: task.title, pct: task.progress?.done, at, _list: list, _task: task, _place: place });
+      }
     }
     for (const [, arts] of this.arts) for (const a of arts) {
-      const space = this.spaceAt(a.machine, a.folder ?? a.regFolder);
-      const place = space ? this.nameOf(space) : a.regName ?? tilde(a.folder);
-      if (q && !matches(q, a.title, a.id, a.task, place, tilde(a.folder), remote ? machineName(a.machine) : null)) continue;
-      out.push({ kind: "artifact", key: `a:${a.machine ?? ""}:${a.id}`, art: a, label: a.title || a.id,
-        sub: [a.task, place, remote ? machineName(a.machine) : null, `v${a.version ?? 1}`, ago(a.at)].filter(Boolean).join(" · "), at: a.at ?? 0 });
+      const space = this.spaceAt(a.machine, a.folder ?? a.regFolder, spaceByKey);
+      const tf = tilde(a.folder, homeDir);
+      const place = space ? spaceNameById.get(space.id) : a.regName ?? tf;
+      const mn = remote ? machineName(a.machine) : null;
+      if (words && !matches(words, a.title, a.id, a.task, place, tf, mn)) continue;
+      buckets.artifact.push({ kind: "artifact", key: `a:${a.machine ?? ""}:${a.id}`, art: a, label: a.title || a.id, at: a.at ?? 0, _place: place, _mn: mn });
     }
-    if (remote) for (const m of machines()) {
-      const n = spaces().filter((s) => (s.machine ?? null) === (m.name ?? null)).length;
-      if (q && !matches(q, machineName(m.name))) continue;
-      out.push({ kind: "machine", key: `m:${m.name ?? ""}`, name: m.name, label: machineName(m.name),
+    if (remote) for (const m of ms) {
+      const mn = machineName(m.name);
+      if (words && !matches(words, mn)) continue;
+      const n = countByMachine.get(m.name ?? "") ?? 0;
+      buckets.machine.push({ kind: "machine", key: `m:${m.name ?? ""}`, name: m.name, label: mn,
         sub: [`${n} space${n === 1 ? "" : "s"}`, m.layout === "unavailable" ? "Offline" : null].filter(Boolean).join(" · "), at: 0 });
     }
     // Newest first in each group; spaces with no news keep the sidebar's order (a stable sort).
-    return out.sort((a, b) => b.at - a.at);
+    for (const kind of KINDS) if (buckets[kind].length > 1) buckets[kind].sort((a, b) => b.at - a.at);
+    return { buckets, remote, now };
+  }
+
+  decorate(item, ctx) {
+    if (item.kind === "space") {
+      return { kind: "space", key: item.key, id: item.id, icon: item.icon, label: item.label,
+        sub: [ctx.remote ? item._mn : null, item._tf || "~"].filter(Boolean).join(" · "), at: item.at, active: item.active, status: item.status };
+    }
+    if (item.kind === "task") {
+      const { _list: list, _task: task, _place: place } = item;
+      const live = task.state === "running" || task.state === "ready" ? this.live(list, task, (ctx.liveByTask ??= this.liveIndex())) : [];
+      const status = this.status(task, live, ctx.now);
+      const line = status === "working" ? task.progress?.text : status === "needs" ? task.waits ?? task.attention : task.summary;
+      return { kind: "task", key: item.key, ref: item.ref, label: item.label, live, status, pct: item.pct,
+        sub: [task.archived ? "Archived" : STATUS[status], line && capital(String(line).split("\n")[0]), place].filter(Boolean).join(" · "), at: item.at };
+    }
+    if (item.kind === "artifact") {
+      const a = item.art;
+      return { kind: "artifact", key: item.key, art: a, label: item.label,
+        sub: [a.task, item._place, item._mn, `v${a.version ?? 1}`, ago(a.at, ctx.now)].filter(Boolean).join(" · "), at: item.at };
+    }
+    return item;
+  }
+
+  items(q) {
+    const { buckets, remote, now } = this.itemsByKind(q);
+    const ctx = { remote, now, liveByTask: null };
+    return KINDS.flatMap((k) => buckets[k].map((it) => this.decorate(it, ctx))).sort((a, b) => b.at - a.at);
   }
 
   // The list as drawn: each non-empty group's heading, its rows, and "Show N more".
   rows(q) {
-    const all = this.items(q);
+    const { buckets, remote, now } = this.itemsByKind(q);
+    const ctx = { remote, now, liveByTask: null };
     const rows = [];
     for (const kind of KINDS) {
-      const mine = all.filter((x) => x.kind === kind);
+      const mine = buckets[kind];
       if (!mine.length) continue;
       rows.push({ kind: "head", key: `h:${kind}`, label: GROUP[kind], count: mine.length });
-      const shown = this.more.has(kind) ? mine : mine.slice(0, SHOWN);
-      rows.push(...shown);
-      if (mine.length > shown.length) rows.push({ kind: "more", key: `more:${kind}`, group: kind, count: mine.length - shown.length });
+      const slice = this.more.has(kind) ? mine : mine.slice(0, SHOWN);
+      for (const it of slice) rows.push(this.decorate(it, ctx));
+      if (mine.length > slice.length) rows.push({ kind: "more", key: `more:${kind}`, group: kind, count: mine.length - slice.length });
     }
     return rows;
   }
@@ -319,8 +385,14 @@ export default class Jump extends View {
     const t = theme();
     const q = this.input.value().trim();
     const rows = this.rows(q);
-    this.idWidth = Math.ceil(Math.max(0, ...rows.map((r) => r.ref?.length ?? 0)) * ID_CHAR) + 1;
-    const pickable = rows.filter((r) => r.kind !== "head");
+    let maxRef = 0;
+    const rowByKey = new Map();
+    const pickable = [];
+    for (const r of rows) {
+      if (r.ref && r.ref.length > maxRef) maxRef = r.ref.length;
+      if (r.kind !== "head") { pickable.push(r); rowByKey.set(r.key, r); }
+    }
+    this.idWidth = Math.ceil(maxRef * ID_CHAR) + 1;
     const at = Math.max(0, pickable.findIndex((r) => r.key === this.sel));
     const cur = (this.current = pickable[at] ?? null);
     const move = (d, cx) => {
@@ -355,7 +427,7 @@ export default class Jump extends View {
           (i) => rows[i].key, (range) => rows.slice(range.start, range.end).map((r) => this.row(r, r === cur, t)))
           .track_scroll(this.scroll).size_full()
           // Rows take no handlers: the list says which one was pressed.
-          .on_item_click((key, cx) => this.go(this.rows(this.input.value().trim()).find((r) => r.key === key && r.kind !== "head"), cx)))
+          .on_item_click((key, cx) => this.go(rowByKey.get(key) ?? this.rows(this.input.value().trim()).find((r) => r.key === key && r.kind !== "head"), cx)))
         .child(Scrollbar.vertical("jump-list").absolute().inset_0()));
   }
 }

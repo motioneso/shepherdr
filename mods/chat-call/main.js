@@ -24,10 +24,14 @@ export default class CallBar extends View {
   // The call whose chat isn't on screen, if there is one: { pane, ...call }.
   away() {
     const calls = shared("chat.calls") ?? {};
+    const entries = Object.entries(calls);
+    if (!entries.length) return null;
     const shown = focused()?.tab;
-    for (const [pane, c] of Object.entries(calls)) {
-      const p = panes().find((x) => x.pane === pane);
-      if (!p || Date.now() - (c.beat ?? 0) > STALE) continue;
+    const paneById = new Map(panes().map((x) => [x.pane, x]));
+    const now = Date.now();
+    for (const [pane, c] of entries) {
+      const p = paneById.get(pane);
+      if (!p || now - (c.beat ?? 0) > STALE) continue;
       if (p.tab !== shown) return { pane, ...c, tab: p.tab };
     }
     return null;

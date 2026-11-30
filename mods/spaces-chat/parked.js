@@ -50,8 +50,13 @@ export function tabStatus(tab, parked = chatAgents()) {
 export function spacesWithChats() {
   const parked = chatAgents();
   if (!parked.length) return spaces();
+  const byTab = new Map();
+  for (const a of parked) byTab.set(a.tab, urgent(byTab.get(a.tab) ?? null, a.status));
   return spaces().map((s) => {
-    const tabs = s.tabs.map((t) => ({ ...t, status: tabStatus(t, parked) }));
+    const tabs = s.tabs.map((t) => {
+      const p = byTab.get(t.id);
+      return p ? { ...t, status: urgent(t.status ?? null, p) } : t;
+    });
     return { ...s, tabs, status: tabs.reduce((st, t) => urgent(st, t.status), s.status ?? null) };
   });
 }

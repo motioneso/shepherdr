@@ -18,15 +18,24 @@ import { artifactCli as cli, showViewer } from "./artview.js";
 import { toast, plainError, pillToggle, TEXT, RADIUS } from "./ui.js";
 
 const ICON = "mods/artifacts/artifacts.svg";
+const ROWS_SHOWN = 30;     // single-folder cap before "Show more"
+const ALL_ROWS_SHOWN = 20; // All-mode cap before "Show more" (keeps QuickJS well under 50ms)
+const PAGE_STEP = 20;      // non-persisted incremental rows per "Show more" click
+const STALE_FRAME_MS = 250;
 const modOf = (machine, id) => (machine ? `art-${machine.replace(/[^A-Za-z0-9_-]+/g, "-")}-${id}` : `art-${id}`);
 
 // The shown space and where it works now: its focused pane's folder, else its first terminal's.
-function where() {
-  const space = spaces().find((s) => s.active);
+function where(sp = spaces(), ps = panes()) {
+  const space = sp.find((s) => s.active);
   if (!space) return null;
   const tabs = new Set(space.tabs.map((t) => t.id));
-  const mine = panes().filter((p) => tabs.has(p.tab) && p.terminal && p.cwd);
-  const pane = mine.find((p) => p.focused) ?? mine[0];
+  let first = null, focused = null;
+  for (const p of ps) {
+    if (!tabs.has(p.tab) || !p.terminal || !p.cwd) continue;
+    first ??= p;
+    if (p.focused) { focused = p; break; }
+  }
+  const pane = focused ?? first;
   return { space: space.id, machine: space.machine ?? null, cwd: pane?.cwd || space.folder || "" };
 }
 
@@ -39,10 +48,13 @@ export default class Artifacts extends View {
     this.error = null;
     this.all = true;      // every folder's, like Tasks; the toggle narrows it to this space's
     this.opening = null;
+    this.frame = null;
+    this.pageLimit = null;
+    this.lastQuery = "";
     // The search field (Shepherdr's "Filter artifacts"): by title or the task that made them, as
     // you type. Esc clears it; F gets to it while the list holds the keyboard.
     this.query = InputState.new({ placeholder: "Filter artifacts" });
-    this.query.on("change", (_e, cx) => cx.notify());
+    this.query.on("change", (_e, cx) => { this.pageLimit = null; cx.notify(); });
     this.query.on("focus", (_e, cx) => { this.searching = true; cx.notify(); });
     this.query.on("blur", (_e, cx) => { this.searching = false; cx.notify(); });
     this.listFocus = cx.focus_handle();
@@ -53,6 +65,13 @@ export default class Artifacts extends View {
     cx.timer.every(4000, (cx) => { if (this.ctx?.machine || this.all) cx.spawn(async (cx) => this.load(cx)); });
     // "2h ago" moves on by the minute.
     cx.timer.every(60000, (cx) => cx.notify());
+  }
+
+  // Current render's frame cache, guarded against staleness if QuickJS interrupts a render
+  // (QuickJS skips finally on interruption, matching lib/live.js's 250ms staleness guard).
+  activeFrame() {
+    const f = this.frame;
+    return f && Date.now() - f.at < STALE_FRAME_MS ? f : null;
   }
 
   locate(w, cx) {
@@ -69,7 +88,7 @@ export default class Artifacts extends View {
       }
       if (this.ctx !== ctx) return;
       const store = { folder: out.folder, name: out.name, path: out.store, machine: w.machine };
-      if (this.store?.path !== store.path || this.store?.machine !== store.machine) { this.items = []; this.loaded = null; }
+      if (this.store?.path !== store.path || this.store?.machine !== store.machine) { this.items = []; this.loaded = null; this.pageLimit = null; }
       this.store = store;
       this.error = null;
       await this.load(cx);
@@ -159,22 +178,47 @@ export default class Artifacts extends View {
     if (bar) return this.titleBar(bar);
     if (props()?.head) return this.viewHead(cx);
     if (props()?.blank) return this.blankView();
-    const w = where();
+    const now = Date.now();
+    // Host lists and shared reads happen once per draw and are indexed for O(1) row lookups.
+    const sp = spaces();
+    const ps = panes();
+    const w = where(sp, ps);
     const key = JSON.stringify(w);
     if (w && key !== this.whereKey) { this.whereKey = key; this.locate(w, cx); }
-    const t = theme();
-    // Host lists are read once per draw; each row reuses them.
-    const here = spaces().find((x) => x.active);
+    const here = sp.find((x) => x.active);
     const tabIds = new Set(here?.tabs.map((x) => x.id) ?? []);
-    this.frame = { agents: agents(), openMods: new Set(panes().filter((p) => tabIds.has(p.tab)).map((p) => p.mod)) };
+    const openMods = new Set();
+    for (const p of ps) if (tabIds.has(p.tab) && p.mod) openMods.add(p.mod);
+    const agentNames = new Map();
+    for (const a of agents()) if (a?.address && a.program?.name && !agentNames.has(a.address)) agentNames.set(a.address, a.program.name);
+    this.frame = {
+      at: now,
+      now,
+      agentNames,
+      openMods,
+      shownMod: shared("artifacts.view")?.mod ?? null,
+      homeDir: home(),
+    };
+    try { return this.draw(cx); } finally { this.frame = null; }
+  }
+
+  draw(cx) {
+    const t = theme();
     const empty = !this.error && this.store && !this.items.length;
     const q = this.query.value().trim();
-    const shown = q ? this.items.filter((a) => this.found(a, q)) : this.items;
+    if (q !== (this.lastQuery ?? "")) { this.lastQuery = q; this.pageLimit = null; }
+    const words = q ? splitWords(q) : null;
+    const shown = words?.length ? this.items.filter((a) => this.found(a, words)) : this.items;
+    const baseCap = this.all ? ALL_ROWS_SHOWN : ROWS_SHOWN;
+    const cap = this.pageLimit ?? baseCap;
+    const cut = shown.length > cap ? shown.length - cap : 0;
+    const visible = cut ? shown.slice(0, cap) : shown;
+    const expanded = cap > baseCap;
     return v_flex().id("artifacts").size_full().min_h(0).rounded(RADIUS.card).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(TEXT.body)
       .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Artifacts"))
         .child(div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child(this.all ? "All folders" : this.store?.name ?? ""))
-        .child(pillToggle("art-all", "All", this.all, (_e, cx) => { this.all = !this.all; this.loaded = null; cx.spawn(async (cx) => this.load(cx)); })))
+        .child(pillToggle("art-all", "All", this.all, (_e, cx) => { this.all = !this.all; this.loaded = null; this.pageLimit = null; cx.spawn(async (cx) => this.load(cx)); })))
       .when(Boolean(this.store), (el) => el.child(this.searchField(t)))
       // A press in the list gives it the keyboard: F then goes to the search field.
       .child(v_flex().id("art-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
@@ -188,15 +232,32 @@ export default class Artifacts extends View {
         .when(empty, (el) => el.child(this.emptyView(t)))
         .when(Boolean(q) && !empty && !shown.length, (el) => el.child(div().px(18).py(28).text_center().text_size(TEXT.label).text_color(t.dim)
           .child(`No artifacts match “${q}”.`)))
-        .children(shown.map((a) => this.row(a, t))));
+        .children(visible.map((a) => this.row(a, t)))
+        .when(cut > 0 || expanded, (el) => el.child(h_flex().id("art-more").h(28).pl(32).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+          .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            this.pageLimit = cut > 0 ? cap + PAGE_STEP : null;
+            cx.notify();
+          })
+          .child(cut > 0 ? (cut > PAGE_STEP ? `Show ${PAGE_STEP} more (${cut} left)` : `Show ${cut} more`) : "Show less"))));
+  }
+
+  // Publisher's program name, O(1) via this.frame.agentNames during render.
+  publisherName(a) {
+    if (!a.publisher) return null;
+    const m = this.store?.machine;
+    const addr = m ? `${m}/${a.publisher}` : a.publisher;
+    const f = this.activeFrame();
+    if (f?.agentNames) return f.agentNames.get(addr) ?? null;
+    return agents().find((x) => x.address === addr)?.program?.name ?? null;
   }
 
   // An artifact the search finds: by its title, the task that made it, who made it, or (with
   // All) its folder.
   found(a, q) {
-    const m = this.store?.machine;
-    const who = a.publisher && (this.frame?.agents ?? agents()).find((x) => x.address === (m ? `${m}/${a.publisher}` : a.publisher));
-    return matches(q, a.title, a.task, who?.program?.name, this.all ? folderName(a.folder) : null, this.all ? a.folder : null);
+    const f = this.activeFrame();
+    const who = this.publisherName(a);
+    return matches(q, a.title, a.task, who, this.all ? folderName(a.folder, f?.homeDir) : null, this.all ? a.folder : null);
   }
 
   // The search field, as the Tasks panel's: a magnifier, the box, and at its end F (its key)
@@ -234,16 +295,18 @@ export default class Artifacts extends View {
 
   // Which version, who made it and when: "v3 · Claude Code · 2h ago".
   detail(a) {
-    const m = this.store?.machine;
-    const who = a.publisher && (this.frame?.agents ?? agents()).find((x) => x.address === (m ? `${m}/${a.publisher}` : a.publisher));
-    return [`v${a.version}`, who?.program?.name, a.at ? ago(a.at) : null].filter(Boolean).join(" · ");
+    const f = this.activeFrame();
+    const who = this.publisherName(a);
+    return [`v${a.version}`, who, a.at ? ago(a.at, f?.now) : null].filter(Boolean).join(" · ");
   }
 
   row(a, t) {
+    const f = this.activeFrame();
     const mod = modOf(this.store?.machine ?? null, a.id);
-    const open = this.frame?.openMods.has(mod);
-    const shown = shared("artifacts.view")?.mod === mod;
+    const open = Boolean(f?.openMods.has(mod));
+    const shown = (f ? f.shownMod : shared("artifacts.view")?.mod ?? null) === mod;
     const busy = this.opening === a.id;
+    const detail = busy ? "Opening…" : open ? `Open · ${this.detail(a)}` : this.detail(a);
     return h_flex().id(`art-${a.id}`).flex_none().px(8).py(7).gap(10).items_start().rounded(RADIUS.card).cursor_pointer()
       .when(shown, (el) => el.bg(t.selected))
       .hover((s) => s.bg(shown ? t.selected : t.hover))
@@ -253,9 +316,9 @@ export default class Artifacts extends View {
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().min_w(0).truncate().child(a.title))
         .child(h_flex().min_w(0).gap(8).text_size(TEXT.label).text_color(t.dim)
-          .child(div().flex_1().min_w(0).truncate().child(busy ? "Opening…" : open ? `Open · ${this.detail(a)}` : this.detail(a)))
+          .child(div().flex_1().min_w(0).truncate().child(detail))
           // With All: its folder, dimmed, at the right (as task rows show where they ran).
-          .when(this.all && Boolean(a.folder), (el) => el.child(div().flex_none().max_w(140).truncate().child(folderName(a.folder))))));
+          .when(this.all && Boolean(a.folder), (el) => el.child(div().flex_none().max_w(140).truncate().child(folderName(a.folder, f?.homeDir))))));
   }
 
   // Over an artifact in the sidebar: ‹ Artifacts back to the list, its title, which version with
@@ -363,24 +426,26 @@ export default class Artifacts extends View {
 }
 
 // A folder by its last part ("~" at home), as the sidebar names spaces.
-function folderName(folder) {
+function folderName(folder, homeDir = null) {
   if (!folder) return "";
-  const h = home();
+  const h = homeDir ?? home();
   return folder === h ? "~" : String(folder).split("/").filter(Boolean).pop() ?? folder;
 }
 
 // Esc in the search field clears it (bound once: the art_search_clear action).
 let bound = false;
 
+const splitWords = (q) => String(q).toLowerCase().split(/\s+/).filter(Boolean);
+
 // Whether every word typed is in one of these, any case (Shepherdr's matches(): its lists' filters).
 function matches(q, ...fields) {
-  const words = String(q).toLowerCase().split(/\s+/).filter(Boolean);
+  const words = Array.isArray(q) ? q : splitWords(q);
   const all = fields.filter((f) => f != null && f !== "").join(" ").toLowerCase();
   return words.every((w) => all.includes(w));
 }
 
-function ago(ms) {
-  const m = Math.floor((Date.now() - ms) / 60000);
+function ago(ms, now = Date.now()) {
+  const m = Math.floor((now - ms) / 60000);
   if (m < 1) return "just now";
   return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 }

@@ -13,6 +13,8 @@ function location() {
 const key = () => JSON.stringify(location());
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
+const ROWS_SHOWN = 100; // initial cap on rendered tree rows before "Show more"
+const PAGE_STEP = 100;  // non-persisted incremental rows per "Show more" click
 
 async function directory(path, on) {
   if (!on && window()?.platform === "windows") {
@@ -35,6 +37,7 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    this.rowsLimit = null;
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
   }
@@ -71,7 +74,7 @@ export default class Files extends View {
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.watched = null; this.error = null; this.limited = false;
-      this.loading = false;
+      this.loading = false; this.rowsLimit = null;
       if (saved?.file) this.show(saved.file, cx);
     }
     if (!cwd || this.loading) return;
@@ -142,25 +145,34 @@ export default class Files extends View {
     });
   }
 
-  rows(prefix, depth, out, t) {
-    if (out.length >= TOTAL || depth > 40) return out;
+  rows(prefix, depth, state, t) {
+    if (state.total >= TOTAL || depth > 40) return state;
     for (const entry of this.entries.get(prefix) ?? []) {
-      if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[`${this.root}/${path}`];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .child(entry.dir ? svg(`mods/task-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(`mods/task-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+      if (state.total >= TOTAL) break;
+      state.total++;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
+      if (state.out.length < state.cap) {
+        const mark = this.marks[`${this.root}/${path}`];
+        state.out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+          .child(entry.dir ? svg(`mods/task-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+          .child(svg(`mods/task-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+          .child(div().flex_1().min_w(0).truncate().child(entry.name))
+          .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
+      } else {
+        state.more++;
+      }
+      if (entry.dir && open) this.rows(path, depth + 1, state, t);
     }
-    return out;
+    return state;
   }
 
   render(cx) {
     if ((this.stale || key() !== this.context?.key) && shown(FILES)) this.refresh(cx);
     const t = theme();
+    const cap = this.rowsLimit ?? ROWS_SHOWN;
+    const expanded = cap > ROWS_SHOWN;
+    const tree = !this.file ? this.rows("", 0, { out: [], cap, more: 0, total: 0 }, t) : null;
     // The header above says Files: this bar says where (the folder, or the file and a way back).
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
       .child(h_flex().h(34).flex_none().pl(this.file ? 6 : 14).pr(14).gap(4).items_center().border_b(1).border_color(t.border).text_size(12)
@@ -169,7 +181,11 @@ export default class Files extends View {
           .on_click((_e, cx) => { this.show(null); cx.notify(); })
           .child(svg("mods/workspace-chrome/chevron-left.svg").size(14).flex_none())))
         .child(div().flex_1().min_w(0).truncate().text_color(this.file ? t.foreground : t.muted).child(this.file ?? (this.on ? `${this.on}:${this.root}` : this.root?.replace(home(), "~")) ?? "")))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(tree.out)
+        .when(tree.more > 0 || expanded, el => el.child(h_flex().id("files-more").h(28).pl(26).pr(8).items_center().rounded(7).cursor_pointer()
+          .text_size(12).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.rowsLimit = tree.more > 0 ? cap + PAGE_STEP : null; cx.notify(); })
+          .child(tree.more > 0 ? (tree.more > PAGE_STEP ? `Show ${PAGE_STEP} more (${tree.more} left)` : `Show ${tree.more} more`) : "Show less")))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error ? "This task's folder can't be read. It may have been removed after the task finished." : this.loading ? "Loading files…" : this.root ? "No files" : "No folder for this task")))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.code ? Editor.new(this.code).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
