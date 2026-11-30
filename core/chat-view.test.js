@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords } from "./chat-view.js";
+import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords, localAddress, lookupError } from "./chat-view.js";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -119,5 +119,42 @@ describe("the working line says what the agent does, in the window and on the we
   });
   test("both sides read it from here", () => {
     for (const f of ["mods/chat/main.js", "service/compat.ts"]) for (const fn of ["reportMsg(", "doingWords("]) expect(read(f).includes(fn) ? "" : `${fn} not in ${f}`).toBe("");
+  });
+});
+
+describe("an address whose machine is this computer", () => {
+  // The Mac started the server's Coordinator, so the server's layout says "xbmx-1/t29h".
+  const terms = [
+    { address: "t29h", labels: { "herdr.chat": "xbmx-1/pecc" } },
+    { address: "t2b8", labels: { "herdr.chat": "pother" } },
+  ];
+  const panes = [{ pane: "pecc", mod: "chat" }, { pane: "pterm", terminal: "t2b8" }];
+  test("is local when its agent's chat is a chat pane here", () => {
+    expect(localAddress("xbmx-1/t29h", { remotes: [], terminals: terms, panes })).toBe("t29h");
+  });
+  test("stays as given for a machine this window knows", () => {
+    expect(localAddress("xbmx-1/t29h", { remotes: ["xbmx-1"], terminals: terms, panes })).toBe("xbmx-1/t29h");
+  });
+  test("stays as given when the local terminal with that id isn't tied to a chat here", () => {
+    expect(localAddress("xbmx-1/t2b8", { remotes: [], terminals: terms, panes })).toBe("xbmx-1/t2b8");
+    expect(localAddress("other/t29h", { remotes: [], terminals: terms, panes })).toBe("other/t29h");
+    expect(localAddress("xbmx-1/t9zz", { remotes: [], terminals: terms, panes })).toBe("xbmx-1/t9zz");
+  });
+  test("a bare address passes through", () => {
+    expect(localAddress("t29h", { remotes: [], terminals: terms, panes })).toBe("t29h");
+    expect(localAddress(null, { remotes: [], terminals: terms, panes })).toBe(null);
+  });
+});
+
+describe("a chat whose agent can't be looked up", () => {
+  test("names an unknown machine plainly", () => {
+    const e = lookupError("xbmx-1/t29h", { error: { kind: "machine_unknown", message: 'unknown machine "xbmx-1"' } });
+    expect(e.title).toBe(WORDS.cantReach);
+    expect(e.body).toContain('no machine named "xbmx-1"');
+    expect(e.body).toContain("xbmx-1/t29h");
+  });
+  test("passes on hc's own message otherwise", () => {
+    expect(lookupError("vm/t1", { error: { kind: "unreachable", message: "ssh: connect timed out" } }).body).toContain("ssh: connect timed out");
+    expect(lookupError("t1", null).body).toContain("didn't answer");
   });
 });
