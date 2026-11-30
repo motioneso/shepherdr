@@ -85,7 +85,6 @@ export function browserRelay(task: string, page: Page) {
         state = { ...state, connected: false, ...(Array.isArray(sessions) ? { closed: true, error: undefined } : { closed: false, error: noAnswer(err.text) }) } as typeof state;
         show();
       }
-      if (Array.isArray(sessions) && sessions.includes(`herdr-${name}`)) state = { ...state, closed: false, error: undefined } as typeof state;
       await Bun.sleep(3000);
     }
   }
