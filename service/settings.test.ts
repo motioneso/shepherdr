@@ -50,9 +50,10 @@ test("machine limits: percents on the page, the file's own units, and this compu
   s.set("machine.start_load", "150", "all");
   s.set("machine.start_memory", "off", "m:box");
   s.set("machine.worker_memory", "4 GB", "m:box");
+  s.set("machine.memory_alert", "off", "m:box");
   const f = JSON.parse(readFileSync(file, "utf8"));
   expect(f.everywhere.machine.start_load).toBe(1.5);
-  expect(f.machines.local.machine).toEqual({ start_memory: null, worker_memory: 4 });
+  expect(f.machines.local.machine).toEqual({ start_memory: null, worker_memory: 4, memory_alert: false });
   expect(() => s.set("machine.worker_memory", "3 GB", "all")).toThrow();
 });
 

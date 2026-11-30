@@ -460,7 +460,7 @@ def machine_limits(machine=None):
 
 
 def machine_option(name, default=None, machine=None):
-    """One of a machine's own settings (Settings > Machines; HERD-61: low_priority, worker_memory):
+    """One of a machine's own settings (Settings > Machines; HERD-61: low_priority, worker_memory, memory_alert):
     Everywhere's "machine" layer, then the machine's own; set in neither: default."""
     try:
         with open(SETTINGS) as f:

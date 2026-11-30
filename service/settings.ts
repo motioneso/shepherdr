@@ -41,8 +41,8 @@ const LIMITS = MACHINES.limits.map((l: any) => ({ ...l, label: l.title, ...LIMIT
 // a stepper's choices in words, low to high (the window's − and + step through them)
 const range = (lo: number, hi: number, by: number, word: (n: number) => string) => Array.from({ length: Math.floor((hi - lo) / by) + 1 }, (_, i) => word(lo + i * by));
 const CAPS = [0, 1, 2, 4, 8, 16, 32];
-const FIELDS = ["start_memory", "start_load", "start_disk", "low_priority", "worker_memory"];
-const MACHINE_DEFAULTS: Record<string, unknown> = { ...HOLD, low_priority: true, worker_memory: 0 };
+const FIELDS = ["start_memory", "start_load", "start_disk", "low_priority", "worker_memory", "memory_alert"];
+const MACHINE_DEFAULTS: Record<string, unknown> = { ...HOLD, low_priority: true, worker_memory: 0, memory_alert: true };
 const ON = (v: unknown) => (v ? "on" : "off");
 
 // the window's push to other machines (mods/shepherdr-settings): each gets Everywhere, its machine's and its spaces'
@@ -252,6 +252,8 @@ export class Settings {
       return { label: l.label, key: `machine.${l.field}${at}`, value: word(val(l.field)), hint: l.about, steps: range(l.min, l.max, l.step, (n) => `${n}%`),
         stepFrom: word(HOLD[l.field]), group, ...hidden, ...from(l.field, word) };
     });
+    rows.push({ label: MACHINES.alert.title, key: `machine.memory_alert${at}`, value: ON(val("memory_alert") !== false), options: ["on", "off"],
+      hint: MACHINES.alert.about, group, ...hidden, ...from("memory_alert", (v) => ON(v !== false)) });
     rows.push({ label: MACHINES.low.title, key: `machine.low_priority${at}`, value: ON(val("low_priority") !== false), options: ["on", "off"],
       hint: MACHINES.low.about, group, ...hidden, ...from("low_priority", (v) => ON(v !== false)) });
     const gb = (v: any) => (Number(v) ? `${Number(v)} GB` : "Off");
@@ -335,7 +337,7 @@ export class Settings {
         let v: unknown;
         if (word === null) v = undefined;
         else if (l) v = /^off$/i.test(word) || word === "" ? null : Math.max(l.min, Math.min(l.max, Number.parseFloat(word))) / l.scale;
-        else if (field === "low_priority") v = word === "on";
+        else if (field === "low_priority" || field === "memory_alert") v = word === "on";
         else if (field === "worker_memory") { const n = word === "Off" ? 0 : parseInt(word, 10); v = CAPS.includes(n) ? n : NaN; }
         else throw new Error("That setting can't be changed here.");
         if (typeof v === "number" && !Number.isFinite(v)) throw new Error("Not one of its choices.");
