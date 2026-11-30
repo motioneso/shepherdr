@@ -548,7 +548,7 @@ export default class Tasks extends View {
       .child(field(Textarea.new(this.addDesc).w_full().text_size(13).text_color(t.foreground)))
       .child(h_flex().gap(6).justify_end()
         .child(button("add-cancel", "Cancel", { kind: "plain", size: "xs", onClick: (_e, cx) => this.closeAdd(cx) }))
-        .child(button("add-save", this.addBusy ? "Adding…" : "Add task", { kind: "primary", size: "xs", disabled: !title || this.addBusy, onClick: (_e, cx) => this.submitAdd(cx) })));
+        .child(button("add-save", this.addBusy ? "Adding…" : "Add task", { kind: "primary", size: "xs", disabled: !title || this.addBusy, onClick: (_e, cx) => { cx.spawn(async (cx) => this.submitAdd(cx)); } })));
   }
 
   closeAdd(cx) {
