@@ -1,5 +1,6 @@
-// Which provider a task's agent runs on, as a name and a colour for that name in the Tasks panel (the window's
-// and the web app's). The working dot itself stays amber. Keys are the CLI's own name, as herdr-task records it per agent (claude, agy, codex, ...).
+// Which provider a task's agent runs on, as a name and a colour for that name in the Tasks panel
+// (the window's and the web app's). The working dot itself stays amber.
+// Keys are the CLI's own name, as herdr-task records it per agent (claude, agy, codex, ...).
 // Colours are CodexBar's per-provider colours (notes/provider-colors.md).
 // Shared core: the source is core/providers.js; bin/sync-shared copies it into the mods in lib/COPIES.
 export const PROVIDERS = {

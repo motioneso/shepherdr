@@ -23,6 +23,14 @@ class Repo(unittest.TestCase):
     def setUp(self):
         self.addons = json.load(open(J("lib", "addons.json")))
 
+    def test_working_dot_stays_amber(self):
+        # GENE-25: the provider colours only its name under the task number, never the working dot.
+        self.assertIn("text_color(amber())", open(J("lib", "dot.js")).read())
+        self.assertNotIn("color: prov", open(J("mods", "tasks", "main.js")).read())
+        self.assertNotIn("'--work': own.color", open(J("web", "src", "ui.tsx")).read())
+        self.assertIn("Runs on ${prov.full}", open(J("mods", "tasks", "main.js")).read())
+        self.assertIn("provider.color", open(J("mods", "tasks", "main.js")).read())
+
     def test_worker_template_names_ask(self):
         self.assertIn("herdr-task ask", open(J("templates", "worker.md")).read())
 
