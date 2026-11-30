@@ -19,6 +19,7 @@ export const ACCEPT = {
   noChecks: "No GitHub checks here",
   noProof: "No proof artifact.",
   open: "Open",
+  fullScreen: "Full screen",
   opening: "Opening…",
   cancel: "Cancel",
   close: "Close",

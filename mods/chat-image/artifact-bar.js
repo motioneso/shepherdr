@@ -25,13 +25,14 @@ export function initArtifactBar(view, cx) {
   });
 }
 
-// The newest version: what the Artifacts list last read, else the record, else this one.
+// The newest version: what the Artifacts list last read, else the record, else this one; null if unknown.
 function latestOf(a, versions) {
   const base = a.base ?? a.mod;
   const t = (shared("artifacts.titles") ?? {})[base];
   const fromTitles = t ? Number(/· v(\d+)$/.exec(t)?.[1]) : NaN;
   const fromRecord = versions?.length ? versions[versions.length - 1].v : NaN;
-  return Math.max(...[fromTitles, fromRecord, a.latest ?? a.version, a.version].filter((n) => Number.isFinite(n)));
+  const nums = [fromTitles, fromRecord, a.latest ?? a.version, a.version].filter((n) => Number.isFinite(n));
+  return nums.length ? Math.max(...nums) : null;
 }
 
 function ago(ms) {
@@ -52,7 +53,8 @@ function step(view, a, v, cx) {
       const latest = latestOf(a, view.art.versions);
       if (shared(MARKUP)?.mod === a.mod) setShared(MARKUP, null);
       closeOverlay(props().overlay);
-      showViewer({ ...a, mod: out.mod, base: a.base ?? a.mod, version: v ?? latest, latest });
+      const nextVersion = v ?? latest;
+      showViewer({ ...a, mod: out.mod, base: a.base ?? a.mod, ...(Number.isFinite(nextVersion) ? { version: nextVersion } : {}), ...(Number.isFinite(latest) ? { latest } : {}) });
     } catch (e) {
       toast({ title: "That version didn't open", body: plainError(e), level: "error" });
       view.art.busy = false;
@@ -91,13 +93,13 @@ export function artifactBar(view, a, handle) {
   const title = (titles[a.base ?? a.mod] ?? a.title ?? "Artifact").split(" · ")[0];
   const vs = view.art?.versions ?? [];
   const latest = latestOf(a, vs);
-  const shown = a.version ?? latest;
-  const older = shown < latest;
+  const shown = Number.isFinite(a.version) ? a.version : latest;
+  const older = Number.isFinite(shown) && Number.isFinite(latest) && shown < latest;
   const kept = vs.map((x) => x.v);
-  const prev = kept.filter((v) => v < shown).pop() ?? null;
-  const next = kept.find((v) => v > shown) ?? null;
-  const me = vs.find((x) => x.v === shown);
-  const stepper = kept.length > 1 || older;
+  const prev = Number.isFinite(shown) ? kept.filter((v) => v < shown).pop() ?? null : null;
+  const next = Number.isFinite(shown) ? kept.find((v) => v > shown) ?? null : null;
+  const me = Number.isFinite(shown) ? vs.find((x) => x.v === shown) : null;
+  const stepper = Number.isFinite(shown) && Number.isFinite(latest) && (kept.length > 1 || older);
   const marking = shared(MARKUP)?.mod === a.mod && shared(MARKUP)?.where === "viewer";
   const busy = view.art?.busy;
   // In a modal (opened from a dialog) the bar sits on the modal's own surface, without "Open in
@@ -108,7 +110,7 @@ export function artifactBar(view, a, handle) {
       .child(svg("mods/artifacts/artifacts.svg").size(14).flex_none().text_color(t.muted))
       .child(div().min_w(0).truncate().font_medium().text_color(t.foreground).child(title))
       // One version only: which and when. Several: the stepper says it.
-      .when(busy || !stepper, (el) => el.child(div().flex_none().text_size(TEXT.label).text_color(t.muted)
+      .when(busy || (!stepper && Number.isFinite(shown)), (el) => el.child(div().flex_none().text_size(TEXT.label).text_color(t.muted)
         .child(busy ? "Opening…" : `v${shown}${me?.at ? ` · ${ago(me.at)}` : ""}`))))
     .when(stepper, (el) => el
       .child(iconBtn("v-prev", "mods/chat-image/chevron-left.svg", `v${prev}`, (cx) => step(view, a, prev, cx), t, !prev || busy))
@@ -123,7 +125,21 @@ export function artifactBar(view, a, handle) {
     .child(textBtn("markup", "mods/chat-image/markup.svg", marking ? "Done" : "Mark up", null,
       () => setShared(MARKUP, marking ? null : { mod: a.mod, where: "viewer", at: Date.now() }), marking, t))
     .child(rule(t))
-    .when(!a.modal && hasSidebarView(), (el) => el
+    .when(Boolean(a.modal || a.area), (el) => el
+      .child(textBtn("full-screen", "mods/chat-image/maximize.svg", "Full screen", "Full screen", () => {
+        if (marking) setShared(MARKUP, null);
+        closeOverlay(props()?.overlay);
+        showViewer({
+          ...a,
+          modal: false,
+          area: null,
+          fromAccept: Boolean(a.fromAccept || a.modal),
+          ...(Number.isFinite(shown) ? { version: shown } : {}),
+          ...(Number.isFinite(latest) ? { latest } : {}),
+        });
+      }, false, t))
+      .child(rule(t)))
+    .when(!a.modal && !a.fromAccept && hasSidebarView(), (el) => el
       .child(iconBtn("sidebar", "mods/chat-image/panel-right.svg", "Open in sidebar", () => {
         if (marking) setShared(MARKUP, null);
         const done = showInSidebar({ ...a, latest });

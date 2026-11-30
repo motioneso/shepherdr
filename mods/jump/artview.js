@@ -70,15 +70,15 @@ export function showViewer(artifact) {
   openOverlay({ kind: "popup", frame: "none", ...size, at, layout: viewerLayout(artifact) });
 }
 
-// Opens a: { id, title, version, latest?, machine, modal? }: its mod made in this app first (pulled
-// from its machine), that version when it's older than the latest. area: the chat pane to cover
-// (null: the whole window); modal: a fitting modal instead (from a dialog); show: what shows it
-// once pulled (default the viewer).
+// Opens a: { id, title, version, latest?, machine, modal?, fromAccept? }: its mod made in this app
+// first (pulled from its machine), that version when it's older than the latest. area: the chat pane
+// to cover (null: the whole window); modal: a fitting modal instead (from a dialog); fromAccept:
+// opened over the Accept card (hides Open in sidebar); show: what shows it once pulled (default the viewer).
 export function openViewer(a, area = null, show = showViewer) {
   const machine = a.machine ?? null;
   const older = a.latest && a.version && a.version < a.latest;
   return artifactCli(null, ["pull", a.id, ...(machine ? ["--from", machine] : []), ...(older ? ["--version", String(a.version)] : [])])
-    .then((out) => show({ mod: out.mod, base: baseMod(out.mod), id: a.id, title: a.title, version: a.version, latest: a.latest ?? a.version, machine, ...(area ? { area } : {}), ...(a.modal ? { modal: true } : {}) }))
+    .then((out) => show({ mod: out.mod, base: baseMod(out.mod), id: a.id, title: a.title, version: a.version, latest: a.latest ?? a.version, machine, ...(area ? { area } : {}), ...(a.modal ? { modal: true } : {}), ...(a.fromAccept ? { fromAccept: true } : {}) }))
     .catch((e) => { toast({ title: "Artifact didn't open", body: plainError(e), level: "error" }); });
 }
 

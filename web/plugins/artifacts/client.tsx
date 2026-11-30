@@ -4,6 +4,7 @@
 // Shown in the side panel, it fills a place's Artifacts list (or a task's Artifacts tab) beside the chat.
 import clsx from 'clsx'
 import { Recipe, UNREADABLE } from '@client/screens/Recipe.tsx'
+import { useAcceptOpen } from '@client/screens/Accept.tsx'
 import * as R from '@core/recipe.js'
 import * as M from '@core/markup.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -32,6 +33,7 @@ import { useMotion } from '@client/motion.ts'
 import { isDark, useDark } from '@client/theme.ts'
 import {
   BackIcon,
+  FitIcon,
   NextIcon,
   dimmed,
   FilterBox,
@@ -304,6 +306,9 @@ function PanelArtifact({ art, onBack }: { art: Artifact; onBack: () => void }) {
         <Ghost aria-pressed={marking} onClick={() => setMarking(!marking)} className="shrink-0 aria-pressed:bg-sel aria-pressed:text-fg">
           <MarkUpIcon /> {marking ? 'Done' : 'Mark up'}
         </Ghost>
+        <IconButton label="Full screen" title="Full screen" onClick={() => { setMarking(false); openArtifact(art.id, shown === art.v ? undefined : shown) }} className="rounded-full!">
+          <FitIcon className={ic} />
+        </IconButton>
       </div>
       <div className="relative min-h-0 flex-1">
         <div className="absolute inset-0">
@@ -555,6 +560,7 @@ function ArtifactCard({ msg, chat }: { msg: Message; chat: Chat; from: string })
 function Viewer() {
   const v = useUI((u) => u.viewer)
   const device = useUI((u) => u.device)
+  const acceptOpen = useAcceptOpen()
   const snap = useSnap()
   const art = v && snap?.artifacts?.find((a) => a.id === v.artifact)
   const [markup, setMarkup] = useState(false)
@@ -562,6 +568,17 @@ function Viewer() {
   const shown = art && v?.v && art.versions.some((x) => x.n === v.v) ? v.v : art?.v
   // another artifact, or another version: Mark up ends, as the window's viewer reopening on it
   useEffect(() => setMarkup(false), [v?.artifact, shown])
+  // Esc closes the full-screen viewer (after MarkupLayer gets first crack at it)
+  useEffect(() => {
+    if (!v) return
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+      e.preventDefault()
+      closeArtifact()
+    }
+    addEventListener('keydown', on)
+    return () => removeEventListener('keydown', on)
+  }, [Boolean(v)])
   if (!v) return null
   const phone = device === 'phone'
   if (!art || !shown)
@@ -588,8 +605,8 @@ function Viewer() {
           >
             <MarkUpIcon /><span className="phone:hidden">{markup ? 'Done' : 'Mark up'}</span>
           </IconButton>
-          {/* beside the chat, in the Artifacts panel */}
-          {phone ? null : (
+          {/* beside the chat, in the Artifacts panel (hidden over AcceptCard, which covers the sidebar) */}
+          {phone || acceptOpen ? null : (
             <IconButton label="Open in sidebar" onClick={() => showInPanel(art.id)} className="rounded-full!">
               <PanelIcon className={ic} />
             </IconButton>
