@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords, localAddress, lookupError } from "./chat-view.js";
+import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords, localAddress, lookupError, isOwnUserRow, pinnedPreview, buildUserRowIndex, pinnedUserRow, pinnedUserInBounds } from "./chat-view.js";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -165,4 +165,111 @@ describe("a chat whose agent can't be looked up", () => {
     expect(lookupError("t1", null, "warn\nhc: socket closed\n").body).toContain("hc says: hc: socket closed");
   });
 });
+
+describe("pinned user message bar (scrolled-up context)", () => {
+  test("recognises only the person's own messages, never agents or briefs", () => {
+    expect(isOwnUserRow({ kind: "user", id: "u1", text: "Fix the bug" })).toBe(true);
+    expect(isOwnUserRow({ kind: "pending", id: "p1", text: "Sending now" })).toBe(true);
+    expect(isOwnUserRow({ kind: "user", id: "u2", text: "", paths: ["/a.png"] })).toBe(true);
+    expect(isOwnUserRow({ kind: "user", id: "u3", text: "   " })).toBe(false);
+    expect(isOwnUserRow({ kind: "user", id: "u4", text: "From worker", from: "t12" })).toBe(false);
+    expect(isOwnUserRow({ kind: "brief", id: "b1", text: "Task brief" })).toBe(false);
+    expect(isOwnUserRow({ kind: "agent", id: "a1", text: "Working on it" })).toBe(false);
+    expect(isOwnUserRow({ kind: "tools", id: "t1" })).toBe(false);
+  });
+
+  test("formats a single-line preview with ellipsis on long or multi-line messages", () => {
+    expect(pinnedPreview({ text: "\n  First line\n\tsecond   line\nthird" })).toBe("First line second line third");
+    const huge = "word ".repeat(200);
+    const out = pinnedPreview({ text: huge }, 50);
+    expect(out.endsWith("…")).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(52);
+    expect(pinnedPreview({ text: "", paths: ["/a.png", "/b.png"] })).toBe("2 images");
+    expect(pinnedPreview({ text: "", files: [{ name: "spec.md" }] })).toBe("spec.md");
+  });
+
+  test("chooses the nearest own message above the view, updates on scroll, and hides when on screen or at bottom", () => {
+    const rows = [
+      { kind: "top", id: "top" },                        // 0
+      { kind: "brief", id: "b0", text: "Task brief" },   // 1
+      { kind: "gap", id: "g1" },                         // 2
+      { kind: "user", id: "u1", text: "First prompt\nwith details" }, // 3
+      { kind: "band", id: "ab:u1" },                     // 4
+      { kind: "gap", id: "g2" },                         // 5
+      { kind: "agent", id: "a1:0", text: "Reply 1 part A" }, // 6
+      { kind: "agent", id: "a1:1", text: "Reply 1 part B" }, // 7
+      { kind: "brief", id: "b1", text: "Message from Reviewer" }, // 8
+      { kind: "gap", id: "g3" },                         // 9
+      { kind: "day", id: "day:1", text: "Today" },       // 10
+      { kind: "replyref", id: "rr:u2", to: "Reply 1" },  // 11
+      { kind: "user", id: "u2", text: "Second prompt" }, // 12
+      { kind: "band", id: "ab:u2" },                     // 13
+      { kind: "gap", id: "g4" },                         // 14
+      { kind: "agent", id: "a2:0", text: "Reply 2 part A" }, // 15
+      { kind: "agent", id: "a2:1", text: "Reply 2 part B" }, // 16
+      { kind: "end", id: "end" },                        // 17
+    ];
+    const index = buildUserRowIndex(rows);
+    expect(index.map((e) => [e.index, e.id])).toEqual([[3, "u1"], [12, "u2"]]);
+
+    // Incremental build from reused prefix produces the exact same index.
+    const inc = buildUserRowIndex(rows, { prev: index.slice(0, 1), reuseBefore: 10 });
+    expect(inc).toEqual(index);
+
+    // At the bottom (pinned = true): always hidden.
+    expect(pinnedUserRow(index, rows, { start: 15, end: 18 }, { pinned: true })).toBe(null);
+
+    // At the top (no own message above view; brief at 1 is ignored): hidden.
+    expect(pinnedUserRow(index, rows, { start: 0, end: 6 }, { pinned: false })).toBe(null);
+    expect(pinnedUserRow(index, rows, { start: 2, end: 6 }, { pinned: false })).toBe(null);
+    expect(pinnedUserRow(index, rows, { start: 3, end: 8 }, { pinned: false })).toBe(null);
+
+    // Scrolled into Reply 1 (u1 is above the view): shows u1 collapsed to one line.
+    expect(pinnedUserRow(index, rows, { start: 6, end: 11 }, { pinned: false })).toEqual({
+      index: 3, id: "u1", text: "First prompt with details",
+    });
+    // Still inside Reply 1 (and brief from Reviewer at 8): still shows u1, never agent or Reviewer.
+    expect(pinnedUserRow(index, rows, { start: 8, end: 14 }, { pinned: false })).toEqual({
+      index: 3, id: "u1", text: "First prompt with details",
+    });
+
+    // At the gap/day/replyref immediately leading into u2, or on u2 itself: hidden (u2 is on screen).
+    expect(pinnedUserRow(index, rows, { start: 9, end: 16 }, { pinned: false })).toBe(null);
+    expect(pinnedUserRow(index, rows, { start: 10, end: 16 }, { pinned: false })).toBe(null);
+    expect(pinnedUserRow(index, rows, { start: 11, end: 16 }, { pinned: false })).toBe(null);
+    expect(pinnedUserRow(index, rows, { start: 12, end: 16 }, { pinned: false })).toBe(null);
+
+    // Scrolled past u2 into Reply 2: switches to u2.
+    expect(pinnedUserRow(index, rows, { start: 15, end: 17 }, { pinned: false })).toEqual({
+      index: 12, id: "u2", text: "Second prompt",
+    });
+  });
+
+  test("DOM bounds lookup binary-searches in O(log M) and hides at bottom or when next message is at top", () => {
+    const items = Array.from({ length: 2000 }, (_, i) => ({
+      id: `u-${i}`,
+      text: `Prompt ${i}`,
+      top: i * 400,
+      bottom: i * 400 + 40,
+    }));
+    let reads = 0;
+    const measure = (i) => { reads++; return items[i]; };
+
+    // At bottom (pinned): 0 reads, hidden.
+    expect(pinnedUserInBounds(items.length, measure, 500_000, { pinned: true })).toBe(null);
+    expect(reads).toBe(0);
+
+    // Scrolled mid-way into reply after u-1234 (topEdge = 1234*400 + 200 = 493800).
+    reads = 0;
+    const hit = pinnedUserInBounds(items.length, measure, 1234 * 400 + 200, { pinned: false });
+    expect(hit).toEqual({ id: "u-1234", text: "Prompt 1234" });
+    expect(reads).toBeLessThanOrEqual(15);
+
+    // When u-1235 is already at the top of the viewport (within leadIn): hidden.
+    expect(pinnedUserInBounds(items.length, measure, 1235 * 400 - 10, { pinned: false })).toBe(null);
+    // When u-0 is on screen: hidden.
+    expect(pinnedUserInBounds(items.length, measure, 0, { pinned: false })).toBe(null);
+  });
+});
+
 
