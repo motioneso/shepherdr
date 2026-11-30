@@ -311,7 +311,7 @@ function spaceOptions(snap: Snapshot): SpaceOption[] {
     const m = multi ? machineName(snap.machines, p.machine) : ''
     out.push({ key: p.id, label: m ? `${p.name} · ${m}` : p.name, shortName: p.name, count: counts.get(p.id) ?? 0 })
   }
-  for (const t of active) {
+  for (const t of snap.tasks) {
     const k = taskSpaceKey(snap, t)
     if (seen.has(k)) continue
     seen.add(k)
@@ -322,12 +322,19 @@ function spaceOptions(snap: Snapshot): SpaceOption[] {
   return out
 }
 
-/** Whether an automation belongs to the currently scoped spaces/lists. */
-function autoInScope(snap: Snapshot, chips: string[], a: Automation) {
+/** Whether an automation (under spaceKey in snap.automations) belongs to the currently scoped spaces/lists. */
+function autoInScope(snap: Snapshot, chips: string[], spaceKey: string, a: Automation) {
   if (!chips.length) return true
   const on = a.machine || snap.host
-  const p = snap.places.find((x) => x.machine === on && x.name === a.listName)
-  return inList(snap, chips, p?.id ?? '', `list:${on}|${a.listName}`)
+  const p = snap.places.find((x) => x.id === spaceKey) ?? snap.places.find((x) => x.machine === on && x.name === a.listName)
+  return inList(snap, chips, p?.id ?? spaceKey, `list:${on}|${a.listName}`)
+}
+
+/** Flatten snap.automations entries with their space key. */
+function scopedAutos(snap: Snapshot, chips: string[]): Automation[] {
+  return Object.entries(snap.automations ?? {}).flatMap(([spaceKey, list]) =>
+    list.filter((a) => autoInScope(snap, chips, spaceKey, a)),
+  )
 }
 
 /** what needs you that is no task's: an agent asking (a Coordinator's question, a secret, its turn waiting), or an
@@ -350,8 +357,8 @@ function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
       return { id: n.id, chat: n.chat, who: 'Coordinator', why, where: where(p?.machine, p?.name) }
     })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
-  const autos = Object.values(snap.automations ?? {}).flat()
-    .filter((a) => a.error && autoInScope(snap, chips, a))
+  const autos = scopedAutos(snap, chips)
+    .filter((a) => a.error)
     .map((a) => ({ id: `auto:${a.machine ?? ''}:${a.listName}:${a.name}`, who: a.name, why: a.failed === 'fire' ? "Didn't run" : "Didn't start its task", where: where(a.machine, a.listName), auto: a }))
   return [...asks, ...autos]
 }
@@ -504,8 +511,8 @@ function StatusFilterRow({ counts, filter, statusOn, spacePicker }: { counts: Re
 /** a task the search finds, as the window's (mods/tasks found()): by its id, title, status line or pull request's
  *  number, or where it is: its space or list, and machine */
 function found(snap: Snapshot, t: Task, q: string) {
-  const p = placeOf(snap, t.place)
-  return matches(q, refOf(t.id), t.name, t.sub, t.report?.msg, t.pr && `#${t.pr.number}`, t.listName, p.name, machineName(snap.machines, t.on))
+  const p = t.place ? snap.places.find((x) => x.id === t.place) : undefined
+  return matches(q, refOf(t.id), t.name, t.sub, t.report?.msg, t.pr && `#${t.pr.number}`, t.listName, p?.name, machineName(snap.machines, t.on))
 }
 
 /** what an automation's row says of where it is, as far as the grouping doesn't say it (the window's names) */
@@ -571,8 +578,8 @@ function TaskListBody(_: { placeId: string }) {
   // what the search field holds: only what matches it shows, in its group (the window's matches())
   const asks = agentNeeds(snap, view.chips).filter((n) => !q || matches(q, n.who, n.why, n.where))
   const live = tasksIn(snap, view).filter((t) => !q || found(snap, t, q))
-  const autos = Object.values(snap.automations ?? {}).flat()
-    .filter((a) => autoInScope(snap, view.chips, a) && (!q || matches(q, a.name, a.listName, a.machine ? machineName(snap.machines, a.machine) : undefined)))
+  const autos = scopedAutos(snap, view.chips)
+    .filter((a) => !q || matches(q, a.name, a.listName, a.machine ? machineName(snap.machines, a.machine) : undefined))
   // the chips' counts: what each status holds now, as far as the search lets it (Needs you: its tasks and what else
   // needs you)
   const counts: Record<string, number> = { needs: live.filter((t) => t.status === 'need').length + asks.length, automations: autos.length }
@@ -885,7 +892,7 @@ function ArchivedList({ list: view }: { list: ListView }) {
 /** more than one machine has tasks or automations in scope: only then can the list go by machine (the window's `multi`) */
 function multiMachine(snap: Snapshot, view?: Pick<ListView, 'chips'>) {
   const ts = view ? tasksIn(snap, view) : snap.tasks
-  const autos = Object.values(snap.automations ?? {}).flat().filter((a) => !view || autoInScope(snap, view.chips, a))
+  const autos = view ? scopedAutos(snap, view.chips) : Object.values(snap.automations ?? {}).flat()
   return new Set([...ts.map((t) => t.on), ...autos.map((a) => a.machine || snap.host)]).size > 1
 }
 

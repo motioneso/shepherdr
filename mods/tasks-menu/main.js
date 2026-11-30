@@ -25,6 +25,7 @@ import { taskMenu } from "./core/menus.js";
 // Shepherdr's GROUP_WORDS. "folder" was Space's old key.
 const GROUPS = [{ key: "status", label: "Status" }, { key: "space", label: "Space" },
   { key: "machine", label: "Machine" }, { key: "machine-space", label: "Machine › Space" }];
+let spaceReqSeq = 0;
 
 // The menu's sections, each a title (or none), its items, which is checked and what a pick does.
 function sections(selectedSpaces = null) {
@@ -50,12 +51,12 @@ function sections(selectedSpaces = null) {
       pick: (key) => {
         if (key === "__all__") {
           picked.clear();
-          setShared("tasks.spacereq", { key: null, at: Date.now() });
+          setShared("tasks.spacereq", { selected: [], at: Date.now(), seq: ++spaceReqSeq });
           return true; // close menu
         }
         if (picked.has(key)) picked.delete(key);
         else picked.add(key);
-        setShared("tasks.spacereq", { key, at: Date.now() });
+        setShared("tasks.spacereq", { selected: [...picked], at: Date.now(), seq: ++spaceReqSeq });
         return false; // keep open for multi-select
       },
     }];

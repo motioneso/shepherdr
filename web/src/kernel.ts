@@ -1317,7 +1317,10 @@ export function listChips(ui: UI, snap: Snapshot): string[] {
 }
 
 export function listOf(snap: Snapshot, chips: string[]): Omit<ListView, 'search'> {
-  const machines = new Set(snap.places.filter((p) => inList(snap, chips, p.id)).map((p) => p.machine))
+  const machines = new Set([
+    ...snap.places.filter((p) => inList(snap, chips, p.id)).map((p) => p.machine),
+    ...tasksIn(snap, { chips }).map((t) => t.on),
+  ])
   const level = machines.size > 1 || (!chips.length && manyMachines(snap)) ? 0 : chips.length === 1 && !machineChip(chips[0]) ? 2 : 1
   return { key: chips.length ? [...chips].sort().join('+') : '*', chips, level }
 }

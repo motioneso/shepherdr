@@ -16,7 +16,11 @@ export function where() {
   const w = shared("tasks.thread.where");
   const th = shared("tasks.thread");
   if (!w || !th || w.terminal !== th.terminal) return null;
-  if (th.task && w.ref && w.ref !== th.task) return null;
+  if (th.key) {
+    if ((w.machine ?? null) !== (th.key.machine ?? null) || w.slug !== th.key.slug || w.id !== th.key.id) return null;
+  } else if (th.task && w.ref && w.ref !== th.task) {
+    return null;
+  }
   return w;
 }
 

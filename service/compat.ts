@@ -127,19 +127,27 @@ export async function activity(reader: any, id: string): Promise<ActivityAnswer>
  *  here), and whether the web can draw it (a recipe) or only the window (an older GPUI one). */
 /** herdr-task's automations as each space's (by its folder): the window's row words, its name, Paused or Didn't
  *  start, and when it runs next */
-function automationsBySpace(list: any[], spaces: Space[], spaceName: (s: Space) => string = (s) => s.name) {
+function automationsBySpace(
+  list: any[],
+  spaces: Space[],
+  spaceName: (s: Space) => string = (s) => s.name,
+  extraFolders: Record<string, string[]> = EXTRA_FOLDERS,
+  rowIds: Map<string, string> = new Map(),
+) {
   const out: Record<string, any[]> = {};
   for (const a of list) {
     // a list no space works in: under its folder's own key, named by its list (as the window's row)
-    const s = spaces.find((x) => (x.machine ?? null) === (a.machine ?? null) && x.folder === a.folder);
+    const s = spaces.find((x) => (x.machine ?? null) === (a.machine ?? null)
+      && (x.folder === a.folder || (Array.isArray(extraFolders?.[x.name]) && extraFolders[x.name].includes(a.folder))));
     const next = !a.last_error && !a.paused && a.next_run ? [new Date(a.next_run).toLocaleString("en", { weekday: "short", hour: "numeric", minute: "2-digit" })] : [];
     // as the window's automation row (mods/tasks autoRow): its name, why it won't run as planned, when it runs next,
     // its last task (a tap opens it), where it is
     const ref = typeof a.last_task === "string" ? a.last_task : null;
+    const resolvedTask = ref ? (rowIds.get(`${a.machine ?? ""}:${a.folder}:${ref}`) ?? (a.machine ? `${a.machine}:${ref}` : ref)) : null;
     (out[s?.id ?? `${a.machine ?? ""}:${a.folder}`] ??= []).push({ name: a.title ?? a.id, when: a.last_error ? "Didn't start" : a.paused ? "Paused" : a.when ?? "", what: a.title ?? "", on: !a.paused, next,
       ...(a.last_error ? { error: String(a.last_error.message ?? ""), failed: a.last_error.kind === "fire" ? "fire" : "start" } : {}),
       ...(!a.last_error && !a.paused && a.next_run ? { nextAt: a.next_run } : {}),
-      ...(ref ? { task: a.machine ? `${a.machine}:${ref}` : ref } : {}),
+      ...(resolvedTask ? { task: resolvedTask } : {}),
       listName: s ? spaceName(s) : a.list ?? a.folder, machine: a.machine ?? null });
   }
   return out;
@@ -202,7 +210,7 @@ export class Compat {
 
   /** The tasks a chat's messages can mention (#HAT-1): its folder's, on its machine, as the window's chat has them. */
   tasksFor(chatKey: string) {
-    const t = chatKey.endsWith("/worker") ? this.rows.find((r) => taskId(r) === chatKey.slice(0, -7)) : null;
+    const t = chatKey.endsWith("/worker") ? this.taskOf(chatKey.slice(0, -7)) : null;
     const s = !t ? this.spaceList.find((x) => placeKey(x.id) === chatKey) : null;
     const machine = t ? t.machine ?? null : s?.machine ?? null, folder = t ? t.folder : s?.folder;
     return this.rows.filter((r) => (r.machine ?? null) === machine && r.folder === folder)
@@ -451,7 +459,7 @@ export class Compat {
 
     this.chats = chats;
     this.last = {
-      terminalTransport: "core", name: "Shepherdr", host, user: input.user, places, machines, tasks, automations: automationsBySpace(input.automations ?? [], spaces, (s) => places.find((p) => p.id === s.id)?.name ?? s.name), asks: {}, needs, settings: [...(input.settings ?? []), ...notify],
+      terminalTransport: "core", name: "Shepherdr", host, user: input.user, places, machines, tasks, automations: automationsBySpace(input.automations ?? [], spaces, (s) => places.find((p) => p.id === s.id)?.name ?? s.name, extraFolders, (this as any).rowIds), asks: {}, needs, settings: [...(input.settings ?? []), ...notify],
       artifacts: (input.artifacts ?? []).map((a) => artifactOf(a, spaces, (addr) => { const k = kindOfTerm((this as any).terminalsOf?.(addr)); return k ? CLI_NAMES[k] ?? k : null; })),
       sections, last, read, off: input.offPlugins ?? [],
       // the Window page's look switches (shared keys the window reads too): the web follows the same ones
@@ -615,7 +623,8 @@ export class Compat {
     // a Coordinator's chat: its tasks' workers' asks on their own cards, headed by their task (one per task, its oldest),
     // their secrets, their start screens, and how each closed
     if (space) for (const r of spaceRows.filter((r) => r.worker)) {
-      const by = { ref: r.ref, title: r.title, chat: `${taskId(r)}/worker` };
+      const id = (this as any).rowIds?.get(`${r.machine ?? ""}:${r.folder}:${r.ref}`) ?? taskId(r);
+      const by = { ref: r.ref, title: r.title, chat: `${id}/worker` };
       const a = (this.asks?.of(r.worker) ?? []).sort((p: any, q: any) => p.at - q.at)[0];
       if (a) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: { ...this.question(a, key), by } as any });
       else for (const s of (this.secrets?.asks() ?? []).filter((x) => x.address === r.worker)) messages.push({ id: `secret:${s.address}:${s.name}`, who: "agent", at: Date.now(), secret: { ...this.secretAsk(s), by } } as Message);

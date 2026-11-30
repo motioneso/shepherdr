@@ -93,7 +93,8 @@ export default class Tasks extends View {
     // In All mode, optional subset of space keys ("<machine>:<folder>") picked in the Spaces filter menu.
     this.spaceFilter = saved("spaceFilter");
     this.filterAt = shared("tasks.filterreq")?.at ?? 0;
-    this.spaceAt = shared("tasks.spacereq")?.at ?? 0;
+    const sp0 = shared("tasks.spacereq");
+    this.spaceAt = sp0?.at ? `${sp0.at}:${sp0.seq ?? 0}` : "";
     this.searchAt = shared("tasks.searchreq")?.at ?? 0;
     if (shared("tasks.menuopen")) setShared("tasks.menuopen", null); // left over if the app quit with More open
     if (shared("tasks.spacemenuopen")) setShared("tasks.spacemenuopen", null); // left over if the app quit with Spaces open
@@ -262,11 +263,14 @@ export default class Tasks extends View {
     const fq = shared("tasks.filterreq");
     if (fq?.at && fq.at !== this.filterAt) { this.filterAt = fq.at; this.pickFilter(fq.key); }
     // A pick from the filter row's Spaces picker (mods/tasks-menu, All mode).
+    // Authoritative full selection set with monotonic seq so rapid picks never desync.
     const spq = shared("tasks.spacereq");
-    if (spq?.at && spq.at !== this.spaceAt) {
-      this.spaceAt = spq.at;
-      if (spq.key === null) this.clearSpaceFilter();
-      else this.toggleSpaceFilter(spq.key);
+    const spStamp = spq?.at ? `${spq.at}:${spq.seq ?? 0}` : "";
+    if (spStamp && spStamp !== this.spaceAt) {
+      this.spaceAt = spStamp;
+      if (Array.isArray(spq.selected)) this.setSpaceFilter(spq.selected);
+      else if (spq.key === null) this.clearSpaceFilter();
+      else if (spq.key) this.toggleSpaceFilter(spq.key);
     }
     // Ctrl+K's jump (mods/jump) to a task with no chat to open: the list, searched for it, all statuses.
     const sq = shared("tasks.searchreq");
@@ -315,17 +319,8 @@ export default class Tasks extends View {
     // A layout with an Inbox panel (mods/inbox) shows these there, so Needs you stays empty.
     const needInScope = (x) => {
       if (this.allSpaces && !activeSpaceKeys.length) return true;
-      const m = x.machine ?? machineOf(x.terminal);
-      if (x.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: m, folder: x.folder })) : inThisSpace(x.folder, m);
-      if (x.terminal) {
-        const key = terminals().find((k) => k.address === x.terminal)?.labels?.["herdr.task"];
-        const slug = String(key ?? "").split("#")[0];
-        const l = slug ? this.listOf(slug, m) : null;
-        if (l) return scopedKeys.has(listKey(l));
-        const ag = agents().find((a) => a.address === x.terminal);
-        const sp = ag?.space ? spaces().find((s) => s.id === ag.space) : null;
-        if (sp?.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: sp.machine ?? null, folder: sp.folder })) : inThisSpace(sp.folder, sp.machine ?? null);
-      }
+      const w = this.needWhere(x);
+      if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(w.folder, w.machine);
       return !this.allSpaces ? false : !activeSpaceKeys.length;
     };
     let inbox = JSON.stringify(layout() ?? {}).includes('"mod":"inbox"') ? [] : needs().filter(needInScope);
@@ -606,6 +601,11 @@ export default class Tasks extends View {
     try { localStorage.setItem("allSpaces", this.allSpaces ? "1" : "0"); } catch {}
   }
 
+  setSpaceFilter(keys) {
+    this.spaceFilter = new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === "string") : []);
+    try { localStorage.setItem("spaceFilter", JSON.stringify([...this.spaceFilter])); } catch {}
+  }
+
   toggleSpaceFilter(key) {
     if (this.spaceFilter.has(key)) this.spaceFilter.delete(key);
     else this.spaceFilter.add(key);
@@ -615,6 +615,39 @@ export default class Tasks extends View {
   clearSpaceFilter() {
     this.spaceFilter.clear();
     try { localStorage.setItem("spaceFilter", "[]"); } catch {}
+  }
+
+  // Resolve a Needs-you item's { machine, folder, name } from its folder, its terminal's task or
+  // space labels (covering pane-less task workers and parked Coordinators), or agents().
+  needWhere(x) {
+    const m = x.machine ?? (x.terminal ? machineOf(x.terminal) : null);
+    if (x.folder) {
+      const list = this.lists.find((l) => (l.machine ?? null) === m && l.folder === x.folder);
+      const sp = spaces().find((s) => (s.machine ?? null) === m && s.folder === x.folder);
+      const fallback = String(x.folder).split("/").filter(Boolean).pop() ?? null;
+      return { machine: m, folder: x.folder, name: x.name ?? (list ? placeName(list) : sp?.name ?? fallback) };
+    }
+    if (x.terminal) {
+      const k = terminals().find((t) => t.address === x.terminal);
+      const labels = k?.labels ?? {};
+      const taskLabel = labels["herdr.task"];
+      if (taskLabel) {
+        const slug = String(taskLabel).split("#")[0];
+        const list = slug ? this.listOf(slug, m) : null;
+        if (list) return { machine: m, folder: list.folder, name: placeName(list) };
+      }
+      const sid = labels["herdr.coordinator.space"] ?? labels["herdr.space"] ?? labels["herdr.task.space"];
+      if (sid) {
+        const full = m && !String(sid).includes("/") ? `${m}/${sid}` : String(sid);
+        const sp = spaces().find((s) => s.id === full || s.id === sid);
+        if (sp) return { machine: sp.machine ?? m, folder: sp.folder ?? null, name: sp.name };
+      }
+      const ag = agents().find((a) => a.address === x.terminal);
+      const sp = ag?.space ? spaces().find((s) => s.id === ag.space) : null;
+      if (sp) return { machine: sp.machine ?? m, folder: sp.folder ?? null, name: sp.name };
+      if (ag?.space_name) return { machine: m, folder: null, name: ag.space_name };
+    }
+    return { machine: m, folder: null, name: x.name ?? null };
   }
 
   // A row's second line (row()): Needs you and Merging, why; Working, what its agent says it's
@@ -643,9 +676,9 @@ export default class Tasks extends View {
   needFound(x, q) {
     const ref = x.ref ?? (x.terminal ? this.taskRef(x.terminal) : null);
     const title = x.title ?? (x.terminal ? this.taskTitle(x.terminal) ?? agentName(x.terminal) : null);
-    const space = x.terminal ? agents().find((a) => a.address === x.terminal)?.space_name : null;
+    const w = this.needWhere(x);
     return matches(q, ref, title, reasonOf(x), x.kind === "ask" ? this.asks.get(x.id)?.reason : null,
-      x.name, space, machineName(x.machine ?? machineOf(x.terminal)));
+      x.name, w.name, machineName(w.machine));
   }
 
   // The search field, as Shepherdr's FilterBox: a magnifier, the box, and at its end F (its key)
@@ -847,8 +880,9 @@ export default class Tasks extends View {
   // A "Needs you" item: which task (or agent) on its first line, and on the second why, in at
   // most 40 characters (inbox.js reasonOf: a standard reason or its own question, cut to fit).
   needRow(x, t) {
-    // Where it is: a task's folder, an agent's space (and its machine, when not this computer).
-    const at = this.whereOf(x.machine ?? machineOf(x.terminal), x.name ?? (x.terminal ? agents().find((a) => a.address === x.terminal)?.space_name : null), true);
+    // Where it is: its task list, space or folder (and its machine, when not this computer).
+    const w = this.needWhere(x);
+    const at = this.whereOf(w.machine, w.name, true);
     const v = (glyph, title, go, why, ref = x.ref, sub = reasonOf(x)) => this.line(`need-${x.key}`, { glyph, ref, title, go, why, where: at, sub }, t);
     // An agent's item: its task's title when it works on one, else its name.
     const who = (address) => this.taskTitle(address) ?? agentName(address);

@@ -463,7 +463,7 @@ function TaskPage({ task, middle, pane }: { task: Task; middle?: boolean; pane?:
   const phone = useUI((u) => u.device === 'phone')
   const desktop = useUI((u) => u.device === 'desktop')
   const keyboard = useUI((u) => u.keyboard)
-  const coordinator = placeOf(snap, task.place).name
+  const coordinator = task.listName || (task.place ? snap.places.find((x) => x.id === task.place)?.name : undefined) || ''
   const accepting = useAccepting(task.id) || !!task.accepting
   // as 3.0's task header (mods/chat/panel.js barRow): where it merges, Pin / Unpin (not an archived task's), and Accept
   // once it is Ready ("Accepting…" while its accept runs); then its tabs (TaskTabs)
@@ -529,7 +529,7 @@ function TaskPage({ task, middle, pane }: { task: Task; middle?: boolean; pane?:
         <Head conversation>
           {pane ? null : <><MenuButton /><PlacesToggle when="closed" /></>}
           <Dot s={task.status} p={task.report?.progress} halo />
-          <Who name={task.name} kind={task.report ? <span className="flex min-w-0 gap-1">{task.id} ·<ReportLine w={task.report} head /></span> : `${task.id} · ${coordinator}`} />
+          <Who name={task.name} kind={task.report ? <span className="flex min-w-0 gap-1">{ref} ·<ReportLine w={task.report} head /></span> : `${ref} · ${coordinator}`} />
           <div className="flex shrink-0 items-center gap-1">
             {tools}
             <PaneButtons i={pane} />

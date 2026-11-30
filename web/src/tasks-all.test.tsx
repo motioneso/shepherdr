@@ -358,3 +358,26 @@ test('acting on another space task (colliding GENE-1) accepts and opens proof fo
   expect(acceptCall).toEqual({ type: 'accept', task: BETA_READY_ID })
   expect(actionCalls.some((c) => c.task === ALPHA_READY_ID)).toBe(false)
 })
+
+test('groupTasks and listOf keep orphan tasks on another machine under that machine', async () => {
+  const { groupTasks } = await import('./groups.ts')
+  const multiSnap: any = {
+    ...SNAP,
+    machines: [
+      { id: 'm:server', machine: 'server', name: 'This computer', ownName: 'This computer', here: true, status: 'idle' },
+      { id: 'm:laptop', machine: 'laptop', name: 'Laptop', ownName: 'Laptop', here: false, status: 'idle' },
+    ],
+    tasks: [
+      ...SNAP.tasks,
+      { id: 'laptop:ORPH-1', name: 'Laptop orphan task', status: 'todo', place: '', listName: 'notes', age: '5m', state: 'todo', on: 'laptop', created: '' },
+    ],
+  }
+  const byMachine = groupTasks(multiSnap.places, multiSnap.machines, multiSnap.tasks, 'machine', 0)
+  const laptopGroup = byMachine.find((g) => g.label === 'Laptop')
+  expect(laptopGroup).toBeTruthy()
+  expect(laptopGroup!.tasks.map((t) => t.name)).toEqual(['Laptop orphan task'])
+
+  // Even when only one machine has spaces, an orphan task on a second machine keeps level 0 (multi-machine)
+  const view = kernel.listOf(multiSnap, ['sp-alpha', 'list:laptop|notes'])
+  expect(view.level).toBe(0)
+})
