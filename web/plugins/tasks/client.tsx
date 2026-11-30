@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // Tasks, as Shepherdr 3's Tasks panel (mods/tasks): every task on every machine, Pinned first, then Needs you
 // (tasks and what any agent asks), then by the header's Group by (Status, Space, Machine, Machine › Space; kept on this
 // device). A filter row picks one status (All statuses, Needs you, Working, Ready, the rest under More). Each heading
