@@ -6,13 +6,12 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, v_virtual_list } from "gpui-base";
 import { exec, readTextFile, watchFolder, theme, settings } from "herdr";
 import { where, shown, CHANGES } from "./taskwhere.js";
-import { green, amber, red, RADIUS, TEXT } from "./ui.js";
+import { statusColors, RADIUS, TEXT } from "./ui.js";
 // The fork point and the changed files, as the web app's Diff reads them (core/worktree.js).
 import { READ, against, changedFiles } from "./core/worktree.js";
 
-// A file's change as a colored dot, its word on hover: added green, changed amber, deleted red
-// (a merge conflict red too).
-const KIND = { A: ["Added", green], M: ["Changed", amber], D: ["Deleted", red], U: ["Conflict", red] };
+const FILES_SHOWN = 50; // initial cap on changed file rows before "Show more"
+const PAGE_STEP = 50;   // non-persisted incremental rows per "Show more" click
 
 function location() {
   const w = where();
@@ -37,7 +36,7 @@ function diffRows(lines) {
 
 export default class Changes extends View {
   init(_props, cx) {
-    this.files = []; this.rows = []; this.diffWidth = 0;
+    this.files = []; this.rows = []; this.diffWidth = 0; this.filesLimit = null;
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
   }
@@ -61,7 +60,7 @@ export default class Changes extends View {
     this.stale = false;
     const loc = location(), { cwd, on } = loc, context = key();
     if (context !== this.context) {
-      this.context = context; this.root = null; this.files = []; this.open = null; this.vs = null;
+      this.context = context; this.root = null; this.files = []; this.open = null; this.vs = null; this.filesLimit = null;
       this.setLines([]); this.error = null; this.note = null; this.watched = null; this.closed = false; this.limited = false;
     }
     if (!cwd) return;
@@ -152,8 +151,15 @@ export default class Changes extends View {
 
   render(cx) {
     if ((this.stale || key() !== this.context) && shown(CHANGES)) this.refresh(cx);
-    const t = theme(), add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
+    const t = theme(), sc = statusColors();
+    const kindInfo = { A: ["Added", sc.green], M: ["Changed", sc.amber], D: ["Deleted", sc.red], U: ["Conflict", sc.red] };
+    let add = 0, del = 0;
+    for (const f of this.files) { add += f.add; del += f.del; }
     const n = this.files.length;
+    const cap = this.filesLimit ?? FILES_SHOWN;
+    const cut = n > cap ? n - cap : 0;
+    const visible = cut ? this.files.slice(0, cap) : this.files;
+    const expanded = cap > FILES_SHOWN;
     // The header above says Changes: this bar sums them up and says against what.
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
       .child(h_flex().h(34).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border).text_size(TEXT.label)
@@ -164,15 +170,20 @@ export default class Changes extends View {
         .when(Boolean(this.vs), (e) => e.child(h_flex().id("changes-vs").min_w(0).gap(4).items_center().text_color(t.dim)
           .child(svg("mods/workspace-chrome/git-compare.svg").size(12).flex_none())
           .child(div().min_w(0).truncate().child(this.vs.label ? `Against ${this.vs.label}` : "Uncommitted")))))
-      .child(v_flex().id("changes-list").flex_none().h(Math.min(200, Math.max(44, n * 28 + 12))).overflow_y_scrollbar().p(6).border_b(1).border_color(t.border).children(this.files.map((f) => {
+      .child(v_flex().id("changes-list").flex_none().h(Math.min(200, Math.max(44, (visible.length + (cut > 0 || expanded ? 1 : 0)) * 28 + 12))).overflow_y_scrollbar().p(6).border_b(1).border_color(t.border).children(visible.map((f) => {
         const parts = f.path.split("/"), name = parts.pop();
-        const [word, color] = KIND[f.status] ?? KIND.M;
+        const [word, color] = kindInfo[f.status] ?? kindInfo.M;
         return h_flex().id(`change-${f.path}`).h(28).flex_none().px(8).gap(8).items_center().rounded(RADIUS.card).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
           .child(h_flex().id(`change-kind-${f.path}`).w(14).h(28).flex_none().items_center().justify_center().tooltip(word)
-            .child(div().size(8).rounded(4).bg(color())))
+            .child(div().size(8).rounded(4).bg(color)))
           .child(h_flex().flex_1().min_w(0).child(div().text_color(t.dim).truncate().child(parts.length ? parts.join("/") + "/" : "")).child(div().max_w(260).min_w(0).truncate().child(name)))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
-      })).when(!n, (e) => e.child(div().p(8).text_color(t.dim).child(this.empty()))))
+      }))
+        .when(cut > 0 || expanded, (el) => el.child(h_flex().id("changes-more").h(28).pl(30).pr(8).items_center().rounded(RADIUS.card).cursor_pointer()
+          .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.filesLimit = cut > 0 ? cap + PAGE_STEP : null; cx.notify(); })
+          .child(cut > 0 ? (cut > PAGE_STEP ? `Show ${PAGE_STEP} more (${cut} left)` : `Show ${cut} more`) : "Show less")))
+        .when(!n, (e) => e.child(div().p(8).text_color(t.dim).child(this.empty()))))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()

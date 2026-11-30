@@ -26,6 +26,10 @@ export const amber = () => (dark() ? "#f5b544" : "#e2a336");
 // Text on a red, green or amber fill: white on light's deep fills, black on dark's bright ones
 // (Shepherdr's AttentionBadge).
 export const onStatus = () => (dark() ? "#000000" : "#ffffff");
+export function statusColors() {
+  const d = dark();
+  return { dark: d, red: d ? "#ff6369" : "#e5484d", green: d ? "#3dd68c" : "#30a46c", amber: d ? "#f5b544" : "#e2a336", onStatus: d ? "#000000" : "#ffffff" };
+}
 
 // Hover and pointer --------------------------------------------------------
 // Only what a click does something on gets the pointer and a hover; everything else gets
@@ -177,15 +181,18 @@ export function dialogFooter({ onCancel, primary, cancelLabel = "Cancel", note =
 // row never jumps when the badge changes kind; each count stops at 9+. 11px digits are an even
 // number of pixels tall, so they centre; a lone "1" is narrow with its flag on the left, so it
 // moves right a pixel to look centred.
-export function countBadge(need, ready, line) {
+export function countBadge(need, ready, line, isDark = dark()) {
+  const r = isDark ? "#ff6369" : "#e5484d";
+  const g = isDark ? "#3dd68c" : "#30a46c";
+  const fg = isDark ? "#000000" : "#ffffff";
   const num = (n) => div().line_height("16px").when(n === 1, (el) => el.ml(1)).child(n > 9 ? "9+" : String(n));
   const part = (n, bg) => div().h(16).flex().items_center().justify_center().bg(bg).child(num(n));
-  const badge = h_flex().h(16).flex_none().text_color(onStatus()).text_size(TEXT.id).font_semibold();
+  const badge = h_flex().h(16).flex_none().text_color(fg).text_size(TEXT.id).font_semibold();
   if (need > 0 && ready > 0)
-    return badge.child(part(need, red()).w(need > 9 ? 19 : 15).rounded_l(8)).child(div().w(1).h(16).bg(line))
-      .child(part(ready, green()).w(ready > 9 ? 19 : 15).rounded_r(8));
+    return badge.child(part(need, r).w(need > 9 ? 19 : 15).rounded_l(8)).child(div().w(1).h(16).bg(line))
+      .child(part(ready, g).w(ready > 9 ? 19 : 15).rounded_r(8));
   const n = need || ready;
-  return badge.child(part(n, need ? red() : green()).min_w(16).px(n > 9 ? 4 : 0).rounded(8));
+  return badge.child(part(n, need ? r : g).min_w(16).px(n > 9 ? 4 : 0).rounded(8));
 }
 
 // Settings ---------------------------------------------------------------------------------

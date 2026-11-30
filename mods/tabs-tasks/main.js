@@ -1,18 +1,18 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, readTextFile, appHome, home, spaces as hostSpaces, exec } from "herdr";
+import { run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, readTextFile, appHome, home, spaces as hostSpaces, exec } from "herdr";
 import { spacesWithChats as spaces, sweep } from "./parked.js";
-import { agentIn, isCoordinatorTab, closeTab, watchNewSpaces, newSpace, openCoordinator, renameTab, renameSpace } from "./coordinator.js";
+import { agentIn, isCoordinatorTab, coordinatorTabIds, closeTab, watchNewSpaces, newSpace, openCoordinator, renameTab, renameSpace } from "./coordinator.js";
 import { startTick, tickOnChange } from "./tick.js";
-import { startInbox, count as inboxCount, countsByTab, readyCount, readyByTab, showInbox, toAlert } from "./inbox.js";
+import { startInbox, items as inboxItems, countsByTab, ready as inboxReady, readyByTab, showInbox, toAlert } from "./inbox.js";
 import { serveRemote } from "./secrets.js";
 import { watchService } from "./service.js";
 import { startBridge } from "./bridge.js";
-import { countBadge, H, TEXT, RADIUS } from "./ui.js";
+import { countBadge, statusColors, H, TEXT, RADIUS } from "./ui.js";
 import { on as addonOn } from "./addons.js";
 // A tab's name (what runs in it while Herdr named it): core/menus.js, as the web app's tab bar names it.
 import { tabName } from "./core/menus.js";
-import { inRender } from "./live.js";
+import { panes, terminals, inRender } from "./live.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -23,8 +23,13 @@ function find(node, id) {
   return null;
 }
 
+const hasMod = (n, mod) => Boolean(n && typeof n === "object")
+  && (n.mod === mod || n.content?.mod === mod || hasMod(n.header, mod)
+    || (n.children ?? []).some((c) => hasMod(c, mod))
+    || (n.floating ?? []).some((c) => hasMod(c, mod)));
+
 // Whether the running layout has an Inbox panel (the optional mods/inbox).
-const hasInboxPanel = () => JSON.stringify(layout() ?? {}).includes('"mod":"inbox"');
+const hasInboxPanel = (root = layout()) => hasMod(root, "inbox");
 
 export default class Tabs extends View {
   init(_props, cx) {
@@ -112,7 +117,7 @@ export default class Tabs extends View {
 
   // The side panel is remembered per space: switching shows that space's choice
   // (closed if it never had one), and opening or closing it records it.
-  syncPanel(space, panel, body, enabled) {
+  syncPanel(space, panel, body, enabled, inboxPanel = hasInboxPanel()) {
     if (!space || !panel) return;
     const now = panel.hidden ? null : body?.active ?? null;
     if (space.id !== this.space) {
@@ -120,7 +125,7 @@ export default class Tabs extends View {
       this.space = space.id; this.pending = null;
       if (!(first && !(space.id in this.panels))) {
         // Without an Inbox panel in the layout, a space that had it open shows Tasks, where its items are.
-        const stored = this.panels[space.id] === "inbox" && !hasInboxPanel() ? "tasks" : this.panels[space.id] ?? null, want = enabled.includes(stored) ? stored : null;
+        const stored = this.panels[space.id] === "inbox" && !inboxPanel ? "tasks" : this.panels[space.id] ?? null, want = enabled.includes(stored) ? stored : null;
         if (want !== now) {
           this.pending = { want, until: Date.now() + 1000 };
           if (want) { run("layout.select", { stack: "panel-body", child: want }); run("layout.show", { id: "panel" }); }
@@ -148,11 +153,24 @@ export default class Tabs extends View {
     // Another machine's agent using a secret: answered from here (secrets.js, bin/herdr-secret serve).
     serveRemote();
     tickOnChange(cx);
-    watchNewSpaces(spaces());
+    const sp = spaces();
+    watchNewSpaces(sp);
     const t = theme();
-    const space = spaces().find(p => p.active);
+    const sc = statusColors();
+    const space = sp.find(p => p.active);
+    const ps = panes();
+    const coordTabs = coordinatorTabIds(terminals(), ps);
     // A coordinator's tab is pinned first.
-    const shown = [...(space?.tabs ?? [])].sort((a, b) => isCoordinatorTab(b.id) - isCoordinatorTab(a.id));
+    const shown = [...(space?.tabs ?? [])].sort((a, b) => Number(coordTabs.has(b.id)) - Number(coordTabs.has(a.id)));
+    // Index each tab's program once in O(panes) instead of scanning panes() twice per tab.
+    const programByTab = new Map();
+    for (const p of ps) {
+      if (p.program?.agent) {
+        if (!programByTab.get(p.tab)?.agent) programByTab.set(p.tab, p.program);
+      } else if (p.program && !programByTab.has(p.tab)) {
+        programByTab.set(p.tab, p.program);
+      }
+    }
     // The tab menu's height: Rename, Close, and the rows the tab gets (menu-tasks): a coordinator
     // tab's Edit instructions, an agent's Switch agent and Restart.
     const menuHeight = (id) => 19 + 32 * (2 + (isCoordinatorTab(id) ? 1 : 0) + (agentIn(id) && !agentIn(id).address.includes("/") ? 2 : 0));
@@ -163,13 +181,16 @@ export default class Tabs extends View {
     // count on the tab. Shepherdr settings' "Red counts" off (shared "counts.red" false): none
     // here, nor on Tasks.
     const counts = shared("counts.red") !== false, greens = shared("counts.green") !== false;
-    const needs = counts ? countsByTab() : new Map(), readies = greens ? readyByTab() : new Map();
+    const inboxList = counts ? inboxItems() : [];
+    const readyList = greens ? inboxReady() : [];
+    const needs = counts ? countsByTab(inboxList) : new Map(), readies = greens ? readyByTab(readyList) : new Map();
     // Its "Tab bar" off (shared "tabbar.tabs" false): the bar keeps +, the panels and the window's
     // buttons (and its background work), without the tabs.
     const tabsShown = shared("tabbar.tabs") !== false;
     const item = (c, i) => {
-      const program = panes().find(p => p.tab === c.id && p.program?.agent)?.program ?? panes().find(p => p.tab === c.id)?.program;
+      const program = programByTab.get(c.id);
       const name = tabName(c.name, program?.name);
+      const needN = needs.get(c.id) ?? 0, readyN = readies.get(c.id) ?? 0;
       return h_flex().id(`tab-${c.id}`).h(H.sm).px(8).gap(6).rounded(RADIUS.control).items_center().flex_none().text_size(TEXT.body)
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .cursor_pointer().hover(s => s.bg(t.hover))
@@ -183,11 +204,12 @@ export default class Tabs extends View {
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(needs.get(c.id) > 0 || readies.get(c.id) > 0, el => el.child(countBadge(needs.get(c.id), readies.get(c.id), c.active ? t.raised : t.chrome)))
-        .when(!(needs.get(c.id) > 0 || readies.get(c.id) > 0) && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+        .when(needN > 0 || readyN > 0, el => el.child(countBadge(needN, readyN, c.active ? t.raised : t.chrome, sc.dark)))
+        .when(!(needN > 0 || readyN > 0) && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).cursor_pointer().text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); closeTab(c.id); }).child(svg("mods/pane/close.svg").size(12))));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
+    const inboxPanel = hasInboxPanel(root);
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
@@ -195,8 +217,8 @@ export default class Tabs extends View {
     const panel = find(root, "panel"), body = find(root, "panel-body");
     // Tasks and Artifacts are offered (Artifacts unless its add-on is off), beside whichever of
     // Files and Changes are on.
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "tasks", ...(addonOn("artifacts") ? ["artifacts"] : []), ...(hasInboxPanel() ? ["inbox"] : [])];
-    this.syncPanel(space, panel, body, enabled);
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "tasks", ...(addonOn("artifacts") ? ["artifacts"] : []), ...(inboxPanel ? ["inbox"] : [])];
+    this.syncPanel(space, panel, body, enabled, inboxPanel);
     // The side panels' buttons, one style for all: icon first; the label when the bar has room
     // (the open one keeps its label); a count after the icon (Tasks': what needs the person, red,
     // and what's Ready, green: [need, ready]).
@@ -212,7 +234,7 @@ export default class Tabs extends View {
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14).flex_none())
         .when(roomy || on, el => el.child(label))
-        .when(badge > 0, el => el.child(countBadge(need, ready, on ? t.selected : t.chrome)));
+        .when(badge > 0, el => el.child(countBadge(need, ready, on ? t.selected : t.chrome, sc.dark)));
     };
     return h_flex().id("tabs-bar").size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_size_change((size, cx) => { this.width = size.width; cx.notify(); })
@@ -224,9 +246,9 @@ export default class Tabs extends View {
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu-tasks", kind: "popup", width: 250, height: 543, props: { right: this.right } })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts && !hasInboxPanel() ? inboxCount() : 0, greens ? readyCount() : 0]))
+      .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts && !inboxPanel ? inboxList.length : 0, greens ? readyList.length : 0]))
       .when(enabled.includes("artifacts"), el => el.child(panelButton("artifacts", "Artifacts", "mods/artifacts/artifacts.svg")))
-      .when(hasInboxPanel(), el => el.child(panelButton("inbox", "Inbox", "mods/inbox/inbox.svg", [Number(shared("inbox.open") ?? 0), 0])))
+      .when(inboxPanel, el => el.child(panelButton("inbox", "Inbox", "mods/inbox/inbox.svg", [Number(shared("inbox.open") ?? 0), 0])))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-tasks/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs-tasks/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs-tasks/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

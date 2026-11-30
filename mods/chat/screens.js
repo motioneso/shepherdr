@@ -14,8 +14,8 @@ import { ScreenWatch as Watch, SCREEN, KEEP, starting, cliOf } from "./core/scre
 
 export { starting, cliOf };
 
-export const cardsOf = (addr) => (shared("chat.screens") ?? {})[addr] ?? [];
-export const openCard = (addr) => { const c = cardsOf(addr).at(-1); return c?.state === "open" ? c : null; };
+export const cardsOf = (addr, store = shared("chat.screens")) => (store ?? {})[addr] ?? [];
+export const openCard = (addr, store = shared("chat.screens")) => { const c = cardsOf(addr, store).at(-1); return c?.state === "open" ? c : null; };
 
 // One write for the whole store: the cards of agents no longer there go.
 function store(addr, list) {

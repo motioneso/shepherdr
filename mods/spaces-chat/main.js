@@ -27,7 +27,7 @@ import { MachinePopup, openMachine, openMachineSettings } from "./machine-popup.
 import { startPolling, allStats, healthMeters, bars } from "./machines.js";
 // The meter's tooltip and the red dot's words: the shared core's (the web's machine header says the same).
 import { meterWords, healthErrorWords } from "./core/machines.js";
-import { countBadge, red, H, TEXT, RADIUS } from "./ui.js";
+import { countBadge, red, statusColors, H, TEXT, RADIUS } from "./ui.js";
 import { spaceName, gitTail, tilde, sharedNames, spaceIcon } from "./core/spaces.js";
 import { coordinatorTab } from "./coordinator.js";
 
@@ -56,10 +56,21 @@ const inside = (path, folder) => path === folder || path.startsWith(`${folder.re
 // Where a space is now: its first terminal's live folder, else where it was made. A task
 // worker's checkout never speaks for the space (its branch isn't the space's): a terminal
 // in ~/.herdr/worktrees counts only inside the space's own folder (a worktree space's).
-// `ps`: panes(), read once by the caller (each read copies every pane).
-function place(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
+// `ps`: panes(), read once by the caller (each read copies every pane); `byTab` optional Map<tabId, pane[]>.
+function place(s, ps, byTab = null) {
   const own = (cwd) => !WORKTREES.test(`${cwd}/`) || (s.folder && inside(cwd, s.folder));
+  if (byTab) {
+    let best = null;
+    for (const c of s.tabs ?? []) {
+      const list = byTab.get(c.id);
+      if (!list) continue;
+      for (const entry of list) {
+        if (entry.p.cwd && own(entry.p.cwd) && (!best || entry.i < best.i)) best = entry;
+      }
+    }
+    return best?.p.cwd || s.folder;
+  }
+  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd && own(p.cwd))?.cwd || s.folder;
 }
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
@@ -287,43 +298,70 @@ export default class Spaces extends View {
       assistant: Boolean(coordinatorTab(w)), row: rectOf(e) });
   }
 
+  // Current render's frame cache (250ms stale guard in case QuickJS interrupts a render).
+  activeFrame() {
+    const f = this.frame;
+    return f && Date.now() - f.at < 250 ? f : null;
+  }
+
   // What a space is called: the name the person gave it, else after where it is now (`at`), as
   // Herdr names it but never "~": a home folder reads "Home", a repo its name, any other folder its
   // own (a space in /tmp/488b3d00 is "488b3d00", not its Coordinator's "~"). A space named "~" (as
   // our New space and the tab bar once named home ones) counts as unnamed.
-  nameOf(w, g, at) {
+  nameOf(w, g, at, homeDir = home()) {
     if (!at) return w.name;
-    return spaceName(w, { at, repo: g?.name ?? null, home: home(), named: Boolean(w.named) });
+    return spaceName(w, { at, repo: g?.name ?? null, home: homeDir, named: Boolean(w.named) });
   }
 
   // The spaces shown, in Herdr's order, each with its git, where it is and its name: { w, i, g, at, name }.
   visible() {
-    const sp = spaces(), ps = panes();
-    const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
-    for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    return sp.filter((w) => this.shown.has(w.id)).map((w) => {
-      const g = this.git[where(w, ps)] ?? null, at = place(w, ps);
-      return { w, i: sp.indexOf(w), g, at, name: this.nameOf(w, g, at) };
-    });
+    const f = this.activeFrame();
+    const sp = f ? f.sp : spaces(), ps = f ? f.ps : panes(), byTab = f?.panesByTab ?? null;
+    const homeDir = f ? f.homeDir : home(), now = f ? f.at : Date.now();
+    const out = [];
+    for (let i = 0; i < sp.length; i++) {
+      const w = sp[i];
+      const at = place(w, ps, byTab);
+      const wk = JSON.stringify([w.machine ?? null, at]);
+      if (!this.shown.has(w.id)) {
+        if (wk in this.git || now - (this.born[w.id] ??= now) > 1500) this.shown.add(w.id);
+        else continue;
+      }
+      const g = this.git[wk] ?? null;
+      out.push({ w, i, g, at, name: this.nameOf(w, g, at, homeDir) });
+    }
+    return out;
   }
 
   // `list` in order, each worktree space moved under its main checkout's when both are in it.
   // Shepherdr settings' "Worktrees in the sidebar" off (shared "sidebar.worktrees" false): those
   // nested worktree spaces aren't listed, except the one being looked at.
   ordered(list = this.visible()) {
+    const f = this.activeFrame();
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
-    const hide = shared("sidebar.worktrees") === false;
+    const hide = f ? f.hideWorktrees : shared("sidebar.worktrees") === false;
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
-    list = list.filter((r) => !hide || !nested(r) || r.w.active);
+    const kept = [];
+    const kidsByRepo = new Map();
+    for (const r of list) {
+      const isNested = nested(r);
+      if (hide && isNested && !r.w.active) continue;
+      kept.push(r);
+      if (isNested) {
+        let arr = kidsByRepo.get(r.g.repo);
+        if (!arr) { arr = []; kidsByRepo.set(r.g.repo, arr); }
+        arr.push(r);
+      }
+    }
     const out = [];
     const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
-    for (const r of list) {
+    for (const r of kept) {
       if (nested(r)) continue;
       out.push({ ...r, tree: null });
       if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
       placed.add(r.g.repo);
-      const kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
-      kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
+      const kids = kidsByRepo.get(r.g.repo) ?? [];
+      for (let n = 0; n < kids.length; n++) out.push({ ...kids[n], tree: n === kids.length - 1 ? "└─" : "├─" });
     }
     return out;
   }
@@ -331,27 +369,51 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   // Pinned spaces (sections.js) sit in Pinned at the top instead (not on the rail).
   grouped(t, collapsed) {
+    const f = this.activeFrame();
+    const sd = f ? f.sidebarData : data();
     const visible = this.visible();
     // Names two spaces on one machine share (a worktree under its repo aside: its branch shows).
     this.dup = sharedNames(visible.map((r) => ({ id: r.w.id, machine: r.w.machine, name: r.name, linked: Boolean(r.g?.linked) })));
-    const pins = collapsed ? [] : data().pinned;
-    const all = visible.filter((r) => !pins.includes(r.w.id));
+    const pins = collapsed ? [] : sd.pinned;
+    const pinSet = new Set(pins);
+    const all = visible.filter((r) => !pinSet.has(r.w.id));
     const rows = this.ordered(all);
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    // Pre-group by machine once in O(S) instead of filtering all/rows per machine.
+    const allByMachine = new Map();
+    for (const r of all) {
+      const mk = r.w.machine ?? null;
+      let arr = allByMachine.get(mk);
+      if (!arr) { arr = []; allByMachine.set(mk, arr); }
+      arr.push(r);
+    }
+    const rowsByMachine = new Map();
+    for (const r of rows) {
+      const mk = r.w.machine ?? null;
+      let arr = rowsByMachine.get(mk);
+      if (!arr) { arr = []; rowsByMachine.set(mk, arr); }
+      arr.push(r);
+    }
     // A machine's spaces: those in no section first, then its sections (the rail has none).
-    const body = (m, mine) => (collapsed ? mine.map(draw) : this.sectioned(m, all.filter((r) => (r.w.machine ?? null) === m), t));
+    const body = (m, mine) => (collapsed ? mine.map(draw) : this.sectioned(m, allByMachine.get(m) ?? [], t));
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name)])].sort();
+    const ms = f ? f.ms : machines();
+    const layoutByMachine = new Map(ms.map((k) => [k.name ?? null, k.layout]));
+    const sp = f ? f.sp : spaces();
+    const unshownMachines = new Set();
+    for (const s of sp) if (!this.shown.has(s.id)) unshownMachines.add(s.machine ?? null);
     const loading = m => {
-      const layout = machines().find(k => k.name === m)?.layout;
-      return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
-        || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
+      const lay = layoutByMachine.get(m ?? null);
+      return lay === "loading" || (!lay && this.machines.some(k => k.name === m && k.state === "connected"))
+        || unshownMachines.has(m ?? null);
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(TEXT.label).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     const pinned = this.pinned(visible, pins, Boolean(remote.length), t);
     if (!remote.length) return [...pinned, ...(loading(null) && !rows.length && !pinned.length ? [loadingRow(null)] : body(null, rows))];
     const machineNames = [null, ...remote];
+    const redColor = f ? f.sc.red : red();
     return [...pinned, ...machineNames.flatMap((m) => {
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
+      const mine = rowsByMachine.get(m) ?? [];
       const machine = this.machines.find(k => k.name === m);
       // Not known yet (hc hasn't answered): neither connected nor offline.
       const state = !m ? "connected" : machine?.state ?? (this.machinesRead ? "unreachable" : null);
@@ -361,12 +423,13 @@ export default class Spaces extends View {
       const folded = offline ? !this.openOffline.has(m) : this.folded.has(m);
       const health = this.stats?.[m ?? ""];
       // A space dropped on its machine's header leaves its section, for the top.
-      const out = this.pressed && (sectionOf(this.pressed) || data().pinned.includes(this.pressed)) && this.over === `top:${m}`;
+      const out = this.pressed && (sectionOf(this.pressed, sd) || pinSet.has(this.pressed)) && this.over === `top:${m}`;
+      const look = machineLook(m, sd);
       // The machine's header: its group's title (12, medium, the text color), above its sections
       // and spaces. Connected: its + (New space, New section) and its meter; a red dot only when its
       // health couldn't be read. Offline: the word, dimmed, nothing else.
       const head = h_flex().relative().id(`machine-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center()
-        .when(collapsed, el => el.w(RAIL_CELL).justify_center().tooltip(machineLook(m).name))
+        .when(collapsed, el => el.w(RAIL_CELL).justify_center().tooltip(look.name))
         .rounded(RADIUS.card).text_size(TEXT.label).font_medium().text_color(offline ? t.dim : t.foreground)
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
@@ -381,10 +444,10 @@ export default class Spaces extends View {
         .on_mouse_down("right", (e) => openMenu("machine", { machine: m, row: rectOf(e) }))
         .when(out, el => el.child(this.line(t, "bottom")))
         // Its emoji, or the server / monitor; and the name it was given (Rename), else its own.
-        .child(machineLook(m).icon
-          ? div().w(14).flex_none().flex().justify_center().text_size(12).when(offline, el => el.opacity(0.5)).child(machineLook(m).icon)
+        .child(look.icon
+          ? div().w(14).flex_none().flex().justify_center().text_size(12).when(offline, el => el.opacity(0.5)).child(look.icon)
           : svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(14).flex_none().text_color(offline ? t.dim : t.muted))
-        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(machineLook(m).name))
+        .when(!collapsed, el => el.child(div().flex_1().min_w(0).truncate().child(look.name))
           .when(offline, el => el.child(div().flex_none().font_normal().child(state === "connecting" ? "Connecting\u2026" : "Offline")))
           // + (New space or New section, there) hugging its one meter. HERD-70.
           .when(connected, el => el.child(h_flex().flex_none().gap(2).items_center()
@@ -394,10 +457,10 @@ export default class Spaces extends View {
               .on_click((_e, cx) => { cx.stop_propagation(); this.addMenu(m); })
               .child(svg("mods/workspace-chrome/plus.svg").size(14)))
             .child(this.meter(m, t))))
-          .when(connected && Boolean(health?.error), el => el.child(div().id(`machine-dot-${m ?? "local"}`).size(6).rounded(3).flex_none().bg(red())
+          .when(connected && Boolean(health?.error), el => el.child(div().id(`machine-dot-${m ?? "local"}`).size(6).rounded(3).flex_none().bg(redColor)
             .tooltip(healthErrorWords(health.error))))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.dim)));
-      const own = !collapsed && sectionsOf(m).length;
+      const own = !collapsed && sectionsOf(m, sd).length;
       // An empty machine is just its header: its + makes a space.
       return [collapsed ? railCell(head) : head, ...(folded ? [] : mine.length || own ? body(m, mine) : loading(m) ? [loadingRow(m)] : [])];
     })];
@@ -425,10 +488,12 @@ export default class Spaces extends View {
   // any, then its spaces in their own order, each with its machine after its name once there
   // are several. Folded, it still shows the space you're in and its unread ones.
   pinned(list, pins, many, t) {
+    const f = this.activeFrame();
+    const sd = f ? f.sidebarData : data();
     const byId = new Map(list.map((r) => [r.w.id, r]));
     const members = pins.map((id) => byId.get(id)).filter(Boolean);
     if (!members.length) return [];
-    const open = !data().pinnedFolded || (this.pressed !== null && this.peek === "pinned");
+    const open = !sd.pinnedFolded || (this.pressed !== null && this.peek === "pinned");
     const needs = open ? 0 : members.reduce((n, r) => n + this.needs(r.w), 0);
     const ready = open ? 0 : members.reduce((n, r) => n + this.readyIn(r.w), 0);
     const head = this.groupHead("section-pinned", t)
@@ -436,11 +501,11 @@ export default class Spaces extends View {
       .on_mouse_move((_e, cx) => this.drag("pinned", ANY, cx))
       .child(div().w(18).flex_none().flex().justify_center().child(svg("mods/workspace-chrome/pin.svg").size(14)))
       .child(div().flex_1().min_w(0).truncate().child("Pinned"))
-      .when(needs > 0 || ready > 0, (el) => el.child(countBadge(needs, ready, t.chrome)))
+      .when(needs > 0 || ready > 0, (el) => el.child(countBadge(needs, ready, t.chrome, f?.sc.dark)))
       .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none())
       .when(this.pressed !== null && this.over === "pinned" && !open, (el) => el.child(this.line(t, "bottom")));
     const shown = open ? members : members.filter((r) => r.w.active || this.unread.has(r.w.id));
-    return [head, ...shown.map((r, n) => this.row({ ...r, tree: null, pinned: true, tag: many ? machineLook(r.w.machine ?? null).name : null,
+    return [head, ...shown.map((r, n) => this.row({ ...r, tree: null, pinned: true, tag: many ? machineLook(r.w.machine ?? null, sd).name : null,
       end: open && n === shown.length - 1 ? "pinned" : null }, t))];
   }
 
@@ -453,7 +518,9 @@ export default class Spaces extends View {
   // One machine's rows (`list`: its shown spaces, in Herdr's order): the spaces in no
   // section, then each section's header and, unless folded, its spaces in its order.
   sectioned(m, list, t) {
-    const sections = sectionsOf(m);
+    const f = this.activeFrame();
+    const sd = f ? f.sidebarData : data();
+    const sections = sectionsOf(m, sd);
     const byId = new Map(list.map((r) => [r.w.id, r]));
     const filed = new Set(sections.flatMap((s) => s.spaces));
     const out = this.ordered(list.filter((r) => !filed.has(r.w.id))).map((r) => this.row(r, t));
@@ -471,6 +538,7 @@ export default class Spaces extends View {
   }
 
   sectionHead(s, members, t, open) {
+    const f = this.activeFrame();
     const needs = open ? 0 : members.reduce((n, r) => n + this.needs(r.w), 0);
     const ready = open ? 0 : members.reduce((n, r) => n + this.readyIn(r.w), 0);
     // Over it, the line shows where the space lands: under the section's last row ("Drag spaces
@@ -484,7 +552,7 @@ export default class Spaces extends View {
       .child(div().w(18).flex_none().flex().justify_center()
         .child(s.icon ? div().text_size(13).child(s.icon) : svg("mods/workspace-chrome/folder.svg").size(14)))
       .child(div().flex_1().min_w(0).truncate().child(s.name))
-      .when(needs > 0 || ready > 0, (el) => el.child(countBadge(needs, ready, t.chrome)))
+      .when(needs > 0 || ready > 0, (el) => el.child(countBadge(needs, ready, t.chrome, f?.sc.dark)))
       .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none())
       .when(line, (el) => el.child(this.line(t, "bottom")));
   }
@@ -585,17 +653,23 @@ export default class Spaces extends View {
 
   // What needs the person in a space, for its red count, and its tasks in Ready, for its green
   // count (none while Shepherdr settings' "Red counts" / "Green counts" is off: shared
-  // "counts.red" / "counts.green" false).
+  // "counts.red" / "counts.green" false). Maps are built once per render on this.frame.
   needs(w) {
-    if (shared("counts.red") === false) return 0;
-    const m = countsByTab();
-    return w.tabs.reduce((n, tab) => n + (m.get(tab.id) ?? 0), 0);
+    const f = this.activeFrame();
+    const m = f ? f.needsByTab : (shared("counts.red") === false ? null : countsByTab());
+    if (!m) return 0;
+    let total = 0;
+    for (const tab of w.tabs) total += m.get(tab.id) ?? 0;
+    return total;
   }
 
   readyIn(w) {
-    if (shared("counts.green") === false) return 0;
-    const m = readyByTab();
-    return w.tabs.reduce((n, tab) => n + (m.get(tab.id) ?? 0), 0);
+    const f = this.activeFrame();
+    const m = f ? f.readyByTab : (shared("counts.green") === false ? null : readyByTab());
+    if (!m) return 0;
+    let total = 0;
+    for (const tab of w.tabs) total += m.get(tab.id) ?? 0;
+    return total;
   }
 
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
@@ -620,16 +694,17 @@ export default class Spaces extends View {
   // `pinned`: in Pinned, `tag` its machine there; `end`: the drag key (a section's, Pinned) a
   // drop under this last row goes to.
   row({ w, i, g, tree, end, pinned, tag, at, name }, t) {
+    const f = this.activeFrame();
     const on = w.active;
     // Another space here has its name: its folder, dim, says which.
     const label = [tag, this.dup?.has(w.id) && at ? tilde(at) : null].filter(Boolean).join(" \u00b7 ") || null;
     const fresh = this.unread.has(w.id);
     // Notify Off (notify.js): muted, as Slack's muted channels: dimmed, a crossed-out bell; its
     // counts still show.
-    const quiet = muted(w.id);
-    const colors = shared("space.colors") ?? {};
-    const color = colors[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const quiet = muted(w.id, f?.notifyStore);
+    const icon = iconOf(w.id, f?.sidebarData);
+    const needs = this.needs(w);
+    const ready = this.readyIn(w);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -657,29 +732,30 @@ export default class Spaces extends View {
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           // Slack's channels: a quiet # and the name, bright when it's the shown space.
           // Or the emoji picked for it (Change icon), in the same slot so names stay aligned.
-          .when(!tree, el => el.child(div().w(18).flex_none().text_center().text_size(iconOf(w.id) ? 14 : 15).text_color(fresh ? t.foreground : w.active && !quiet ? t.muted : t.dim)
-            .when(quiet && Boolean(iconOf(w.id)), (el) => el.opacity(0.5)).child(iconOf(w.id) ?? "#")))
+          .when(!tree, el => el.child(div().w(18).flex_none().text_center().text_size(icon ? 14 : 15).text_color(fresh ? t.foreground : w.active && !quiet ? t.muted : t.dim)
+            .when(quiet && Boolean(icon), (el) => el.opacity(0.5)).child(icon ?? "#")))
           .child(nameText(name, fresh, quiet ? t.dim : w.active ? t.foreground : t.muted, t))
           .child(g ? this.gitTail(g, tree, name, t, label) : h_flex().flex_1().min_w(0).justify_end().text_size(TEXT.label).text_color(t.dim)
             .when(Boolean(label), (el) => el.child(div().min_w(0).truncate().child(label))))
           .when(quiet, (el) => el.child(svg("mods/spaces-chat/bell-off.svg").size(13).flex_none().text_color(t.dim)))
           // What needs the person in this space (the Inbox's items in its tabs), red, and its
           // tasks in Ready, green.
-          .when(this.needs(w) > 0 || this.readyIn(w) > 0, el => el.child(countBadge(this.needs(w), this.readyIn(w), on ? t.selected : t.chrome))),
+          .when(needs > 0 || ready > 0, el => el.child(countBadge(needs, ready, on ? t.selected : t.chrome, f?.sc.dark))),
       );
   }
 
   compact({ w, g, at, name }, t) {
-    const icon = spaceIcon(name, iconOf(w.id));
+    const f = this.activeFrame();
+    const icon = spaceIcon(name, iconOf(w.id, f?.sidebarData));
     const tip = this.dup?.has(w.id) && at ? `${name} \u00b7 ${tilde(at)}` : name;
-    const quiet = muted(w.id);
+    const quiet = muted(w.id, f?.notifyStore);
     const fresh = this.unread.has(w.id);
     const needs = this.needs(w);
     const ready = this.readyIn(w);
-    const colors = shared("space.colors") ?? {};
+    const colors = f ? f.colors : (shared("space.colors") ?? {});
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
-    const badge = needs > 0 ? red()
+    const badge = needs > 0 ? (f ? f.sc.red : red())
       : ready > 0 ? t.ansi2
       : (w.status === "blocked" || w.status === "done") ? tone(t, w.status)
       : fresh ? t.accent
@@ -722,35 +798,73 @@ export default class Spaces extends View {
     const t = theme();
     const collapsed = narrow();
     this.stats = collapsed ? null : allStats();
-    prune();
+    const ms = machines();
+    const sidebarData = prune(ms);
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
+    const ps = panes();
     // Coordinators with something new; any on screen is read now.
     readShown();
     // Shepherdr settings' "Bold unread spaces" off (shared "sidebar.unread" false): none.
     this.unread = shared("sidebar.unread") === false ? new Set() : unreadSpaces(sp);
+    const rawColors = shared("space.colors") ?? {};
     const ids = new Set(sp.map(p => p.id));
-    const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
-    let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
+    const kept = {};
+    const useCounts = Object.fromEntries(palette.map((c) => [c, 0]));
+    let rawCount = 0;
+    for (const [id, c] of Object.entries(rawColors)) {
+      rawCount++;
+      if (!ids.has(id)) continue;
+      kept[id] = c;
+      if (c in useCounts) useCounts[c]++;
+    }
+    let changed = Object.keys(kept).length !== rawCount;
     for (const p of sp) {
       if (kept[p.id] || p.name === "~") continue;
-      const uses = c => Object.values(kept).filter(v => v === c).length;
-      kept[p.id] = palette.reduce((best, c) => uses(c) < uses(best) ? c : best);
+      const best = palette.reduce((a, b) => (useCounts[b] < useCounts[a] ? b : a));
+      kept[p.id] = best;
+      useCounts[best]++;
       changed = true;
     }
     if (changed) setShared("space.colors", kept);
-    return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
-      .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(TEXT.label).font_medium().text_color(t.dim)
-        .when(collapsed, el => el.pl(0).pr(0).justify_center())
-        .when(!collapsed, el => el.child("Spaces"))
-        // As a machine's +: New space, New section, on the shown space's machine.
-        .child(div().id("space-new").size(H.sm).flex_none().flex().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New space or section")
-          .on_mouse_down("left", (e) => { this.addAt = rectOf(e); })
-          .on_click(() => this.addMenu(sp.find(s => s.active)?.machine ?? null))
-          .child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).when(collapsed, el => el.gap(2)).overflow_y_scrollbar().mode("always")
-        .on_mouse_up("left", (_e, cx) => this.release(cx))
-        .children(this.grouped(t, collapsed)));
+    const panesByTab = new Map();
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      let arr = panesByTab.get(p.tab);
+      if (!arr) { arr = []; panesByTab.set(p.tab, arr); }
+      arr.push({ p, i });
+    }
+    this.frame = {
+      at: Date.now(),
+      sp,
+      ps,
+      ms,
+      panesByTab,
+      homeDir: home(),
+      sidebarData,
+      colors: kept,
+      notifyStore: shared("notify") ?? {},
+      hideWorktrees: shared("sidebar.worktrees") === false,
+      needsByTab: shared("counts.red") === false ? null : countsByTab(),
+      readyByTab: shared("counts.green") === false ? null : readyByTab(),
+      sc: statusColors(),
+    };
+    try {
+      return v_flex().size_full().min_h(0).bg(t.chrome).text_size(13)
+        .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(TEXT.label).font_medium().text_color(t.dim)
+          .when(collapsed, el => el.pl(0).pr(0).justify_center())
+          .when(!collapsed, el => el.child("Spaces"))
+          // As a machine's +: New space, New section, on the shown space's machine.
+          .child(div().id("space-new").size(H.sm).flex_none().flex().items_center().justify_center().rounded(RADIUS.control).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New space or section")
+            .on_mouse_down("left", (e) => { this.addAt = rectOf(e); })
+            .on_click(() => this.addMenu(sp.find(s => s.active)?.machine ?? null))
+            .child(svg("mods/workspace-chrome/plus.svg").size(14))))
+        .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).when(collapsed, el => el.gap(2)).overflow_y_scrollbar().mode("always")
+          .on_mouse_up("left", (_e, cx) => this.release(cx))
+          .children(this.grouped(t, collapsed)));
+    } finally {
+      this.frame = null;
+    }
   }
 }
