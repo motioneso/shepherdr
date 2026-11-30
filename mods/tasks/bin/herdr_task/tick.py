@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from .base import Fail, guard, hc_json, now, PR_EVERY, run, SHELLS, STORE
-from .settings import machine_name, worker_argv
+from .settings import machine_name, machine_option, worker_argv
 from .agents import agent_log, agent_running, busy_again, detail, fit, held_ask, live_agents, question_answered, status_word, task_status
 from .provider import NUDGE, provider_cut, provider_error, PROVIDER_WAITS
 from .sessions import refresh_sessions, session_of
@@ -329,7 +329,8 @@ def quiet_hc(verb, k):
 def memory_guard(report):
     """Past GUARD_MEMORY% memory in use, before oomd ends everything: idle agents of Done tasks
     end first (whatever their grace), then the person is told (an alert from the scheduler's
-    terminal, once per 30 min while it stays high). HERD-40's hold keeps new tasks waiting."""
+    terminal, once per 30 min while it stays high; the machine setting memory_alert turns only that
+    card off). HERD-40's hold keeps new tasks waiting."""
     from .machine import sample
     h = sample()
     try:
@@ -346,6 +347,9 @@ def memory_guard(report):
         h = sample()
     report["memory_guard"] = {"memory": h["memory"], "ended": ended}
     if h["memory"] <= GUARD_MEMORY or now() - (g.get("alerted") or 0) < GUARD_ALERT_EVERY_MS:
+        return
+    if machine_option("memory_alert", True) is False:
+        report["memory_guard"]["alert"] = "off"
         return
     k = hc_json("get", SCHEDULER)
     if not k or k.get("state") != "live":

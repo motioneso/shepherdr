@@ -40,7 +40,7 @@ def _run(argv, timeout=10):
 
 
 def _memory():
-    """(total, in use) in bytes: in use is what isn't available."""
+    """(total, in use) in bytes: in use is what isn't available (on a Mac, what its memory pressure says)."""
     if not MAC:
         with open("/proc/meminfo") as f:
             text = f.read()
@@ -51,6 +51,11 @@ def _memory():
         total = kb("MemTotal")
         return total, max(0, total - (kb("MemAvailable") or kb("MemFree")))
     total = int(_run(["sysctl", "-n", "hw.memsize"]).strip() or 0)
+    # macOS keeps spare memory full of cache and compressed pages, so a count of used pages reads
+    # high on a healthy Mac. Its own free share (what memory_pressure reports) is the real gauge.
+    free_pct = _run(["sysctl", "-n", "kern.memorystatus_level"]).strip()
+    if total and free_pct.isdigit() and 0 < int(free_pct) <= 100:
+        return total, total * (100 - int(free_pct)) // 100
     vm = _run(["vm_stat"])
     page = int((re.search(r"page size of (\d+)", vm) or [0, 4096])[1])
 

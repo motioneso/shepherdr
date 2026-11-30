@@ -3,7 +3,7 @@
 // - When new tasks wait, for all machines: start limits ("machine" in Everywhere's layer of
 //   ~/.herdr/shepherdr.json: { start_load (× cores, shown as a percent of all cores),
 //   start_memory, start_disk }; herdr-task's tick holds queued tasks by them), and how task agents
-//   run (low_priority, worker_memory; HERD-61, herdr-task's machine_option()).
+//   run (low_priority, worker_memory, memory_alert; HERD-61, herdr-task's machine_option()).
 // - Then each machine: its health and what is left of each agent CLI's plan (machines.js), its
 //   Home Coordinator, and its own limits (machines[key].machine) when it sets any ("Set its own").
 // Values a machine set for all its spaces before (agents, tasks: the old machine scope) still
@@ -27,8 +27,8 @@ const LIMITS = [
   { ...words("start_disk"), step: 5, lo: 10, hi: 100, fmt: pct },
 ];
 const CAPS = [0, 1, 2, 4, 8, 16, 32];
-const OPTION_DEFAULTS = { low_priority: true, worker_memory: 0 };
-const FIELDS = [...LIMITS.map((l) => l.field), "low_priority", "worker_memory"];
+const OPTION_DEFAULTS = { low_priority: true, worker_memory: 0, memory_alert: true };
+const FIELDS = [...LIMITS.map((l) => l.field), "low_priority", "worker_memory", "memory_alert"];
 
 const toMachine = (key) => (key === LOCAL_MACHINE ? null : key); // machines.js: null is this computer
 const label = machineLabel;
@@ -120,7 +120,10 @@ function limitRows(view, t, key) {
   const low = valueOf("low_priority") !== false;
   const cap = Number(valueOf("worker_memory")) || 0;
   const capStep = (d) => (_e, cx) => put("worker_memory", CAPS[Math.max(0, Math.min(CAPS.length - 1, CAPS.findIndex((c) => c >= cap) + d))], cx);
+  const alert = valueOf("memory_alert") !== false;
   rows.push(
+    view.row(t, MACHINES.alert.title, MACHINES.alert.about,
+      toggleSwitch(`ml-${id("alert")}`, alert, (next, _e, cx) => put("memory_alert", next, cx)), null, null, line("memory_alert")),
     view.row(t, MACHINES.low.title, MACHINES.low.about,
       toggleSwitch(`ml-${id("low")}`, low, (next, _e, cx) => put("low_priority", next, cx)), null, null, line("low_priority")),
     view.row(t, MACHINES.cap.title, MACHINES.cap.about,

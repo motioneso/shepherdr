@@ -183,6 +183,7 @@ export const MACHINES = {
   ],
   low: { title: "Workers run at low priority", about: "Task agents start below the Coordinator and your apps, and are ended first when memory runs out." },
   cap: { title: "Memory cap per worker", about: "A worker over it is slowed down, not ended. Applies to tasks started after a change." },
+  alert: { title: "Warn when memory runs out", about: "A card says memory is nearly gone. Off hides only the card: finished agents still end, and new tasks still wait." },
   own: { title: "Limits", about: "Same as all machines.", button: "Set its own" },
   old: { title: "Set before for its spaces", about: (names) => `${names.join(", ")}. These still apply to its spaces unless a space sets its own.` },
   home: { title: "Home Coordinator", make: "Make home space" },
