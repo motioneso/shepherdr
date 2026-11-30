@@ -8,11 +8,11 @@ import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { spaces, agents, exec, theme, shared, setShared } from "herdr";
 import { button, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
-import { openCards, doneCards, badgeCount, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify } from "./cards.js";
+import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
 const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
-const CLI = ["-c", 'exec "$HOME/.local/bin/herdr-inbox" "$@"', "x"];
+const CLI = ["-c", '[ -x "$HOME/.local/bin/herdr-inbox" ] || exit 127; exec "$HOME/.local/bin/herdr-inbox" "$@"', "x"];
 const KEY = (m) => m ?? "";
 
 const ago = (ms) => {
@@ -44,39 +44,52 @@ export default class Inbox extends View {
 
   async run(machine, args) {
     const r = await exec("sh", [...CLI, ...args], { on: machine ?? undefined });
-    if (r.code !== 0) throw new Error(r.stderr?.trim() || `exit ${r.code}`);
+    if (r.code !== 0) {
+      const err = new Error(r.stderr?.trim() || `exit ${r.code}`);
+      err.code = r.code;
+      throw err;
+    }
     return r.stdout;
   }
 
-  // The list of machines to read, from spaces(). The Mac itself (no machine) is skipped for now.
+  // Local machine (null, when herdr-inbox exists locally) plus distinct remote machines of open spaces.
   async load(cx) {
     const gen = this.gen;
-    const seen = new Set(spaces().map((s) => s.machine).filter(Boolean));
-    this.machines = [...seen];
-    await Promise.all(this.machines.map(async (m) => {
+    const remotes = [...new Set(spaces().map((s) => s.machine).filter(Boolean))];
+    const targets = [null, ...remotes];
+    const active = new Set();
+    await Promise.all(targets.map(async (m) => {
+      const k = KEY(m);
       try {
         const out = JSON.parse(await this.run(m, ["list", "--state", "all", "--json"]));
         // A list read before a card was closed here is older than what is on screen.
-        if (gen === this.gen) this.lists.set(KEY(m), out.cards ?? []);
-        this.down.delete(KEY(m));
-      } catch {
-        this.down.add(KEY(m));
+        if (gen === this.gen) this.lists.set(k, out.cards ?? []);
+        this.down.delete(k);
+        active.add(m);
+      } catch (e) {
+        if (m === null && e?.code === 127) {
+          this.lists.delete(k);
+          this.down.delete(k);
+          return;
+        }
+        this.down.add(k);
+        active.add(m);
       }
     }));
+    this.machines = targets.filter((m) => active.has(m));
+    this.publish();
     cx.notify();
   }
 
   close(card, reply) {
     this.gen++;
-    const list = this.lists.get(KEY(card.machine)) ?? [];
-    this.lists.set(KEY(card.machine), list.map((c) => (c.id === card.id ? { ...c, state: "done", reply, answered_at: Date.now() } : c)));
+    const patch = (list) => list.map((c) => (c.id === card.id ? { ...c, state: "done", reply, answered_at: Date.now() } : c));
+    for (const [k, list] of this.lists.entries()) this.lists.set(k, patch(list));
     this.publish();
   }
 
   all() {
-    const out = [];
-    for (const m of this.machines) for (const c of this.lists.get(KEY(m)) ?? []) out.push({ ...c, machine: m });
-    return out;
+    return mergeCards(this.machines, this.lists);
   }
 
   publish() {
@@ -149,7 +162,7 @@ export default class Inbox extends View {
     const down = this.machines.filter((m) => this.down.has(KEY(m)));
     return v_flex().id("inbox-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
       .children(down.map((m) => div().m(6).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted)
-        .child(`Can't reach ${m}. Showing what it last sent.`)))
+        .child(`Can't reach ${m ?? "this computer"}. Showing what it last sent.`)))
       .when(!open.length, (el) => el.child(v_flex().px(18).py(28).gap(6).items_center()
         .child(svg(ICON).size(16).flex_none().text_color(t.dim))
         .child(div().pt(4).font_medium().child("Nothing waiting on you."))

@@ -3,6 +3,23 @@
 export const openCards = (cards) =>
   cards.filter((c) => c.state === "open").sort((a, b) => b.created - a.created);
 
+// Merges cards from local (null) and remote machines without duplicates: local comes first so
+// a remote space pointing at this box never double-lists the same card id.
+export const mergeCards = (machines, lists) => {
+  const ordered = [...machines].sort((a, b) => (a == null ? -1 : b == null ? 1 : 0));
+  const seen = new Set();
+  const out = [];
+  for (const m of ordered) {
+    const list = lists instanceof Map ? lists.get(m ?? "") : lists?.[m ?? ""];
+    for (const c of list ?? []) {
+      if (!c || (c.id && seen.has(c.id))) continue;
+      if (c.id) seen.add(c.id);
+      out.push({ ...c, machine: m ?? null });
+    }
+  }
+  return out;
+};
+
 export const doneCards = (cards, limit = 30) =>
   cards.filter((c) => c.state === "done").sort((a, b) => b.answered_at - a.answered_at).slice(0, limit);
 

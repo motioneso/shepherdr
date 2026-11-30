@@ -107,9 +107,37 @@ def read(path):
         return None
 
 
-def keep_live(want, cur):
+def missing_live_mods(cur, mods_dir):
+    """Mod names referenced inside LIVE_BLOCKS of layout bytes cur that do not exist in mods_dir."""
+    if not cur or not mods_dir:
+        return []
+    try:
+        have = json.loads(cur)
+    except (TypeError, ValueError):
+        return []
+    missing = []
+
+    def walk(n):
+        if isinstance(n, dict):
+            if n.get("id") in LIVE_BLOCKS:
+                c = n.get("content")
+                if isinstance(c, dict) and isinstance(c.get("mod"), str):
+                    mod = c["mod"]
+                    if not os.path.isdir(os.path.join(mods_dir, mod)):
+                        missing.append(mod)
+            for v in n.values():
+                walk(v)
+        elif isinstance(n, list):
+            for v in n:
+                walk(v)
+    walk(have)
+    return sorted(set(missing))
+
+
+def keep_live(want, cur, mods_dir=None):
     """Layout bytes want with cur's live blocks (see LIVE_BLOCKS) in place: an update keeps the
-    machine's shown terminal and opened artifact. Either not JSON: want as it is."""
+    machine's shown terminal and opened artifact. When mods_dir is given, a live block pointing at a
+    mod missing from mods_dir is dropped so want's safe default wins. Either not JSON: want as it is."""
     try:
         tree, have = json.loads(want), json.loads(cur)
     except (TypeError, ValueError):
@@ -120,7 +148,12 @@ def keep_live(want, cur):
         if isinstance(n, dict):
             if n.get("id") in LIVE_BLOCKS:
                 if grab:
-                    live[n["id"]] = n.get("content")
+                    c = n.get("content")
+                    if (mods_dir and isinstance(c, dict) and isinstance(c.get("mod"), str)
+                            and not os.path.isdir(os.path.join(mods_dir, c["mod"]))):
+                        pass
+                    else:
+                        live[n["id"]] = c
                 elif n["id"] in live:
                     n["content"] = live[n["id"]]
             for v in n.values():
@@ -530,8 +563,10 @@ def plan_files(r, rec, items, adopt, replace=False):
         have = fsha(rel, cur)
         if cur is None:
             how = "new"
-        elif have == want:
+        elif have == want and not (group == "layout" and replace and missing_live_mods(cur, r.p(f"{APP}/mods"))):
             how = "same"
+        elif have == want and group == "layout" and replace:
+            how = "adopt"
         elif rel in files and files[rel] == have:
             how = "update"
         elif rel in files or group == "template":
@@ -804,7 +839,7 @@ def cmd_install(a, update=False):
             r.notes.append(f"kept your {rel}; Shepherdr's is beside it as {os.path.basename(rel)}.new")
         elif how in ("new", "update", "adopt"):
             if g == "layout" and how != "new":
-                data = keep_live(data, read(r.p(rel)))
+                data = keep_live(data, read(r.p(rel)), r.p(f"{APP}/mods"))
             atomic_write(r.p(rel), data, mode)
     for rel in gone:
         if not rel.startswith(f"{APP}/mods/") and not r.dry:
