@@ -56,6 +56,22 @@ export function mentionedIn(text, tasks) {
   return hit.size ? tasks.filter((x) => hit.has(x)) : [];
 }
 
+// mentionedIn() kept per text until the task list changes: every message asks on every render (HERD-94). Safe
+// before the list has loaded (tasks undefined).
+export function mentionMemo() {
+  let of = null, seen = new Map();
+  return (text, tasks) => {
+    const t = String(text ?? "");
+    if (of !== tasks) { of = tasks; seen = new Map(); }
+    const known = seen.get(t);
+    if (known) return known;
+    const found = mentionedIn(t, tasks);
+    if (seen.size > 1000) seen.clear();
+    seen.set(t, found);
+    return found;
+  };
+}
+
 // The words as the agent gets them: the reply tag, the task tags, then the person's text.
 export function messageBody({ text, quote = null, tags = "" }) {
   const reply = quote ? `<hc reply-to="${excerpt(quote, 80)}"/>\n` : "";

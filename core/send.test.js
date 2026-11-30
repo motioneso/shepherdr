@@ -1,8 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inputLine, sendBody } from "./send.js";
+import { inputLine, sendBody, mentionMemo } from "./send.js";
 import { LOG, Conversation, records } from "./chat-log.js";
 
 // A Claude Code terminal as hc sees it: what its screen shows after each call.
@@ -77,4 +77,21 @@ test("words typed while Claude Code works show queued until it takes them", asyn
   const note = "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n</task-notification>";
   const c = await conv([q("enqueue", note), typed, q("dequeue")]);
   expect(c.queued().map((x) => x.text)).toEqual(["what is this"]);
+});
+
+describe("mentionMemo", () => {
+  const tasks = [{ id: 1, ref: "HAT-1", title: "a" }, { id: 2, ref: "HAT-2", title: "b" }];
+
+  test("a fresh chat renders before its task list loads", () => {
+    const mentioned = mentionMemo();
+    expect(mentioned("see HAT-1", undefined)).toEqual([]);
+    expect(mentioned("see HAT-1", null)).toEqual([]);
+  });
+
+  test("finds tasks once the list arrives, and forgets when it changes", () => {
+    const mentioned = mentionMemo();
+    mentioned("see HAT-1", undefined);
+    expect(mentioned("see HAT-1", tasks).map((x) => x.ref)).toEqual(["HAT-1"]);
+    expect(mentioned("see HAT-1", [tasks[1]])).toEqual([]);
+  });
 });
