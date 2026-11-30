@@ -31,7 +31,8 @@ import { FIND, LOG, Conversation, records, resultText, summary, excerpt, names }
 import { BgJobs } from "./core/bg-jobs.js";
 import { words, howAnswered } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
-import { WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, bandOrder, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed } from "./core/chat-view.js";
+import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
+import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed } from "./core/chat-view.js";
 // Sending the person's words, as the web app does (core/send.js).
 import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionedIn, sendTyped } from "./core/send.js";
 import { AskCards, linkCtl } from "./cards.js";
@@ -59,7 +60,7 @@ const PAGE = 200;
 // oldest go (scrolling to the top reads them again).
 const KEEP = 2000;
 // The conversation's width at most, in px: lines stay readable in a wide pane.
-const COLUMN = 760;
+const COLUMN = BAND.column;
 // Agents the model picker offers, in menu order.
 const PICK_KINDS = ["claude", "agy", "codex", "opencode", "muse"];
 const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex", antigravity: "agy", agy: "agy", opencode: "opencode" };
@@ -94,7 +95,7 @@ const WAVE_BAR = 3, WAVE_GAP = 2;
 // of air under the bubble, then the actions' row (ACT tall, pills or not). Then every block (a
 // message with its band, a run of quiet lines, a card) is GAP from the next, so the row never
 // touches what follows and the room above a bubble is the room after a row.
-const ACT = 22, ACT_GAP = 2, BAND_IN = 4, ACT_ROW = BAND_IN + ACT, GAP = 16;
+const ACT = BAND.act, ACT_GAP = BAND.gap, BAND_IN = 4, ACT_ROW = BAND_IN + ACT, GAP = 16;
 // Quiet lines (tools, "Message from …", artifact lines) sit tight: each is its line with QUIET_PY
 // above and below (a tools row's hover box), no more. QUIET_IN: how far their words' ink sits
 // inside the row's top and bottom edges (QUIET_PY, then the small text's own leading; the
@@ -120,7 +121,7 @@ const wrapLines = (text, width) => String(text ?? "").split("\n").reduce((n, l) 
 const ICONS = { copy: "copy", reply: "reply", rewind: "rewind", fork: "git-fork", react: "smile-plus" };
 // Reaction pills: this wide and tall (inside the ACT row, so they sit on the icons' center line
 // without towering over them), this far apart; and the gap between them and the smiley.
-const PILL = 46, PILL_H = 20, PILL_GAP = 4, PILL_EDGE = 6;
+const PILL = BAND.pill, PILL_H = 20, PILL_GAP = BAND.pillGap, PILL_EDGE = BAND.pillEdge;
 // A task's id as shown and typed: herdr-task's PREFIX-n (`ref`, e.g. HAT-1), else #n.
 const taskRef = (x) => (x?.ref ? String(x.ref) : `#${x?.id}`);
 // Task chips under a message: this wide, this far apart.
@@ -1837,45 +1838,24 @@ export default class Chat extends View {
 
   // ---- message actions ----------------------------------------------------------------------
 
-  // The column's left and right edges in the pane, for the action buttons under messages.
-  edges() {
-    const outer = Math.min(this.width, COLUMN + 36);
-    const left = (this.width - outer) / 2 + 18;
-    return { left, right: left + outer - 36 };
-  }
+  // The zoom: the app reports positions and sizes in window px, this view lays out at zoom 1.
+  z() { return zoomOf(settings()); }
 
-  // A message's band, every part in order with its left edge in the pane: { what, x, w,
-  // hover (shown only on hover), pill? }. The time takes a fixed width, so the places never
-  // depend on how its digits draw.
+  // The column's left and right edges in the pane, for the action buttons under messages.
+  edges() { return columnEdges(this.width); }
+
+  // A message's band, every part in order with its left edge in the pane (chat-view.js bandLayout()).
   barLayout(bar) {
     const { left, right } = this.edges();
-    const time = clock(bar.at);
-    const parts = [];
-    let at = 0;
-    const add = (what, w, gap, more = {}) => { at += parts.length ? gap : 0; parts.push({ what, x: at, w, ...more }); at += w; };
-    // Many pills in a narrow pane: the time goes first, so the row stays inside the column.
-    const room = right - left, timeW = time ? (time.length > 5 ? 82 : 38) + ACT_GAP : 0;
-    const need = bar.acts.length * (ACT + ACT_GAP) + ACT + (bar.pills?.length ?? 0) * (PILL + PILL_EDGE);
-    // Reactions off (an add-on): no smiley; the pills already there still show.
-    const order = bandOrder(bar.side, bar.acts, { time: Boolean(time) && need + timeW <= room, react: addonOn("reactions") });
-    for (const what of order) {
-      if (what === "time") add("time", timeW - ACT_GAP, ACT_GAP, { hover: true, text: time });
-      // The pills PILL_GAP apart, PILL_EDGE from what comes before or after them.
-      else if (what === "pills") (bar.pills ?? []).forEach((p, i) => add(`pill:${p.emoji}`, PILL, i ? PILL_GAP : PILL_EDGE, { pill: p }));
-      else add(what, ACT, what === "react" && bar.side !== "user" ? PILL_EDGE : ACT_GAP, { hover: true });
-    }
-    const x0 = bar.side === "user" ? right - at : left;
-    for (const p of parts) p.x += x0;
-    return { x: x0, w: at, parts };
+    return bandLayout({ left, right, side: bar.side, acts: bar.acts, pills: bar.pills ?? [], time: clock(bar.at), react: addonOn("reactions") });
   }
 
   // Which part of a band the press was on (rows take no handlers of their own): the band is a
-  // row of its own, so the list names it exactly; across, barLayout()'s places. The time
-  // isn't a button.
+  // row of its own, so the list names it exactly; across, barLayout()'s places.
   hitBar(row) {
     const x = this.press?.x;
     if (row.kind !== "band" || x === undefined || Date.now() - (this.press?.at ?? 0) > 3000) return null;
-    const p = this.barLayout(row.bar).parts.find((p) => p.what !== "time" && x >= p.x && x <= p.x + p.w);
+    const p = bandHit(this.barLayout(row.bar), x);
     if (p) this.hitLeft = p.x;
     return p?.what ?? null;
   }
@@ -1925,11 +1905,13 @@ export default class Chat extends View {
     const p = this.pressWin, local = this.press;
     let at = "pointer";
     if (p && local?.x !== undefined) {
-      const paneX = p.x - local.x, paneY = p.y - (local.y ?? 0);
-      const left = anchor ?? local.x;
-      const x = Math.max(8, Math.min(paneX + left, paneX + this.width - W - 8));
-      const rowTop = p.y - 14, rowBottom = p.y + 14;
-      const y = rowTop - H - 4 >= 8 ? rowTop - H - 4 : Math.min(rowBottom + 4, paneY + (this.height ?? 800) - H - 8);
+      // The overlay's place is in window px; its size and this view's are at zoom 1.
+      const z = this.z(), w = W * z, h = H * z;
+      const paneX = p.x - local.x * z, paneY = p.y - (local.y ?? 0) * z;
+      const left = (anchor ?? local.x) * z;
+      const x = Math.max(8, Math.min(paneX + left, paneX + this.width * z - w - 8));
+      const rowTop = p.y - 14 * z, rowBottom = p.y + 14 * z;
+      const y = rowTop - h - 4 >= 8 ? rowTop - h - 4 : Math.min(rowBottom + 4, paneY + (this.height ?? 800) * z - h - 8);
       at = { x, y: Math.max(8, y) };
     }
     const fr = this.frequent(18);
@@ -2243,7 +2225,7 @@ export default class Chat extends View {
         const rows = Object.values(menus).reduce((n, m) => n + m.models.length, 0);
         const W = 300, H = 2 + 10 + 26 + 31 * rows + 9 + 26 + 34 + 31 + 31 + 33;
         openOverlay({ mod: "chat-models", kind: "popup", frame: "none", width: W, height: H,
-          at: at ? { x: Math.max(8, at.x - W + 90), y: Math.max(8, at.y - H - 10) } : "pointer",
+          at: at ? { x: Math.max(8, at.x - (W - 90) * this.z()), y: Math.max(8, at.y - (H + 10) * this.z()) } : "pointer",
           props: { pane: this.pickKey(), remote, height: H, select: name ? findModel(menus, name) : null,
             current: { agent: c.agent, model: currentRow, effort: c.effort ?? null, fast: c.fast, perm: c.perm ?? null },
             menus, icons, permDefault: { claude: dflts.claude?.mode ?? "manual", codex: "auto", agy: null, opencode: null, muse: null } } });
@@ -2261,7 +2243,7 @@ export default class Chat extends View {
     const b = this.composerAt;
     if (this.phase === "fresh") {
       if (!this.choice?.sel || !this.choice?.data) return;
-      if (b) this.choice.at = { x: b.x + b.width - 120, y: b.y + b.height - 32, width: 80, height: 28 };
+      if (b) { const z = this.z(); this.choice.at = { x: b.x + b.width - 120 * z, y: b.y + b.height - 32 * z, width: 80 * z, height: 28 * z }; }
       choices.openMenu(this.choice, name ? findModel(this.choice.data.menus, name) : null);
       return;
     }
@@ -2270,7 +2252,7 @@ export default class Chat extends View {
       cx.timer.after(6000, (cx) => { this.note = null; cx.notify(); });
       return;
     }
-    this.openPicker(b ? { x: b.x + b.width - 90, y: b.y + b.height - 18 } : this.pickAt, cx, name);
+    this.openPicker(b ? { x: b.x + b.width - 90 * this.z(), y: b.y + b.height - 18 * this.z() } : this.pickAt, cx, name);
   }
 
   // Who the picker's Restart is for (chat-models' props.pane, back in shared "chat.restartreq"):
@@ -3316,7 +3298,8 @@ export default class Chat extends View {
   paneArea() {
     const p = this.pressWin, local = this.press;
     if (!p || local?.x === undefined) return null;
-    return { x: p.x - local.x, y: p.y - (local.y ?? 0), width: Math.round(this.width), height: Math.round(this.height ?? 700) };
+    const z = this.z();
+    return { x: p.x - local.x * z, y: p.y - (local.y ?? 0) * z, width: Math.round(this.width * z), height: Math.round((this.height ?? 700) * z) };
   }
 
   // Where this chat is and whether its box has the keyboard, for Ctrl+K's artifacts (artview.js
@@ -3445,7 +3428,7 @@ export default class Chat extends View {
     const bars = [...Array(n - lv.length).fill(0), ...lv];
     // Quiet is one thin faint line across, behind the bars.
     return h_flex().id(`${id}-wave`).relative().flex_1().min_w(0).h(28).gap(WAVE_GAP).items_center().overflow_hidden()
-      .on_size_change((size, cx) => { if (Math.abs((this.waveW ?? 0) - size.width) > 2) { this.waveW = size.width; cx.notify(); } })
+      .on_size_change((size, cx) => { const w = layoutPx(size.width, this.z()); if (Math.abs((this.waveW ?? 0) - w) > 2) { this.waveW = w; cx.notify(); } })
       .child(div().absolute().left(0).right(0).top(13.5).h(1).bg(t.dim).opacity(0.3))
       .children(bars.map((v) => v < 0.04
         ? div().w(WAVE_BAR).h(1).flex_none()
@@ -3553,11 +3536,11 @@ export default class Chat extends View {
       .child(div().relative().w_full().min_h(TEXT_ROW).px(12).pt(9).pb(4)
         // Measured, unseen: a line's height, and the words' height at the box's width (sizeBox()).
         .child(div().id("chat-line-h").absolute().top(0).left(0).opacity(0).text_size(13).child("Xg")
-          .on_size_change((size, cx) => { if (Math.abs((this.lineH ?? 0) - size.height) > 0.1) { this.lineH = size.height; this.sizeBox(); cx.notify(); } }))
+          .on_size_change((size, cx) => { const h = layoutPx(size.height, this.z()); if (Math.abs((this.lineH ?? 0) - h) > 0.1) { this.lineH = h; this.sizeBox(); cx.notify(); } }))
         .child(div().absolute().top(0).left(12).right(12).h(0).overflow_hidden().opacity(0)
           .child(div().id("chat-text-h").w_full().text_size(13)
             .child(/\n$/.test(this.box.value()) || !this.box.value() ? `${this.box.value()} ` : this.box.value())
-            .on_size_change((size, cx) => { if (Math.abs((this.textH ?? 0) - size.height) > 0.1) { this.textH = size.height; this.sizeBox(); cx.notify(); } })))
+            .on_size_change((size, cx) => { const h = layoutPx(size.height, this.z()); if (Math.abs((this.textH ?? 0) - h) > 0.1) { this.textH = h; this.sizeBox(); cx.notify(); } })))
         .child(Textarea.new(this.box).w_full().text_size(13).text_color(t.foreground)
           .when(Boolean(this.boxSpare && this.lineH), (el) => el.mb(-this.lineH)))
         .when(!this.box.value().trim(), (el) => el.child(div().absolute().top(9).left(12).text_size(13).text_color(t.dim)
@@ -3753,7 +3736,8 @@ export default class Chat extends View {
     if (st !== "working") this.stopping = false;
     this.lastWorking = st;
     const root = v_flex().id("chat").size_full().bg(t.background).text_color(t.foreground).text_size(13)
-      .on_size_change((size, cx) => {
+      .on_size_change((win, cx) => {
+        const size = layoutSize(win, this.z());
         if (Math.abs(size.width - this.width) > 1) this.width = size.width;
         this.height = size.height;
         if (this.pinned) this.stick = true;
@@ -3761,8 +3745,9 @@ export default class Chat extends View {
         cx.notify();
       })
       .on_mouse_move((e) => { if (e.bounds) this.noteArea(e.bounds); })
-      // Where a press was, for the action buttons under messages (rows can't take handlers).
-      .on_mouse_down("left", (e) => { this.press = { x: e.local_position?.x, y: e.local_position?.y, at: Date.now() }; this.pressWin = e.position; this.keepIcons = null; if (e.bounds) this.noteArea(e.bounds); })
+      // Where a press was, for the action buttons under messages (rows can't take handlers):
+      // in layout px, like the places it is checked against. pressWin stays in window px.
+      .on_mouse_down("left", (e) => { const at = layoutPoint(e.local_position, this.z()); this.press = { x: at?.x, y: at?.y, at: Date.now() }; this.pressWin = e.position; this.keepIcons = null; if (e.bounds) this.noteArea(e.bounds); })
       // Files dropped anywhere on the chat go with the next message.
       .on_drop((e, cx) => { this.addFiles(attach.paths(e.paths ?? [])); this.saveSoon(cx); this.box.focus(); cx.notify(); });
 
@@ -3840,12 +3825,12 @@ export default class Chat extends View {
       : v_flex().relative().flex_1().min_h(0).pt(8)
         .id("chat-body")
         .on_size_change((size, cx) => {
-          const was = this.listH;
-          this.listH = size.height;
-          if (was && Math.abs(was - size.height) > 0.5 && this.pinned) { this.stick = true; cx.notify(); }
+          const was = this.listH, h = layoutPx(size.height, this.z());
+          this.listH = h;
+          if (was && Math.abs(was - h) > 0.5 && this.pinned) { this.stick = true; cx.notify(); }
         })
         // How far down the list a press was, for the action bands (rows take no handlers).
-        .on_mouse_down("left", (e) => { this.bodyPress = e.local_position?.y; })
+        .on_mouse_down("left", (e) => { this.bodyPress = layoutPx(e.local_position?.y, this.z()); })
         // Rows' hover styles show on a redraw: one per 6 px the pointer moves down or up.
         .on_mouse_move((e, cx) => {
           const b = Math.floor((e.local_position?.y ?? 0) / 6);
@@ -3886,8 +3871,8 @@ export default class Chat extends View {
         .child(Scrollbar.vertical("chat-rows").absolute().inset_0())
         .child(this.measurer(rows, keys, t))
         // Cards' controls measured (strips.js hit()), and where question cards' keys come in.
-        .child(strips.measure(t, rows.filter((r) => r.kind === "cardstrip").map((r) => r.s), this.cardW, (cx) => cx.notify())
-          .child(div().id("mw-accept").flex_none().on_size_change((size, cx) => { if (this.cardW.get("accept") !== size.width) { this.cardW.set("accept", size.width); cx.notify(); } })
+        .child(strips.measure(t, rows.filter((r) => r.kind === "cardstrip").map((r) => r.s), this.cardW, (cx) => cx.notify(), this.z())
+          .child(div().id("mw-accept").flex_none().on_size_change((size, cx) => { const w = layoutPx(size.width, this.z()); if (this.cardW.get("accept") !== w) { this.cardW.set("accept", w); cx.notify(); } })
             .child(this.acceptButton(false))))
         .child(this.cards.sink("own")).child(this.workerCards.sink("worker"))
         .when(!this.pinned, (el) => {
@@ -3937,8 +3922,9 @@ export default class Chat extends View {
       .child(v_flex().w_full().children(order.map((i) => div().id(`m${this.measureGen}-${keys[i]}`).flex_none().w_full()
         .on_size_change((size, cx) => {
           if (!this.measuredAt.has(keys[i])) this.measuredAt.set(keys[i], Date.now());
-          if (this.heights.get(keys[i]) === size.height) return;
-          this.heights.set(keys[i], size.height);
+          const h = layoutPx(size.height, this.z());
+          if (this.heights.get(keys[i]) === h) return;
+          this.heights.set(keys[i], h);
           if (this.pinned) this.stick = true;
           if (this.anchor && Date.now() < this.anchor.until) this.reanchor = true;
           cx.notify();

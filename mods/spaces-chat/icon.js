@@ -8,7 +8,8 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, VirtualListScrollHandle, v_virtual_list, Scrollbar } from "gpui-base";
-import { theme, props, closeOverlay, setShared, appHome, readTextFile } from "herdr";
+import { theme, props, closeOverlay, setShared, appHome, readTextFile, settings } from "herdr";
+import { zoomOf, layoutPx } from "./core/zoom.js";
 import { PICK } from "./rename.js";
 
 const PER = 9, CELL = 36, HEAD = 28, PAD = 6;
@@ -101,7 +102,7 @@ export class IconPicker {
         .child(Input.new(this.search).flex_1().text_size(12.8).text_color(t.foreground)))
       // Sections.
       .child(v_flex().id("emoji-list-area").relative().flex_1().min_h(0).px(PAD)
-        .on_mouse_down("left", (e) => { this.pressX = e.local_position?.x ?? null; })
+        .on_mouse_down("left", (e) => { this.pressX = layoutPx(e.local_position?.x, zoomOf(settings())) ?? null; })
         .child(v_virtual_list("emoji-list", rows.length, sizes, (i) => rows[i].key, (range) => {
           this.range = range;
           return rows.slice(range.start, range.end).map((r) => {

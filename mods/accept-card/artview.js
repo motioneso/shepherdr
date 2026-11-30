@@ -64,7 +64,9 @@ export function showViewer(artifact) {
   if (artifact.modal) return showModal(artifact);
   const a = artifact.area;
   const at = a ? { x: Math.round(a.x), y: Math.round(a.y) } : { x: 0, y: 0 };
-  const size = a ? { width: Math.round(a.width), height: Math.round(a.height) } : { width: 1, height: 1 };
+  // The area is window px; an overlay's size is layout px.
+  const z = Number(settings()?.zoom) > 0 ? Number(settings().zoom) : 1;
+  const size = a ? { width: Math.round(a.width / z), height: Math.round(a.height / z) } : { width: 1, height: 1 };
   openOverlay({ kind: "popup", frame: "none", ...size, at, layout: viewerLayout(artifact) });
 }
 

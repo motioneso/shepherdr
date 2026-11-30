@@ -8,7 +8,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, VirtualListScrollHandle, v_virtual_list, Scrollbar } from "gpui-base";
-import { theme, props, setShared, closeOverlay, appHome } from "herdr";
+import { theme, props, setShared, closeOverlay, appHome, settings } from "herdr";
+import { zoomOf, layoutPx } from "./core/zoom.js";
 import * as fs from "fs/promises";
 import DATA from "./emoji-data.js";
 
@@ -114,7 +115,7 @@ export default class EmojiPicker extends View {
         .child(Input.new(this.search).flex_1().text_size(12.8).text_color(t.foreground)))
       // Sections.
       .child(v_flex().id("emoji-list-area").relative().flex_1().min_h(0).px(PAD)
-        .on_mouse_down("left", (e) => { this.pressX = e.local_position?.x ?? null; })
+        .on_mouse_down("left", (e) => { this.pressX = layoutPx(e.local_position?.x, zoomOf(settings())) ?? null; })
         .child(v_virtual_list("emoji-list", rows.length, sizes, (i) => rows[i].key, (range) => {
           this.range = range;
           return rows.slice(range.start, range.end).map((r) => {

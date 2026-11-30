@@ -10,7 +10,8 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, shared, setShared, props, exec, appHome, home, agents } from "herdr";
+import { theme, shared, setShared, props, exec, appHome, home, agents, settings } from "herdr";
+import { zoomOf, layoutPx } from "./core/zoom.js";
 import * as A from "./artifact.js";
 
 const KEY = "artifacts.markup";
@@ -93,9 +94,16 @@ function layer(m, t) {
       cx.notify();
     })
     .on_mouse_up("left", (_e, cx) => pick(m, cx))
-    .when(Boolean(shown), (el) => el.child(mark(shown, t)))
+    // Presses, sizes and the spot are in window px (the shot is cut in them); the mark is drawn in layout px.
+    .when(Boolean(shown), (el) => el.child(mark(inLayout(shown), t)))
     // The note box hides while you draw, so the picture taken on release shows the artifact.
     .when(!p, (el) => el.child(card(m, t)));
+}
+
+// A rect in window px as layout px.
+function inLayout(r) {
+  const z = zoomOf(settings());
+  return { x: layoutPx(r.x, z), y: layoutPx(r.y, z), w: layoutPx(r.w, z), h: layoutPx(r.h, z) };
 }
 
 // The press as a rect (any drag direction).
