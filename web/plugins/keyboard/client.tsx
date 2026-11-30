@@ -173,7 +173,7 @@ export default definePlugin({
           setUI({ settings: ui.settings ? null : { section: ui.device === 'phone' ? null : 0 }, kb: true })
           return true
         }
-        if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'Escape' && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
           const b = back(ui)
           if (!b) return false
           e.preventDefault()

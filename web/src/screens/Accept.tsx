@@ -4,9 +4,9 @@
 // A task no longer Ready says where it is now, with only Close. On a phone it slides up as a sheet.
 import clsx from 'clsx'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { act, closeArtifact, getState, openArtifact, taskOf, useStore } from '../kernel.ts'
+import { act, closeArtifact, getState, openArtifact, taskOf, useStore, useUI } from '../kernel.ts'
 import { Dialog } from '../rowmenu.tsx'
-import { DownIcon, NextIcon, OpenIcon, Primary } from '../ui.tsx'
+import { DownIcon, FitIcon, NextIcon, Primary } from '../ui.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 // the card's words, the summary's cut and the details as bullets: the window's own (core/accept.js)
 import * as A from '@core/accept.js'
@@ -28,6 +28,7 @@ const listeners = new Set<() => void>()
 export const openAccept = (task: string) => { open = task; for (const f of listeners) f() }
 const close = () => { open = null; for (const f of listeners) f() }
 const useOpen = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => open)
+export const useAcceptOpen = () => Boolean(useOpen())
 // The tasks whose accept runs now from this screen: their row and header say "Accepting…" meanwhile, as the window's
 // (its own accepts come in the snapshot: Task.accepting)
 const accepting = new Set<string>()
@@ -85,6 +86,7 @@ function Changes({ e }: { e: Evidence }) {
 
 export function AcceptCard() {
   const task = useOpen()
+  const viewerOpen = useUI((u) => Boolean(u.viewer))
   const named = useStore((s) => (task && s.snap ? taskOf(s.snap, task)?.name : undefined))
   const [t, setT] = useState<Shown | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -129,7 +131,7 @@ export function AcceptCard() {
   const cancel = () => (getState().ui.viewer ? closeArtifact() : close())
 
   return (
-    <Dialog title={settled ? ref : A.ACCEPT.title(ref)} sub={t?.title ?? named ?? ''} closer wide onCancel={cancel} safe
+    <Dialog title={settled ? ref : A.ACCEPT.title(ref)} sub={t?.title ?? named ?? ''} closer wide covered={viewerOpen} onCancel={cancel} safe
       cancel={settled ? A.ACCEPT.close : A.ACCEPT.cancel}
       foot={t && (error || settled) ? (
         <>
@@ -154,11 +156,13 @@ export function AcceptCard() {
             </Section>
             <Section label={A.ACCEPT.proof}>
               {e.proof ? (
-                // the proof artifact over the card, in the viewer; closing it comes back here
+                // the proof artifact opens full screen over this card; Close, Esc or phone Back lands right back here
                 <button type="button" onClick={() => openArtifact(e.proof!.id)} className="press-dim flex h-9 w-full items-center gap-2 rounded-[var(--row-radius)] bg-well px-2.5 text-left shadow-soft hover:bg-hover phone:h-11">
                   <span className="min-w-0 flex-1 truncate">{A.proofTitle(e.proof.title)}</span>
-                  <span className="shrink-0 text-xs text-fg3">{A.ACCEPT.open}</span>
-                  <OpenIcon className="size-3.5 shrink-0 text-fg3" />
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-fg2 phone:text-[0.8125rem]">
+                    <FitIcon className="size-3.5 shrink-0" />
+                    {A.ACCEPT.fullScreen}
+                  </span>
                 </button>
               ) : <p className="text-fg3">{A.ACCEPT.noProof}</p>}
             </Section>

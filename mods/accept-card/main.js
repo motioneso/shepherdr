@@ -125,7 +125,7 @@ export default class AcceptCard extends View {
     this.t = null;        // the task, with its evidence
     this.error = null;    // why it couldn't be read, or accepted
     this.busy = null;     // "accept" | "reject" | "comment" | null
-    this.opening = false; // pulling the proof
+    this.opening = null;  // "modal" | "full" | null while pulling the proof
     this.details = false; // Details unfolded
     this.sentNote = null; // brief confirmation after sending a comment
     this.commentFocus = false;
@@ -239,15 +239,16 @@ export default class AcceptCard extends View {
     });
   }
 
-  // The proof in a modal over this card (artview.js: its mod is made in this app first, pulled
-  // from the task's machine); closing it comes back here as it was.
-  openProof(cx) {
+  // The proof over this card (artview.js: its mod is made in this app first, pulled from the
+  // task's machine); full=true fills the window, full=false opens a fitting modal with a
+  // full-screen button in its bar. Closing either comes back here as it was.
+  openProof(cx, full = false) {
     const proof = this.t?.evidence?.proof, machine = props()?.machine ?? null;
     if (!proof || this.opening) return;
-    this.opening = true;
+    this.opening = full ? "full" : "modal";
     cx.spawn(async (cx) => {
-      await openViewer({ id: proof.id, title: proof.title, machine, modal: true });
-      this.opening = false;
+      await openViewer({ id: proof.id, title: proof.title, machine, fromAccept: true, ...(full ? {} : { modal: true }) });
+      this.opening = null;
       cx.notify();
     });
   }
@@ -292,16 +293,26 @@ export default class AcceptCard extends View {
       .child(div().text_color(c.state === "none" ? t.muted : t.foreground).child(c.text));
   }
 
-  // Proof: a row that looks pressable, opening the artifact in a modal.
+  // Proof: a row opening the artifact in a modal, beside a clear full-screen button.
   proof(t, e) {
     if (!e.proof) return div().text_color(t.muted).child(ACCEPT.noProof);
-    return h_flex().id("open-proof").w_full().h(32).px(10).gap(8).items_center().rounded(RADIUS.card)
-      .border_1().border_color(t.border).bg(t.surface).cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.openProof(cx); cx.notify(); })
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground)
-        .child(this.opening ? ACCEPT.opening : proofTitle(e.proof.title)))
-      .child(div().flex_none().text_size(TEXT.label).text_color(t.muted).child(ACCEPT.open))
-      .child(svg("mods/chat-image/external-link.svg").size(13).flex_none().text_color(t.muted));
+    const busy = Boolean(this.opening);
+    return h_flex().w_full().gap(6).items_center()
+      .child(h_flex().id("open-proof").flex_1().min_w(0).h(32).px(10).gap(8).items_center().rounded(RADIUS.card)
+        .border_1().border_color(t.border).bg(t.surface)
+        .when(!busy, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.openProof(cx, false); cx.notify(); }))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground)
+          .child(this.opening === "modal" ? ACCEPT.opening : proofTitle(e.proof.title)))
+        .child(div().flex_none().text_size(TEXT.label).text_color(t.muted).child(ACCEPT.open))
+        .child(svg("mods/chat-image/external-link.svg").size(13).flex_none().text_color(t.muted)))
+      .child(h_flex().id("open-proof-full").flex_none().h(32).px(10).gap(6).items_center().rounded(RADIUS.card)
+        .border_1().border_color(t.border).bg(t.surface).text_color(t.muted).tooltip(ACCEPT.fullScreen)
+        .when(!busy, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.openProof(cx, true); cx.notify(); }))
+        .child(svg("mods/chat-image/maximize.svg").size(13).flex_none())
+        .child(div().flex_none().text_size(TEXT.label).font_medium()
+          .child(this.opening === "full" ? ACCEPT.opening : ACCEPT.fullScreen)));
   }
 
   // Details: folded; its header is the toggle, the long text below it selectable.

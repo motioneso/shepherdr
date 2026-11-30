@@ -123,7 +123,14 @@ export function artifactBar(view, a, handle) {
     .child(textBtn("markup", "mods/chat-image/markup.svg", marking ? "Done" : "Mark up", null,
       () => setShared(MARKUP, marking ? null : { mod: a.mod, where: "viewer", at: Date.now() }), marking, t))
     .child(rule(t))
-    .when(!a.modal && hasSidebarView(), (el) => el
+    .when(Boolean(a.modal), (el) => el
+      .child(textBtn("full-screen", "mods/chat-image/maximize.svg", "Full screen", "Full screen", () => {
+        if (marking) setShared(MARKUP, null);
+        closeOverlay(props()?.overlay);
+        showViewer({ ...a, modal: false, fromAccept: true, version: shown, latest });
+      }, false, t))
+      .child(rule(t)))
+    .when(!a.modal && !a.fromAccept && hasSidebarView(), (el) => el
       .child(iconBtn("sidebar", "mods/chat-image/panel-right.svg", "Open in sidebar", () => {
         if (marking) setShared(MARKUP, null);
         const done = showInSidebar({ ...a, latest });

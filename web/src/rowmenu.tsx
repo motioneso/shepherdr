@@ -134,7 +134,7 @@ export function RowMenu({ menu, label, className, children }: { menu: RowMenuSta
  * The window's larger cards (the Accept card): sub, a muted line under the title; closer, the × at its top right that
  * closes it as Cancel does; foot, lines over the buttons that stay put while the body scrolls; wide, 640 across.
  */
-export function Dialog({ title, sub, closer, foot, wide, children, buttons, safe, cancel = 'Cancel', onCancel, onDismiss = onCancel }: { title: string; sub?: ReactNode; closer?: boolean; foot?: ReactNode; wide?: boolean; children: ReactNode; buttons: ReactNode; safe?: boolean; cancel?: string; onCancel: () => void; onDismiss?: () => void }) {
+export function Dialog({ title, sub, closer, foot, wide, covered, children, buttons, safe, cancel = 'Cancel', onCancel, onDismiss = onCancel }: { title: string; sub?: ReactNode; closer?: boolean; foot?: ReactNode; wide?: boolean; covered?: boolean; children: ReactNode; buttons: ReactNode; safe?: boolean; cancel?: string; onCancel: () => void; onDismiss?: () => void }) {
   const phone = useUI((u) => u.device === 'phone')
   const shade = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -143,8 +143,12 @@ export function Dialog({ title, sub, closer, foot, wide, children, buttons, safe
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
   const dismissing = useRef(onDismiss)
   dismissing.current = onDismiss
+  // while another layer (the full-screen proof viewer) sits over this dialog, let it own Esc and Tab
+  const coveredRef = useRef(Boolean(covered))
+  coveredRef.current = Boolean(covered)
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (coveredRef.current) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopImmediatePropagation()
