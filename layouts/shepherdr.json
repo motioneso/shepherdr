@@ -174,13 +174,6 @@
                                   }
                                 },
                                 {
-                                  "id": "tasks-thread-term",
-                                  "type": "block",
-                                  "content": {
-                                    "agent": "focused"
-                                  }
-                                },
-                                {
                                   "id": "tasks-thread-files",
                                   "type": "block",
                                   "content": {
