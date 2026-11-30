@@ -516,6 +516,7 @@ export default class Chat extends View {
     this.keysMemo = null;
     this.sizesMemo = null;
     this.rowsVer = (this.rowsVer ?? 0) + 1;
+    this.rowsFullVer = (this.rowsFullVer ?? 0) + 1;
     this.keysVer = (this.keysVer ?? 0) + 1;
     this.heightsVer = (this.heightsVer ?? 0) + 1;
   }
@@ -688,16 +689,29 @@ export default class Chat extends View {
   // panes(), shared() and spaceTasks inside render() (GENE-51). Guarded at 250 ms in case a render
   // is interrupted before finally clears this.frame.
   activeFrame() {
-    return this.frame && Date.now() - this.frame.at < 250 ? this.frame : null;
+    return this.frame && Date.now() - this.frame.at < 1000 ? this.frame : null;
+  }
+
+  termInfo() {
+    const f = this.activeFrame();
+    if (f?.termInfo) return f.termInfo;
+    const m = new Map();
+    let sig = "";
+    for (const k of terminals()) {
+      m.set(k.address, k);
+      sig += `${k.address}:${k.name ?? ""}:${k.labels?.["herdr.role"] ?? ""}|`;
+    }
+    const info = { map: m, sig };
+    if (f) f.termInfo = info;
+    return info;
   }
 
   termMap() {
-    const f = this.activeFrame();
-    if (f?.termMap) return f.termMap;
-    const m = new Map();
-    for (const k of terminals()) m.set(k.address, k);
-    if (f) f.termMap = m;
-    return m;
+    return this.termInfo().map;
+  }
+
+  termSig() {
+    return this.termInfo().sig;
   }
 
   termOf(addr) {
@@ -1152,6 +1166,7 @@ export default class Chat extends View {
     this.conv = new Conversation(this.kind);
     this.conv.feed(this.records);
     this.rowsVer = (this.rowsVer ?? 0) + 1;
+    this.rowsFullVer = (this.rowsFullVer ?? 0) + 1;
     // A log read from its start (a new agent's first message makes it) may already hold
     // messages sent from here.
     this.settlePending();
@@ -1945,7 +1960,7 @@ export default class Chat extends View {
     if (!target) return;
     this.pinned = false;
     // A jump into a folded reply opens it.
-    if (target.blk) { this.unfolded.add(target.blk); this.rowsVer = (this.rowsVer ?? 0) + 1; }
+    if (target.blk) { this.unfolded.add(target.blk); this.rowsVer = (this.rowsVer ?? 0) + 1; this.rowsFullVer = (this.rowsFullVer ?? 0) + 1; }
     this.scroll.scroll_to_item(rows.indexOf(target), "center");
     this.flash = { id: target.id, on: true };
   }
@@ -2082,6 +2097,7 @@ export default class Chat extends View {
     mine.set(emoji, on);
     this.myReacts.set(id, mine);
     this.rowsVer = (this.rowsVer ?? 0) + 1;
+    this.rowsFullVer = (this.rowsFullVer ?? 0) + 1;
     if (on) this.useEmoji(emoji);
     const line = reactionLine(emoji, text, on);
     const st = this.status();
@@ -2589,26 +2605,32 @@ export default class Chat extends View {
       : "";
     const queueSig = queue.length ? queue.map((q) => q.id).join(",") : "";
     const findQ = this.findQuery();
-    // A long conversation makes thousands of rows: reuse the last render's list whenever none of
-    // its inputs changed (hover redraws, scroll, composer typing, measurement ticks).
-    const sig = [
-      this.start, items, items.length, lastItem?.id, lastItem?.text?.length, lastItem?.closed, lastItem?.steps?.length,
-      st, arts, news, this.addr, this.machine, this.kind, this.folder,
+    const termSig = this.termSig();
+    let reactTotal = 0;
+    if (this.conv?.reactions?.size) for (const v of this.conv.reactions.values()) reactTotal += v.length;
+    // Inputs that can affect earlier items (0 .. items.length - 2). When these match across renders,
+    // an append or streaming update on the last item reuses the already-built prefix in O(1).
+    const baseSig = [
+      this.start, items, arts, news, this.addr, this.machine, this.kind, this.folder,
       this.spaceTasks, this.tasks, this.firstTask, this.t?.template, this.t?.labels?.["herdr.task"],
       this.askEnds, this.askEnds.length, screenSig, cardsSig, findQ, this.width,
-      this.rowsVer ?? 0, this.conv?.reactions?.size ?? 0,
-      this.replied, this.replied.length, pendingSig, queueSig,
-      this.note?.id, this.note?.text, this.todayStart, wt.size,
+      this.rowsFullVer ?? 0, this.conv?.reactions?.size ?? 0, reactTotal,
+      this.todayStart, wt.size, termSig,
+    ];
+    // Full signature: reuse the entire rows array on hover redraws, scroll, typing, measurement ticks.
+    const sig = [
+      ...baseSig,
+      items.length, lastItem?.id, lastItem?.text?.length, lastItem?.closed, lastItem?.steps?.length,
+      st, this.rowsVer ?? 0, this.replied, this.replied.length, pendingSig, queueSig,
+      this.note?.id, this.note?.text,
     ];
     if (this.rowsMemo && !this.rowsMemo.hasPendingArt && this.rowsMemo.sig.every((v, i) => v === sig[i])) {
+      this.rowsMemo.reusedFromRows = null;
+      this.rowsMemo.reusedLen = this.rowsMemo.rows.length;
+      this.rowsMemo.itemsProcessed = 0;
       return this.rowsMemo.rows;
     }
 
-    const out = [];
-    // The rows from `from` on are one message's block (spaced()).
-    const block = (from, blk) => { for (let k = from; k < out.length; k++) out[k].blk = blk; };
-    if (this.start === 0) out.push({ kind: "top", id: "top" });
-    else if (this.start) out.push({ kind: "loading", id: "loading" });
     // Start screens answered or gone (screens.js): this agent's, and a Coordinator's workers'.
     const screenEnds = [[this.addr, null], ...wt].flatMap(([addr, x]) => (addr ? cardsOf(addr, screens) : [])
       .filter((c) => c.state !== "open").map((c) => ({ at: x?.ref ? this.afterNews(x.ref, c.opened) : c.opened,
@@ -2621,14 +2643,44 @@ export default class Chat extends View {
     const tasks = [...news.extra, ...this.askEnds.map((e) => ({ at: e.at, row: { kind: "askend", id: `ae:${e.id}`, text: `${e.title} · ${e.how}` } })), ...screenEnds,
       ...cards.filter((c) => !(c === ownQ && qAt >= 0)).map((c) => ({ at: c.at, card: c }))]
       .sort((a, b) => a.at - b.at);
+
+    // Tail-incremental prefix reuse: when only the last item streamed or new item(s) were appended
+    // (or status/pending/queue/note changed), reuse all spaced rows before the last item.
+    const prevMemo = this.rowsMemo;
+    const prevPre = prevMemo?.prefix ?? null;
+    const canReusePrefix = Boolean(
+      prevPre && !ownQ && !prevPre.hasPendingArt &&
+      items.length > prevPre.itemCount &&
+      prevPre.baseSig.every((v, i) => v === baseSig[i]) &&
+      items[prevPre.itemCount - 1]?.id === prevPre.itemId &&
+      items[prevPre.itemCount - 1]?.text === prevPre.itemText &&
+      items[prevPre.itemCount - 1]?.steps?.length === prevPre.itemSteps &&
+      items[prevPre.itemCount - 1]?.closed === prevPre.itemClosed,
+    );
+
+    const out = canReusePrefix ? [prevPre.anchorRow] : [];
+    const initPrev = canReusePrefix ? prevPre.anchorPrev : null;
+    // The rows from `from` on are one message's block (spaced()).
+    const block = (from, blk) => { for (let k = from; k < out.length; k++) out[k].blk = blk; };
+    if (!canReusePrefix) {
+      if (this.start === 0) out.push({ kind: "top", id: "top" });
+      else if (this.start) out.push({ kind: "loading", id: "loading" });
+    }
+    const imgPaths = canReusePrefix ? prevPre.imgPaths.slice() : [];
+    const cardStrips = canReusePrefix ? prevPre.cardStrips.slice() : [];
     // A card is a run of strips, one list row each (strips.js), kept together as one block.
-    const putCard = (c) => c.strips.forEach((s, j) => out.push({ kind: "cardstrip", id: `cs:${c.id}:${s.key}`, s, blk: c.id, first: j === 0, last: j === c.strips.length - 1,
-      sig: strips.sig(s), owner: c.owner, ask: c.ask }));
+    const putCard = (c) => c.strips.forEach((s, j) => {
+      cardStrips.push(s);
+      out.push({ kind: "cardstrip", id: `cs:${c.id}:${s.key}`, s, blk: c.id, first: j === 0, last: j === c.strips.length - 1,
+        sig: strips.sig(s), owner: c.owner, ask: c.ask });
+    });
     const put = (e) => { if (e.card) putCard(e.card); else out.push(e.row); };
-    let ti = 0;
+    let ti = canReusePrefix ? prevPre.ti : 0;
     // A day's line where a new day starts (Today, Yesterday, a weekday, a date), the first too.
     // Fast-path consecutive timestamps in the same local calendar day without allocating Date objects.
-    let lastDay = -1, curDayStart = -1, curDayEnd = -1;
+    let lastDay = canReusePrefix ? prevPre.lastDay : -1;
+    let curDayStart = canReusePrefix ? prevPre.curDayStart : -1;
+    let curDayEnd = canReusePrefix ? prevPre.curDayEnd : -1;
     const nowDate = new Date(now);
     const dated = (at) => {
       if (!(at > 1e12)) return;
@@ -2640,9 +2692,20 @@ export default class Chat extends View {
       if (d > lastDay) { lastDay = d; out.push({ kind: "day", id: `day:${d}`, text: dayLabel(at, nowDate) }); }
     };
     const ft = this.firstTask?.trim();
-    let hasPendingArt = false, hasAnyArt = false;
-    const imgPaths = [], cardStrips = [];
-    for (let i = 0; i < items.length; i++) {
+    let hasPendingArt = canReusePrefix ? prevPre.hasPendingArt : false;
+    let hasAnyArt = canReusePrefix ? prevPre.hasAnyArt : false;
+    const startIdx = canReusePrefix ? prevPre.itemCount : 0;
+    let snap = null;
+    for (let i = startIdx; i < items.length; i++) {
+      // Snapshot right before the last item so the next streaming chunk or append resumes here in O(1).
+      if (i === items.length - 1 && i > 0 && (canReusePrefix ? out.length >= 1 : out.length >= 2)) {
+        const prevItem = items[i - 1];
+        snap = {
+          rawLen: out.length, ti, lastDay, curDayStart, curDayEnd, hasPendingArt, hasAnyArt,
+          imgCount: imgPaths.length, cardStripCount: cardStrips.length, itemCount: i,
+          itemId: prevItem?.id, itemText: prevItem?.text, itemSteps: prevItem?.steps?.length, itemClosed: prevItem?.closed,
+        };
+      }
       let x = items[i];
       while (ti < tasks.length && x.at && tasks[ti].at < x.at) { dated(tasks[ti].at); put(tasks[ti++]); }
       if (i === qAt) { putCard(ownQ); continue; }
@@ -2747,9 +2810,35 @@ export default class Chat extends View {
     }
     if (this.note) out.push({ kind: "note", id: this.note.id, text: this.note.text });
     if (out.length) out.push({ kind: "end", id: "end" });
-    for (const r of out) if (r.kind === "cardstrip") cardStrips.push(r.s);
-    const spaced = this.spaced(out);
-    this.rowsMemo = { sig, rows: spaced, hasPendingArt, hasAnyArt, imgPaths, cardStrips };
+    const snapRawIdx = snap ? snap.rawLen - 1 : -1;
+    const { out: tailSpaced, snapSpacedLen } = this.spacedSlice(out, initPrev, snapRawIdx);
+    const reusedLen = canReusePrefix ? prevPre.spacedLen : 0;
+    const spaced = canReusePrefix ? prevMemo.rows.slice(0, reusedLen).concat(tailSpaced) : tailSpaced;
+    const prefix = snap && snapSpacedLen >= 0 ? {
+      baseSig,
+      itemCount: snap.itemCount,
+      itemId: snap.itemId,
+      itemText: snap.itemText,
+      itemSteps: snap.itemSteps,
+      itemClosed: snap.itemClosed,
+      anchorPrev: snapRawIdx > 0 ? out[snapRawIdx - 1] : initPrev,
+      anchorRow: out[snapRawIdx],
+      spacedLen: reusedLen + snapSpacedLen,
+      ti: snap.ti,
+      lastDay: snap.lastDay,
+      curDayStart: snap.curDayStart,
+      curDayEnd: snap.curDayEnd,
+      hasPendingArt: snap.hasPendingArt,
+      hasAnyArt: snap.hasAnyArt,
+      imgPaths: imgPaths.slice(0, snap.imgCount),
+      cardStrips: cardStrips.slice(0, snap.cardStripCount),
+    } : null;
+    this.rowsMemo = {
+      sig, rows: spaced, hasPendingArt, hasAnyArt, imgPaths, cardStrips, prefix,
+      reusedFromRows: canReusePrefix ? prevMemo.rows : null,
+      reusedLen,
+      itemsProcessed: items.length - startIdx,
+    };
     return spaced;
   }
 
@@ -2793,6 +2882,7 @@ export default class Chat extends View {
   toggleFold(row, rows) {
     this.pinned = false;
     this.rowsVer = (this.rowsVer ?? 0) + 1;
+    this.rowsFullVer = (this.rowsFullVer ?? 0) + 1;
     if (!this.unfolded.has(row.of)) { this.unfolded.add(row.of); return; }
     this.unfolded.delete(row.of);
     const i = rows.findIndex((r) => r.blk === row.of && r.kind !== "replyref");
@@ -2805,15 +2895,21 @@ export default class Chat extends View {
   // (tools, "Message from …", artifact lines) sitting tight together, a card. A band is always
   // ACT_ROW: BAND_IN of air, then the actions' row at its foot, shown or not.
   spaced(rows) {
+    return this.spacedSlice(rows).out;
+  }
+
+  spacedSlice(rows, initPrev = null, snapRawIdx = -1) {
     const quiet = (r) => r.kind === "tools" || r.kind === "brief" || r.kind === "askend" || r.kind === "tasknews" || (r.kind === "artifact" && (r.line || r.pending));
     const of = (r) => r.blk ?? (quiet(r) ? "quiet" : r.id);
     // How far a row's words sit inside its edge once its outer room is gone (a reply line's
     // small text sits in an 18 px line; it only ever starts a block).
     const inset = (r, edge) => (quiet(r) ? QUIET_IN[edge] : r.kind === "replyref" ? 5 : 0);
     const out = [];
+    let snapSpacedLen = -1;
     for (let i = 0; i < rows.length; i++) {
-      let r = rows[i];
-      const prev = rows[i - 1], next = rows[i + 1];
+      if (i === snapRawIdx) snapSpacedLen = out.length;
+      const r = rows[i];
+      const prev = i === 0 ? initPrev : rows[i - 1], next = rows[i + 1];
       const top0 = !prev || of(prev) !== of(r), last = !next || of(next) !== of(r);
       // A message's last row sits flush on its band.
       const bot0 = last || next?.kind === "band";
@@ -2827,7 +2923,7 @@ export default class Chat extends View {
         out.push({ kind: "gap", id: `g:${r.id}`, h });
       }
     }
-    return out;
+    return { out, snapSpacedLen };
   }
 
   // Who sent a message with hc (<hc from="t7 herd-12-fix-login">): its role or task as people
@@ -3869,7 +3965,10 @@ export default class Chat extends View {
   // Map item id -> { id, title, version (its latest), v (this publish's), latest }.
   resolveArts(items) {
     // core/chat-view.js: the web app's chat finds them the same way.
-    const sig = [items, items.length, items[items.length - 1]?.id, this.arts, this.addr];
+    // Key on artifact items rather than total items.length so normal messages don't invalidate the cache.
+    let artCount = 0, lastArtId = null;
+    for (let i = 0; i < items.length; i++) if (items[i].kind === "artifact") { artCount++; lastArtId = items[i].id; }
+    const sig = [artCount, lastArtId, this.arts, this.addr];
     if (this.artsMemo?.sig.every((v, i) => v === sig[i])) return this.artsMemo.out;
     const out = resolveArtifacts(items, this.arts, String(this.addr ?? "").split("/").pop());
     this.artsMemo = { sig, out };
@@ -4097,6 +4196,10 @@ export default class Chat extends View {
     let keys;
     if (this.keysMemo && this.keysMemo.rows === rows && this.keysMemo.findQ === findQ && this.keysMemo.kv === kv) {
       keys = this.keysMemo.keys;
+    } else if (meta?.reusedFromRows && this.keysMemo && this.keysMemo.rows === meta.reusedFromRows && this.keysMemo.findQ === findQ && this.keysMemo.kv === kv) {
+      keys = this.keysMemo.keys.slice(0, meta.reusedLen);
+      for (let i = meta.reusedLen; i < rows.length; i++) keys.push(this.key(rows[i]));
+      this.keysMemo = { rows, findQ, kv, keys };
     } else {
       keys = rows.map((x) => this.key(x));
       this.keysMemo = { rows, findQ, kv, keys };
@@ -4109,14 +4212,14 @@ export default class Chat extends View {
       const guessMemo = (this.guessMemo ??= new Map());
       if (guessMemo.size > 6000) guessMemo.clear();
       // Every size a real number of pixels: one NaN, zero or runaway height leaves the list blank.
-      sizes = rows.map((x, i) => {
-        let h = this.heights.get(keys[i]);
+      const sizeOf = (x, k) => {
+        let h = this.heights.get(k);
         if (h === undefined) {
           if (x.kind === "band" || x.kind === "gap") h = x.h;
           else if (x.kind === "end") h = 10;
           else {
-            h = guessMemo.get(keys[i]);
-            if (h === undefined) { h = this.guessBare(x); guessMemo.set(keys[i], h); }
+            h = guessMemo.get(k);
+            if (h === undefined) { h = this.guessBare(x); guessMemo.set(k, h); }
           }
         }
         // Plain replies are measured a little short: they get room for it.
@@ -4124,7 +4227,13 @@ export default class Chat extends View {
         // The row's drawn height: its hover actions sit at this row's foot, over the band row's.
         if (Number.isFinite(h) && h > 0) this.fullH.set(x.id, Math.min(h, 40000));
         return Number.isFinite(h) && h > 0 ? Math.min(h, 40000) : 60;
-      });
+      };
+      if (meta?.reusedFromRows && this.sizesMemo && this.sizesMemo.rows === meta.reusedFromRows && this.sizesMemo.hv === hv && this.sizesMemo.w === this.width) {
+        sizes = this.sizesMemo.sizes.slice(0, meta.reusedLen);
+        for (let i = meta.reusedLen; i < rows.length; i++) sizes.push(sizeOf(rows[i], keys[i]));
+      } else {
+        sizes = rows.map((x, i) => sizeOf(x, keys[i]));
+      }
       this.sizesMemo = { rows, keys, hv, w: this.width, sizes };
     }
     this.follow_bottom(rows);

@@ -263,8 +263,10 @@ export default class Tasks extends View {
     const byId = new Map(), byKey = new Map();
     for (const s of spaces()) {
       if (!byId.has(s.id)) byId.set(s.id, s);
-      const k = `${s.machine ?? ""}\0${s.folder ?? ""}`;
-      if (!byKey.has(k)) byKey.set(k, s);
+      if (s.folder != null) {
+        const k = `${s.machine ?? "\x01"}\0${s.folder}`;
+        if (!byKey.has(k)) byKey.set(k, s);
+      }
     }
     const idx = { byId, byKey };
     if (f) f.spaceIdx = idx;
@@ -276,10 +278,14 @@ export default class Tasks extends View {
     if (f?.listIdx) return f.listIdx;
     const byFolder = new Map(), bySlug = new Map();
     for (const l of this.lists) {
-      const fk = `${l.machine ?? ""}\0${l.folder ?? ""}`;
-      if (!byFolder.has(fk)) byFolder.set(fk, l);
-      const sk = `${l.machine ?? ""}\0${l.slug ?? ""}`;
-      if (!bySlug.has(sk)) bySlug.set(sk, l);
+      if (l.folder != null) {
+        const fk = `${l.machine ?? "\x01"}\0${l.folder}`;
+        if (!byFolder.has(fk)) byFolder.set(fk, l);
+      }
+      if (l.slug != null) {
+        const sk = `${l.machine ?? "\x01"}\0${l.slug}`;
+        if (!bySlug.has(sk)) bySlug.set(sk, l);
+      }
     }
     const idx = { byFolder, bySlug };
     if (f) f.listIdx = idx;
@@ -837,8 +843,8 @@ export default class Tasks extends View {
     const m = x.machine ?? (x.terminal ? machineOf(x.terminal) : null);
     const { byId: spById, byKey: spByKey } = this.spaceIndex();
     if (x.folder) {
-      const list = this.listIndex().byFolder.get(`${m ?? ""}\0${x.folder}`) ?? null;
-      const sp = spByKey.get(`${m ?? ""}\0${x.folder}`) ?? null;
+      const list = this.listIndex().byFolder.get(`${m ?? "\x01"}\0${x.folder}`) ?? null;
+      const sp = spByKey.get(`${m ?? "\x01"}\0${x.folder}`) ?? null;
       const fallback = String(x.folder).split("/").filter(Boolean).pop() ?? null;
       return { machine: m, folder: x.folder, name: x.name ?? (list ? placeName(list) : sp?.name ?? fallback) };
     }
@@ -1217,7 +1223,10 @@ export default class Tasks extends View {
 
   // A machine's list, by its slug (the herdr.task label's first part).
   listOf(slug, machine) {
-    return this.listIndex().bySlug.get(`${machine ?? ""}\0${slug ?? ""}`) ?? null;
+    if (slug == null) return null;
+    const f = this.activeFrame();
+    if (!f) return this.lists.find((l) => l.slug === slug && (l.machine ?? null) === (machine ?? null)) ?? null;
+    return this.listIndex().bySlug.get(`${machine ?? "\x01"}\0${slug}`) ?? null;
   }
 
   // What a row says of where it is, on its right, as far as its group doesn't say it already

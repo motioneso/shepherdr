@@ -338,6 +338,18 @@ describe("Artifacts panel render budget (1,200+ items)", () => {
     expect(readCounts.home).toBe(1);
     expect(readCounts.shared).toBe(1);
     expect(panel.pageLimit).toBeNull();
+    expect(nodesById.get("art-less")).toBeUndefined();
+
+    // Shrinking items <= baseCap while expanded also hides "Show less".
+    panel.query.set_value("");
+    panel.pageLimit = 40;
+    const allItems = panel.items;
+    panel.items = allItems.slice(0, 10);
+    resetReadCounts();
+    panel.render(fakeCx);
+    expect(nodesById.get("art-less")).toBeUndefined();
+    panel.items = allItems;
+    panel.pageLimit = null;
 
     // Broad search matching > 20 items stays capped and fast.
     panel.query.set_value("proof");
@@ -758,7 +770,7 @@ describe("Chat panel render budget (1,000 messages + 1,000 spaceTasks)", () => {
     panel.render(fakeCx);
     expect(panel.rowsMemo.rows.find((r) => r.id === firstFold.id)?.open).toBe(true);
 
-    // Hover redraw (warm path): reuses memoized rows/keys/sizes and stays well under 50ms.
+    // Hover redraw (warm path): reuses memoized rows/keys/sizes with 0 items rebuilt.
     resetReadCounts();
     termFindCalls = 0;
     workerTasksCalls = 0;
@@ -766,25 +778,58 @@ describe("Chat panel render budget (1,000 messages + 1,000 spaceTasks)", () => {
     panel.render(fakeCx);
     expect(workerTasksCalls).toBe(1);
     expect(termFindCalls).toBeLessThanOrEqual(1);
+    expect(panel.rowsMemo.itemsProcessed).toBe(0);
     expect(bestOf(5, () => {
       panel.hoverBand = (panel.hoverBand ?? 0) + 1;
       panel.render(fakeCx);
     })).toBeLessThan(50);
 
-    // Appending a new message invalidates rowsMemo and updates the rendered rows cleanly,
-    // while still staying under 50ms.
+    // Appending a new message uses tail-incremental prefix reuse (only 2 items rebuilt)
+    // and produces output byte-for-byte identical to a full rebuild.
     items.push({ id: "m-new-1000", kind: "agent", at: Date.now(), text: "Fresh streaming reply." });
     panel.rowsVer = (panel.rowsVer ?? 0) + 1;
     resetReadCounts();
     termFindCalls = 0;
     workerTasksCalls = 0;
-    const t0 = performance.now();
     panel.render(fakeCx);
-    const appendMs = performance.now() - t0;
     expect(workerTasksCalls).toBe(1);
     expect(termFindCalls).toBeLessThanOrEqual(1);
+    expect(panel.rowsMemo.itemsProcessed).toBe(2);
+    expect(panel.rowsMemo.reusedLen).toBeGreaterThan(3000);
     expect(panel.rowsMemo.rows.some((r) => r.id === "m-new-1000")).toBe(true);
-    expect(appendMs).toBeLessThan(50);
+    const incrementalSnapshot = JSON.stringify(panel.rowsMemo.rows);
+
+    // Streaming chunk on the last item rebuilds only 1 item.
+    items[items.length - 1].text += " More streamed words.";
+    panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+    panel.render(fakeCx);
+    expect(panel.rowsMemo.itemsProcessed).toBe(1);
+    expect(panel.rowsMemo.reusedLen).toBeGreaterThan(3000);
+    const streamedIncremental = JSON.stringify(panel.rowsMemo.rows);
+
+    // Full rebuild matches tail-incremental output exactly.
+    panel.rowsMemo = null;
+    panel.render(fakeCx);
+    expect(JSON.stringify(panel.rowsMemo.rows)).toBe(streamedIncremental);
+    expect(incrementalSnapshot).not.toBe(streamedIncremental);
+
+    // Incremental append stays well under 50ms even across repeated appends.
+    let seq = 1;
+    expect(bestOf(5, () => {
+      items.push({ id: `m-seq-${seq}`, kind: "agent", at: Date.now(), text: `Reply ${seq++}` });
+      panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+      panel.render(fakeCx);
+    })).toBeLessThan(50);
+
+    // Terminal rename invalidates rowsMemo via termSig() so sender labels never go stale.
+    state.terminals[11] = {
+      ...state.terminals[11],
+      name: "gene-11-worker",
+      labels: { "herdr.task": "general#11", "herdr.role": "worker" },
+    };
+    panel.render(fakeCx);
+    const updatedBrief = panel.rowsMemo.rows.find((r) => r.kind === "brief" && r.id === "m-10");
+    expect(updatedBrief?.label).toBe("Message from GENE-11");
 
     // Find mode renders accurately and stays under 50ms.
     panel.finding = true;

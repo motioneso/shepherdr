@@ -213,7 +213,7 @@ export default class Artifacts extends View {
     const cap = this.pageLimit ?? baseCap;
     const cut = shown.length > cap ? shown.length - cap : 0;
     const visible = cut ? shown.slice(0, cap) : shown;
-    const expanded = cap > baseCap;
+    const expanded = cap > baseCap && shown.length > baseCap;
     return v_flex().id("artifacts").size_full().min_h(0).rounded(RADIUS.card).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(TEXT.body)
       .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().font_semibold().child("Artifacts"))

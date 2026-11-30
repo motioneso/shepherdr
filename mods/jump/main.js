@@ -245,7 +245,8 @@ export default class Jump extends View {
         if (task.archived && !q) continue;
         const ref = `${list.prefix}-${task.id}`;
         if (words && !matches(words, ref, task.title, task.progress?.text, task.summary, task.waits, task.attention, spName, list.name, mn)) continue;
-        const at = Math.max(0, task.archived || 0, task.done_at || 0, task.ready_at || 0, task.progress?.at || 0, task.started || 0, task.created || 0);
+        const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+        const at = Math.max(0, num(task.archived), num(task.done_at), num(task.ready_at), num(task.progress?.at), num(task.started), num(task.created));
         buckets.task.push({ kind: "task", key: `t:${list.machine ?? ""}:${list.slug}#${task.id}`, ref, label: task.title, pct: task.progress?.done, at, _list: list, _task: task, _place: place });
       }
     }
