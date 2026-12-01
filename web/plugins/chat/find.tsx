@@ -60,6 +60,19 @@ export function FindBar({ chatKey }: { chatKey: string }) {
     return () => clearTimeout(t)
   }, [!!f, q, msgs, current])
   useEffect(() => () => void highlights()?.delete('find'), [])
+  // while words are searched for, earlier pages are read one after another (up to the most a search keeps), so
+  // a match is found however old it is
+  const size = msgs?.length ?? 0
+  const last = useRef({ size: -1, stalls: 0 })
+  useEffect(() => { last.current.stalls = 0 }, [q, !!f])
+  const searching = !!f && !!q.trim() && earlier && size < 20000 && last.current.stalls < 3
+  useEffect(() => {
+    if (!searching || loading) return
+    // pages that add no messages three times over end the search
+    last.current = { size, stalls: last.current.size === size ? last.current.stalls + 1 : 0 }
+    setLoading(true)
+    void act({ type: 'earlier', chat: chatKey } as never).catch(() => { last.current.stalls = 3 }).finally(() => setLoading(false))
+  }, [searching, loading, size])
   // the match being looked at comes into view; while typing, once the words settle
   useEffect(() => {
     if (!current) return
@@ -105,7 +118,7 @@ export function FindBar({ chatKey }: { chatKey: string }) {
         {earlier ? (
           <button type="button" disabled={loading} onClick={() => { setLoading(true); void act({ type: 'earlier', chat: chatKey } as never).finally(() => setLoading(false)) }}
             className="h-[26px] shrink-0 rounded-[6px] px-2 text-[0.75rem] text-fg2 hover:bg-hover hover:text-fg phone:h-9 phone:text-[0.8125rem]">
-            {loading ? 'Loading…' : WORDS.searchEarlier}
+            {loading ? 'Searching…' : WORDS.searchEarlier}
           </button>
         ) : null}
         <IconButton label="Older match" disabled={found.length < 2} className={roundBtn} onClick={() => step(1)}>

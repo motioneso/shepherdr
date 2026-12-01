@@ -9,6 +9,8 @@ import { BgJobs } from "./bg-jobs.js";
 
 export const PAGE = 200;
 export const KEEP = 2000;
+// Most records a search may load from earlier pages (find asks for pages until the log's start or this).
+export const SEARCH_KEEP = 20000;
 export const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex" };
 
 // The CLI a terminal runs, as the chat knows them ("claude", "codex"), else null.
@@ -30,6 +32,7 @@ export class ChatReader {
     this.start = null;   // the first byte read (0: the log's very start)
     this.end = 0;
     this.records = [];
+    this.keep = KEEP;     // records kept when the log gains; raised while earlier pages are loaded
     this.conv = null;
     this.bg = new BgJobs(); // what it left running in the background
     this.state = "finding"; // finding | pending (no log yet) | ready | none (not a chat agent) | missing
@@ -130,9 +133,9 @@ export class ChatReader {
     this.end = Number(head[3]);
     if (!recs.length) return false;
     this.records.push(...recs);
-    if (this.records.length > KEEP) {
+    if (this.records.length > this.keep) {
       // Down to three quarters, so the rebuild is now and then, not on every message.
-      this.records = this.records.slice(-Math.floor(KEEP * 0.75));
+      this.records = this.records.slice(-Math.floor(this.keep * 0.75));
       this.start = this.records[0].off;
       this.rebuild();
     } else this.conv.feed(recs);
@@ -165,6 +168,7 @@ export class ChatReader {
     if (path !== this.path || this.start !== before || head[0] !== "P") return false;
     this.start = Number(head[1]);
     this.records = [...recs, ...this.records];
+    this.keep = Math.min(SEARCH_KEEP, Math.max(this.keep, this.records.length + PAGE));
     this.rebuild();
     return true;
   }

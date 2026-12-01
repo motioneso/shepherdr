@@ -65,6 +65,8 @@ const LOOKUP_GRACE = 10000;
 // At most this many log records (and opened tool outputs) kept in memory per chat: past it, the
 // oldest go (scrolling to the top reads them again).
 const KEEP = 2000;
+// Most records a search loads from earlier pages.
+const SEARCH_KEEP = 20000;
 // The conversation's width at most, in px: lines stay readable in a wide pane.
 const COLUMN = BAND.column;
 // Agents the model picker offers, in menu order.
@@ -352,7 +354,7 @@ export default class Chat extends View {
     this.finding = false;
     this.findIdx = 0;
     this.findBox = InputState.new({ placeholder: WORDS.find });
-    this.findBox.on("change", (_e, cx) => { this.findIdx = 0; this.findJump = true; cx.notify(); });
+    this.findBox.on("change", (_e, cx) => { this.findIdx = 0; this.findJump = true; cx.notify(); this.findMore(cx); });
     // "Show thinking" is gone: so is its stored setting.
     if (shared("chat.showThinking") != null) cx.timer.after(0, () => setShared("chat.showThinking", null));
     this.uses = {};
@@ -495,6 +497,7 @@ export default class Chat extends View {
   // Forget what was read: another log file, or this one replaced.
   reset() {
     this.records = [];
+    this.keepMax = KEEP;
     this.start = null;
     this.end = 0;
     this.conv = null;
@@ -1218,9 +1221,9 @@ export default class Chat extends View {
     this.end = Number(head[3]);
     if (!recs.length) return;
     this.records.push(...recs);
-    if (this.records.length > KEEP && !this.loadingEarlier) {
+    if (this.records.length > (this.keepMax ?? KEEP) && !this.loadingEarlier) {
       // Down to three quarters, so the rebuild is now and then, not on every message.
-      this.records = this.records.slice(-Math.floor(KEEP * 0.75));
+      this.records = this.records.slice(-Math.floor((this.keepMax ?? KEEP) * 0.75));
       this.start = this.records[0].off;
       this.rebuild();
     } else { this.conv.feed(recs); this.rowsVer = (this.rowsVer ?? 0) + 1; }
@@ -1238,11 +1241,13 @@ export default class Chat extends View {
 
   // The page before what is shown, when the person reaches the top. The row that was first
   // stays where it was: the list is scrolled back to it once the new rows are in.
-  loadEarlier(cx) {
+  // quiet (a search reading on): the view stays where it is and the chosen match keeps its place.
+  loadEarlier(cx, quiet = false) {
     if (this.loadingEarlier || !this.start || !this.path) return;
     this.loadingEarlier = true;
     const path = this.path, before = this.start;
     const rows = this.rows();
+    const matchesBefore = quiet ? this.findMatches(rows).reduce((n, m) => n + m.n, 0) : 0;
     const first = rows[Math.min(rows.length - 1, Math.max(1, this.range?.start ?? 1))]?.id;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -1252,16 +1257,29 @@ export default class Chat extends View {
         if (path !== this.path || this.start !== before || head[0] !== "P") return;
         this.start = Number(head[1]);
         this.records = [...recs, ...this.records];
+        this.keepMax = Math.min(SEARCH_KEEP, Math.max(this.keepMax ?? KEEP, this.records.length + PAGE));
         this.rebuild();
-        this.anchor = first ? { id: first, until: Date.now() + 3000 } : null;
-        this.reanchor = true;
+        if (quiet) {
+          const now = this.findMatches(this.rows()).reduce((n, m) => n + m.n, 0);
+          this.findIdx += now - matchesBefore;
+        } else {
+          this.anchor = first ? { id: first, until: Date.now() + 3000 } : null;
+          this.reanchor = true;
+        }
       } catch (e) {
         this.error = String(e?.message ?? e);
       } finally {
         this.loadingEarlier = false;
         cx.notify();
+        this.findMore(cx);
       }
     });
+  }
+
+  // While words are searched for, reads earlier pages one after another until the log's start.
+  findMore(cx) {
+    if (!this.finding || !this.findBox.value().trim() || !this.start || this.records.length >= SEARCH_KEEP) return;
+    this.loadEarlier(cx, true);
   }
 
   // An opened tools row shows each call's output, read from the log only now.
@@ -1820,7 +1838,7 @@ export default class Chat extends View {
       .when(Boolean(this.start), (el) => el.child(h_flex().id("find-earlier").h(22).px(8).flex_none().items_center().rounded(6).cursor_pointer()
         .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); this.loadEarlier(cx); })
-        .child(this.loadingEarlier ? "Loading…" : WORDS.searchEarlier)))
+        .child(this.loadingEarlier ? "Searching…" : WORDS.searchEarlier)))
       .child(icon("find-prev", "mods/chat/chevron-up.svg", (cx) => this.findStep(-1, rows, cx)))
       .child(icon("find-next", "mods/chat/chevron-down.svg", (cx) => this.findStep(1, rows, cx)))
       .child(icon("find-x", "mods/chat/x.svg", (cx) => this.closeFind(cx)));
