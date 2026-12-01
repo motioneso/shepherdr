@@ -49,6 +49,15 @@ class Client(unittest.TestCase):
             list(c.stream("hi"))
         self.assertFalse(c.usable())
 
+    def test_empty_answer_counts_as_down(self):
+        srv = serve(b"")
+        c = MingClient("127.0.0.1", srv.server_port)
+        with self.assertRaises(MingDown):
+            list(c.stream("hi"))
+        srv.shutdown()
+        srv.server_close()
+        self.assertFalse(c.usable())
+
     def test_stop_event_ends_the_stream(self):
         srv = serve(b"ab" * 100000)
         c = MingClient("127.0.0.1", srv.server_port)
