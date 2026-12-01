@@ -51,6 +51,9 @@ if args[1] == "call" {
   engine.attach(node)
   let outFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
   engine.connect(node, to: engine.mainMixerNode, format: outFormat)
+  // With voice processing on, the mixer must be joined to the speaker explicitly in the speaker's own
+  // format, or the engine fails to start (error -10875).
+  engine.connect(engine.mainMixerNode, to: engine.outputNode, format: engine.outputNode.inputFormat(forBus: 0))
 
   // voice processing can make the input several channels wide: only the first is sent
   let inFormat = input.outputFormat(forBus: 0)
