@@ -4,7 +4,7 @@
 // Shared: the source is lib/own-pane.js; bin/sync-shared copies it into each mod in lib/COPIES.
 // Edit lib/own-pane.js, never a mod's copy, then run bin/sync-shared.
 
-import { home, readTextFile, machines } from "herdr";
+import { home, readTextFile, machines, panes } from "herdr";
 import { localPane, selfNames } from "./core/chat-label.js";
 
 const AGAIN = 60_000;
@@ -31,10 +31,11 @@ export function learnSelf(name) {
 }
 
 // The label as a pane id here. `address` is the terminal that carries it: a plain label on a terminal of
-// another machine was written by that machine's window, so it names that machine's pane ("xbmx-1/p1").
+// another machine was written by that machine's window, so it names that machine's pane ("xbmx-1/p1"),
+// unless this window has a pane with that id (it wrote the label itself for its own chat).
 export function paneOf(label, address = null) {
   if (typeof label !== "string") return label;
   const at = typeof address === "string" ? address.indexOf("/") : -1;
-  if (!label.includes("/")) return at > 0 ? `${address.slice(0, at)}/${label}` : label;
+  if (!label.includes("/")) return at > 0 && !panes().some((p) => p.pane === label) ? `${address.slice(0, at)}/${label}` : label;
   return localPane(label, selfNow(), machines().map((m) => m.name).filter(Boolean));
 }

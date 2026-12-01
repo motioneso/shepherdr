@@ -14,10 +14,10 @@ const load = (file, deps, names) => {
 };
 
 // lib/own-pane.js with the two files' text and this window's machines.
-function ownPane({ settings = null, hold = '{"machine":"xbmx-1"}', remotes = [] } = {}) {
+function ownPane({ settings = null, hold = '{"machine":"xbmx-1"}', remotes = [], panes = [] } = {}) {
   const files = { "/h/.herdr/shepherdr.json": settings, "/h/.herdr/machine-hold.json": hold };
   return load("own-pane.js", {
-    home: () => "/h", machines: () => remotes.map((name) => ({ name })), localPane, selfNames,
+    home: () => "/h", panes: () => panes.map((pane) => ({ pane })), machines: () => remotes.map((name) => ({ name })), localPane, selfNames,
     readTextFile: async (f) => { if (files[f] == null) throw new Error("no file"); return files[f]; },
   }, ["paneOf", "loadSelf", "learnSelf", "selfNow"]);
 }
@@ -76,6 +76,12 @@ describe("the loader", () => {
     expect(o.paneOf("pecc")).toBe("pecc");
     expect(o.paneOf("abl10/pecc", "xbmx-1/t29h")).toBe("abl10/pecc");
     expect(o.paneOf(null, "xbmx-1/t29h")).toBe(null);
+  });
+  test("a plain label naming a pane this window has stays its own", async () => {
+    const o = ownPane({ hold: null, remotes: ["xbmx-1"], panes: ["pmine"] });
+    await o.loadSelf();
+    expect(o.paneOf("pmine", "xbmx-1/t29h")).toBe("pmine");
+    expect(o.paneOf("pecc", "xbmx-1/t29h")).toBe("xbmx-1/pecc");
   });
 });
 
