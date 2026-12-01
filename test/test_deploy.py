@@ -543,7 +543,15 @@ class ScreenlessCheck(unittest.TestCase):
 
     def test_the_artifact_check_runs_without_a_display(self):
         src = open(os.path.join(ROOT, "mods", "artifacts", "bin", "herdr-artifact")).read()
-        self.assertIn('["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check"', src)
+        calls = [l for l in src.split("\n") if '"herdr-app", "check"' in l]
+        self.assertEqual(len(calls), 2)
+        for l in calls:
+            self.assertIn('["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check"', l)
+        lines = src.split("\n")
+        for i, l in enumerate(lines):
+            if l in calls or l.strip() in [c.strip() for c in calls]:
+                # The call must sit at the same depth as the comment above it (inside its with block).
+                self.assertEqual(len(l) - len(l.lstrip()), len(lines[i - 1]) - len(lines[i - 1].lstrip()))
 
 
 class Drift(unittest.TestCase):

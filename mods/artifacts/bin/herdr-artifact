@@ -1426,7 +1426,7 @@ def cmd_convert(o):
                 copy_files(src, files, stage)
                 write_helper(stage, a, f"art-{a['id']}", None)
                 # No display variables, so the check cannot open a window on the desktop.
-            r = run(["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check", stage, "--print-spec"])
+                r = run(["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check", stage, "--print-spec"])
             if r.returncode != 0:
                 failed.append((a["id"], "it doesn't draw"))
                 continue
