@@ -28,6 +28,7 @@ export default class Inbox extends View {
     this.lists = new Map();     // machine key -> last good cards
     this.down = new Set();      // machine keys that failed their last load
     this.machines = [];         // distinct remote machines of the open spaces
+    this.drawn = Date.now();    // last draw, so a copy that is gone can be told from a live one
     this.openId = null;         // card shown in full
     this.showDone = false;
     this.note = null;           // message under the reply box
@@ -45,7 +46,8 @@ export default class Inbox extends View {
       await this.takePending(cx);
       for (;;) {
         const c = await nextCommand();
-        if (c === "open-card") await this.takePending(cx);
+        // A copy that has not drawn lately is gone or hidden. It leaves the file for a live copy.
+        if (c === "open-card" && Date.now() - this.drawn < 20000) await this.takePending(cx);
       }
     });
   }
@@ -53,7 +55,11 @@ export default class Inbox extends View {
   // Opens the card named in the pending file, then removes the file.
   async takePending(cx) {
     try {
-      const r = await exec("sh", ["-c", 'f="$HOME/.herdr/open-card"; [ -f "$f" ] && { cat "$f"; rm -f "$f"; }']);
+      // Claim the file by renaming it, so two clicks never read or delete each other's id.
+      // A file older than 10 minutes is dropped unread.
+      const script = 'f="$HOME/.herdr/open-card"; t="$f.$$"; mv "$f" "$t" 2>/dev/null || exit 1; '
+        + 'if [ -n "$(find "$t" -mmin -10 2>/dev/null)" ]; then cat "$t"; fi; rm -f "$t"';
+      const r = await exec("sh", ["-c", script]);
       const id = r.code === 0 ? r.stdout.trim() : "";
       if (!id) return;
       this.openId = id;
@@ -166,6 +172,7 @@ export default class Inbox extends View {
   }
 
   render(cx) {
+    this.drawn = Date.now();
     const t = theme();
     const cards = this.all();
     const card = this.openId && cards.find((c) => c.id === this.openId);

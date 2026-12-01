@@ -9,7 +9,7 @@ esac
 
 app="$HOME/.local/bin/herdr-app"
 mkdir -p "$HOME/.herdr"
-printf '%s' "$id" > "$HOME/.herdr/open-card"
+printf '%s' "$id" > "$HOME/.herdr/open-card.tmp.$$" && mv "$HOME/.herdr/open-card.tmp.$$" "$HOME/.herdr/open-card"
 
 open -a Herdr || exit 1
 
@@ -17,13 +17,19 @@ open -a Herdr || exit 1
 i=0
 until "$app" status >/dev/null 2>&1; do
   i=$((i + 1))
-  [ "$i" -ge 60 ] && exit 1
+  [ "$i" -ge 60 ] && { rm -f "$HOME/.herdr/open-card"; exit 1; }
   sleep 0.5
 done
 
 "$app" do layout.select '{"stack":"panel-body","child":"inbox"}' >/dev/null 2>&1
 "$app" do layout.show '{"id":"panel"}' >/dev/null 2>&1
 sleep 0.5
-# A running Inbox reads the id now. One that starts later reads it at start.
-"$app" do inbox.open-card >/dev/null 2>&1
+# A running Inbox takes the file when it gets the command. Resend a few times until it is gone.
+# An Inbox that starts later reads the file at start.
+n=0
+while [ -f "$HOME/.herdr/open-card" ] && [ "$n" -lt 6 ]; do
+  "$app" do inbox.open-card >/dev/null 2>&1
+  n=$((n + 1))
+  sleep 1
+done
 exit 0
