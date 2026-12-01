@@ -331,6 +331,7 @@ describe("All mode grouping switch", () => {
     expect(sharedState["tasks.groupby"]).toBe("space");
 
     panel.groupChip("machine-space", t);
+    expect(chipText).toBe("By machine");
     clicked({}, { notify() {} });
     expect(sharedState["tasks.groupby"]).toBe("status");
   });

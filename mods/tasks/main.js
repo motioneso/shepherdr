@@ -706,7 +706,8 @@ export default class Tasks extends View {
       .when(showFilterRow, (el) => el.child(this.filterRow(chips, count, filter, t, {
         statusOn: filters,
         spacePicker: showSpacePicker ? { items: spaceItems, selected: activeSpaceKeys, names: selectedSpaceNames } : null,
-        groupSwitch: showSpacePicker ? by : null,
+        // Picking a status shows one flat list, so the switch only matters (and shows) on All statuses.
+        groupSwitch: showSpacePicker && filter === "all" ? by : null,
       })))
       // A press in the list gives it the keyboard: F then goes to the search field.
       .child(v_flex().id("task-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(6)
@@ -766,7 +767,7 @@ export default class Tasks extends View {
   // All mode's grouping switch: flips the list between By status and By space (shared "tasks.groupby",
   // the same setting as the header menu's Group by, so it is kept).
   groupChip(by, t) {
-    const text = by === "status" ? "By status" : by === "machine" ? "By machine" : "By space";
+    const text = by === "status" ? "By status" : by.startsWith("machine") ? "By machine" : "By space";
     return h_flex().id("chip-groupby").h(H.sm).w(GROUP_SWITCH_W).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.label)
       .bg(t.background).text_color(t.muted)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
