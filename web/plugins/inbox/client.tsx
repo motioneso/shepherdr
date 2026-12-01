@@ -59,7 +59,7 @@ function useMinuteTick() {
 }
 
 function errorWords(e: unknown) {
-  if (e instanceof TypeError) return "That didn't go through: Shepherdr can't be reached."
+  if (e instanceof TypeError) return "That didn't go through: Bellwethr can't be reached."
   if (e instanceof Error && e.message) return e.message
   return "That didn't go through."
 }

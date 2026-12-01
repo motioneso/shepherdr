@@ -1602,7 +1602,7 @@ export function SecretCard({ ask, chat, source }: { ask: SecretAsk; chat: Chat; 
       else setValue('')
     } catch (e) {
       // a refusal from the server (400 with its words) shows as it is; only a failed request is "can't be reached"
-      setErr(e instanceof TypeError ? "That didn't go through: Shepherdr can't be reached." : e instanceof Error && e.message ? e.message : "That didn't go through.")
+      setErr(e instanceof TypeError ? "That didn't go through: Bellwethr can't be reached." : e instanceof Error && e.message ? e.message : "That didn't go through.")
     } finally {
       setBusy(false)
     }

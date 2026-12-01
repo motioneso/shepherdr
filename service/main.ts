@@ -62,7 +62,7 @@ export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8
 ensureData();
 const release = await holdLock(SOCK);
 if (!release) {
-  console.log("Shepherdr's service is already running.");
+  console.log("Bellwethr's service is already running.");
   process.exit(0);
 }
 
@@ -340,11 +340,11 @@ const server = Bun.serve<{ who: string }>({
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
       ticks: jobs.on ? host.tickOn() : [] });
     // the Web add-on switched off: nothing for the tailnet (this machine's own callers still get the API)
-    if (req.headers.has("tailscale-user-login") && !webOn()) return new Response("Shepherdr's web app is off (Shepherdr settings › Window › Add-ons).", { status: 404 });
+    if (req.headers.has("tailscale-user-login") && !webOn()) return new Response("Bellwethr's web app is off (Bellwethr settings › Window › Add-ons).", { status: 404 });
     // another machine serves it now (Serve from): a page that still comes here goes there
     if (req.headers.has("tailscale-user-login") && !host.serving()) {
       const there = host.hostLink();
-      return there ? Response.redirect(there, 302) : new Response("Shepherdr's web app is served from another machine now.", { status: 404 });
+      return there ? Response.redirect(there, 302) : new Response("Bellwethr's web app is served from another machine now.", { status: 404 });
     }
     const socket = path === "/api/ws" || path === "/api/terminal" || path === "/api/browser" || path === "/api/voice";
     const viaTailnet = req.headers.has("tailscale-user-login");
@@ -599,6 +599,6 @@ const server = Bun.serve<{ who: string }>({
   },
 });
 
-console.log(`Shepherdr ${VERSION} on http://127.0.0.1:${server.port} (data ${DATA})${me && webOn() ? `, https://${me.dns}/shepherdr/` : ""}`);
+console.log(`Bellwethr ${VERSION} on http://127.0.0.1:${server.port} (data ${DATA})${me && webOn() ? `, https://${me.dns}/shepherdr/` : ""}`);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { server.stop(true); release(); process.exit(0); });

@@ -5,7 +5,7 @@ import { Toasts } from './toasts.tsx'
 
 /** Ask this device for push alerts (the app must be installed to the home screen on an iPhone). */
 export async function subscribePush(): Promise<string> {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return 'This browser has no push alerts. On an iPhone, add Shepherdr to the home screen first.'
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return 'This browser has no push alerts. On an iPhone, add Bellwethr to the home screen first.'
   const reg = await navigator.serviceWorker.register('sw.js')
   const perm = await Notification.requestPermission()
   if (perm !== 'granted') return 'Alerts are off for this device.'
@@ -16,7 +16,7 @@ export async function subscribePush(): Promise<string> {
   return 'Alerts are on for this device.'
 }
 
-const TITLE = 'Shepherdr'
+const TITLE = 'Bellwethr'
 
 /** the app icon's count (Badging API: iPhone, Mac, Windows, ChromeOS) and, where there is no icon to mark (Linux), the
  *  window's title: "(3) Shepherdr" */

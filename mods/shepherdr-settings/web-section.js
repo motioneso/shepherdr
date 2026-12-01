@@ -32,14 +32,14 @@ function current(view) {
 // Asks this machine's service to move it (the same as the web app's Settings › Web).
 async function move(label) {
   const token = (await readTextFile(`${home()}/.herdr/shepherdr/token`).catch(() => null))?.trim();
-  if (!token) return "Shepherdr's service isn't running here.";
+  if (!token) return "Bellwethr's service isn't running here.";
   try {
     const r = await fetch("http://127.0.0.1:7788/api/action", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ type: "setting", key: "web.serve", value: label }) });
     const j = await r.json().catch(() => null);
     return j?.ok === false ? j.error ?? "It could not be moved." : "";
   } catch {
-    return "Shepherdr's service isn't answering here.";
+    return "Bellwethr's service isn't answering here.";
   }
 }
 

@@ -20,7 +20,7 @@ async function run(cmd: string[]) {
 }
 
 export async function dictate(audio: Blob): Promise<string> {
-  if (!WHISPER || !existsSync(MODEL)) throw new Error("Dictation needs whisper.cpp and its model on the Shepherdr machine (shepherdr whisper).");
+  if (!WHISPER || !existsSync(MODEL)) throw new Error("Dictation needs whisper.cpp and its model on the Bellwethr machine (shepherdr whisper).");
   if (audio.size > 20 * 1024 * 1024) throw new Error("That recording is too long.");
   const dir = mkdtempSync(join(tmpdir(), "shepherdr-dictate-"));
   try {

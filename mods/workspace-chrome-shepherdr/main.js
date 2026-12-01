@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay, focused } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay, focused, setWindowTitle } from "herdr";
 import { openSettings } from "./ui.js";
 import { machineOfSpace } from "./core/notify.js";
 
@@ -62,6 +62,8 @@ async function lastRestart(machine) {
 export default class WorkspaceChrome extends View {
   // After a restart, once per finished run, the "Back up" screen opens by itself.
   init(_props, cx) {
+    // The OS window's title (taskbar, window switchers).
+    setWindowTitle("Bellwethr");
     if (props()?.footer) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -98,7 +100,7 @@ export default class WorkspaceChrome extends View {
         // (mods/shepherdr-settings) under Shepherdr's mark, the crook.
         .child(row("settings", "settings", "Settings", () => run("app.settings"))
           .when(Boolean(updates().app.ready), el => el.child(div().size(6).rounded_full().bg(t.accent))))
-        .child(row("shepherdr", "crook", "Shepherdr", () => openSettings()))
+        .child(row("shepherdr", "crook", "Bellwethr", () => openSettings()))
         .child(row("machine", "plus", "Add machine", () => run("mod.open", { name: "machine-add-chat" })));
     }
     return h_flex().size_full().bg(t.chrome).pl(collapsed ? 6 : 14).pr(10).gap(4).items_center().text_size(13.5)
