@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { spaces, agents, exec, theme, shared, setShared } from "herdr";
+import { spaces, agents, exec, theme, shared, setShared, nextCommand } from "herdr";
 import { button, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
 import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify } from "./cards.js";
@@ -40,6 +40,27 @@ export default class Inbox extends View {
     cx.timer.every(4000, (cx) => cx.spawn(async (cx) => this.load(cx)));
     cx.timer.every(60000, (cx) => cx.notify());
     cx.spawn(async (cx) => this.load(cx));
+    // "inbox.open-card" arrives from outside (a clicked notification); the card id waits in PENDING.
+    cx.spawn(async (cx) => {
+      await this.takePending(cx);
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "open-card") await this.takePending(cx);
+      }
+    });
+  }
+
+  // Opens the card named in the pending file, then removes the file.
+  async takePending(cx) {
+    try {
+      const r = await exec("sh", ["-c", 'f="$HOME/.herdr/open-card"; [ -f "$f" ] && { cat "$f"; rm -f "$f"; }']);
+      const id = r.code === 0 ? r.stdout.trim() : "";
+      if (!id) return;
+      this.openId = id;
+      this.note = null;
+      this.box.set_value("");
+      cx.notify();
+    } catch {}
   }
 
   async run(machine, args) {

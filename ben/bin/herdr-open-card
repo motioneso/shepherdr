@@ -1,0 +1,29 @@
+#!/bin/sh
+# herdr-open-card <card-id>: brings Herdr to the front and opens that inbox card.
+# Used by the CodexBar inbox notification. Mac only.
+
+id="$1"
+case "$id" in
+  ""|*[!A-Za-z0-9_-]*) echo "herdr-open-card: bad card id" >&2; exit 2 ;;
+esac
+
+app="$HOME/.local/bin/herdr-app"
+mkdir -p "$HOME/.herdr"
+printf '%s' "$id" > "$HOME/.herdr/open-card"
+
+open -a Herdr || exit 1
+
+# Herdr may still be starting. Wait up to 30 s for it to answer.
+i=0
+until "$app" status >/dev/null 2>&1; do
+  i=$((i + 1))
+  [ "$i" -ge 60 ] && exit 1
+  sleep 0.5
+done
+
+"$app" do layout.select '{"stack":"panel-body","child":"inbox"}' >/dev/null 2>&1
+"$app" do layout.show '{"id":"panel"}' >/dev/null 2>&1
+sleep 0.5
+# A running Inbox reads the id now. One that starts later reads it at start.
+"$app" do inbox.open-card >/dev/null 2>&1
+exit 0
