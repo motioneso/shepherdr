@@ -9,7 +9,7 @@ It replaces ElevenLabs for the Call button. Every call is direct. The person's w
 | End of speech | Silero VAD on the CPU, 600 ms of silence |
 | Tidy | Claude Haiku 5.5 fixes transcription slips, filler words and punctuation in what was said, nothing else. If it fails or takes over 3 s, the raw words go. Replies never pass through it. |
 | Waiting | a synthesised keyboard typing sound plays while the agent works; talking over it stops it |
-| Voice | Kokoro-82M on the 5060 Ti |
+| Voice | Kokoro-82M on the 5060 Ti, or the Ming clone voice (see below) |
 
 ## Run
 
@@ -33,6 +33,8 @@ The unit is `~/.config/systemd/user/herdr-voice.service`. It pins CUDA_VISIBLE_D
 | VOICE_HOSTS | addresses the service listens on (the unit adds the tailnet address) |
 | VOICE_VOICE | the Kokoro voice, default `af_heart`. Others: af_bella, am_adam, am_michael, bf_emma, bm_george. `a*` is American, `b*` is British; new ones download once from the Kokoro-82M repo. Restart the service after changing it. |
 | VOICE_SPEED | how fast the voice talks, default `1.15` (1.0 is Kokoro's natural pace, allowed 0.7 to 1.6). Restart the service after changing it. |
+| VOICE_ENGINE | `kokoro` (default) or `ming`. With `ming`, each sentence is spoken by the Ming service; if it is down or fails before any audio, that sentence is spoken by Kokoro. Restart the service after changing it. |
+| MING_PORT | the Ming service's port on 127.0.0.1 (from `devports claim`); needed with `VOICE_ENGINE=ming` |
 | VOICE_STT_MODEL, VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS | tuning |
 
 ## Protocol
@@ -43,3 +45,18 @@ JSON text frames plus binary 16 kHz mono PCM16, both ways.
 - Service to caller: `ready`, `state` (listening, thinking, waiting), `interrupt`, `tool_call{id,name,input}`, `user_transcript`, `agent_response`, `metric`, `error`, voice audio.
 
 Talking over the reply stops it when the caller has echo cancellation (the web page). The window call has none, so it mutes the mic while playing and cannot be talked over.
+
+## Ming clone voice (optional)
+
+`ming_server.py` is a second service, `herdr-ming-voice`, that speaks in a voice cloned from one reference clip
+(Ming-3.0-tts 0.5B, MIT). It runs in its own Python environment (torch 2.7 with CUDA 12.8), also on the 5060 Ti only.
+The call service posts each sentence to it and plays the audio as it arrives. Kokoro stays loaded in the call
+service as the fallback.
+
+- Files live in `~/.local/share/herdr-voice/ming/`: `venv/`, `model/`, `src/` (Ming's code), `ref.wav` and `ref.txt` (the clip and its words). The clip is a person's own voice; never clone anyone else's.
+- Unit: copy `herdr-ming-voice.service` to `~/.config/systemd/user/`, put `MING_PORT=<port>` in `~/.config/herdr-voice/ming.env` (add `MING_STEPS`, `MING_CFG`, `MING_FIRST`, `MING_CHUNK` to tune), then `systemctl --user enable --now herdr-ming-voice`.
+- Switch on: add `VOICE_ENGINE=ming` and the same `MING_PORT` to `~/.config/herdr-voice/env`, restart `herdr-voice` (this drops live calls).
+- Switch back to George: remove `VOICE_ENGINE` (or set it to `kokoro`), restart `herdr-voice`, and stop `herdr-ming-voice` to free about 3.3 GB.
+- Speed: Ming makes 80 ms of audio per step. With 4 flow-matching steps (the default of 10 is too slow) a step takes about 63 ms, so it runs at about 0.8 of real time, and the first audio comes about 0.5 s after the sentence arrives. 3 steps is faster but garbled words in a test.
+- Memory: about 3.3 GB on the card beside the call service's 1.8 GB. VoiceStudio idle fits too (about 7.4 of 8.15 GB); VoiceStudio after a long clone run (4.3 GB) does not.
+- `/health` on the call service shows `voice_engine`.

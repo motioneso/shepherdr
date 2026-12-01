@@ -1,0 +1,14 @@
+[Unit]
+Description=Herdr Ming clone voice for the call, RTX 5060 Ti only
+After=network-online.target
+
+[Service]
+Environment=CUDA_DEVICE_ORDER=PCI_BUS_ID
+Environment=CUDA_VISIBLE_DEVICES=1
+EnvironmentFile=%h/.config/herdr-voice/ming.env
+ExecStart=%h/.local/share/herdr-voice/ming/venv/bin/python -I %h/.local/share/shepherdr-src/current/voice-service/ming_server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

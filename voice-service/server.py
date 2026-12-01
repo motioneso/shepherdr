@@ -19,7 +19,8 @@ Wire format (caller <-> service)
 Haiku only tidies the person's words (tidy.py) before they are sent; replies are read out as written.
 
 Environment (see ~/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
-VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_SPEED, VOICE_GPU_MATCH.
+VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_SPEED, VOICE_GPU_MATCH,
+VOICE_ENGINE (kokoro, or ming to speak in the Ming clone voice with Kokoro as the fallback), MING_PORT.
 """
 import asyncio
 import json
@@ -27,6 +28,7 @@ import os
 import re
 import resource
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -50,6 +52,8 @@ def _speed():
 
 
 SPEED = _speed()
+ENGINE = os.environ.get("VOICE_ENGINE", "kokoro").strip().lower()
+MING_PORT = int(os.environ.get("MING_PORT", "0") or 0)
 HOSTS = [h.strip() for h in os.environ.get("VOICE_HOSTS", "127.0.0.1").split(",") if h.strip()]
 GPU_MATCH = os.environ.get("VOICE_GPU_MATCH", "5060")
 SPEECH_HINT = os.environ.get("VOICE_HINT", "Herdr, Shepherdr, Claude, Bellwethr.")
@@ -80,6 +84,7 @@ import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
 from speech import speakable, typing  # noqa: E402
 from tidy import tidy  # noqa: E402
+from ming_client import MingClient, MingDown  # noqa: E402
 
 stt = None
 tts = None
@@ -87,6 +92,8 @@ vad_session = None
 stt_pool = ThreadPoolExecutor(1, "stt")
 tts_pool = ThreadPoolExecutor(1, "tts")
 stats = {"calls": 0, "turns": 0}
+ming = MingClient("127.0.0.1", MING_PORT) if ENGINE == "ming" and MING_PORT else None
+ming_pool = ThreadPoolExecutor(2, "ming")
 
 
 def load_models():
@@ -395,8 +402,42 @@ class Call:
     async def speak_text(self, words):
         sp = Splitter()
         for piece in sp.feed(words) + sp.rest():
+            if ming and ming.usable() and await self.speak_ming(piece):
+                continue
             pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece)
             await self.audio(pcm, metric=False)
+
+    async def speak_ming(self, piece):
+        """Streams one sentence from the Ming service. False means no audio came, so Kokoro should speak it."""
+        loop = asyncio.get_running_loop()
+        q = asyncio.Queue()
+        stop = threading.Event()
+
+        def pump():
+            try:
+                for b in ming.stream(piece, stop):
+                    loop.call_soon_threadsafe(q.put_nowait, b)
+                loop.call_soon_threadsafe(q.put_nowait, None)
+            except Exception as e:  # noqa: BLE001
+                loop.call_soon_threadsafe(q.put_nowait, e)
+
+        loop.run_in_executor(ming_pool, pump)
+        sent = False
+        try:
+            while True:
+                b = await q.get()
+                if b is None:
+                    return sent
+                if isinstance(b, Exception):
+                    if not sent:
+                        log("ming voice unavailable, using Kokoro:", str(b)[:120])
+                        return False
+                    log("ming voice stopped part way:", str(b)[:120])
+                    return True
+                await self.audio(b, metric=False)
+                sent = True
+        finally:
+            stop.set()
 
     async def typing_loop(self):
         """Keyboard typing while the agent works, never over the person or the voice."""
@@ -488,7 +529,7 @@ def health(connection, request):
     if request.path == "/health":
         import json as j
         body = j.dumps({"ok": True, "calls": stats["calls"], "turns": stats["turns"], "gpu": torch.cuda.get_device_name(0),
-                        "stt": STT_MODEL, "cpu_s": round(time.process_time(), 1),
+                        "stt": STT_MODEL, "voice_engine": "ming" if ming else "kokoro", "cpu_s": round(time.process_time(), 1),
                         "rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}).encode()
         return connection.respond(200, body.decode())
     return None

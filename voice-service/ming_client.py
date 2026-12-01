@@ -1,0 +1,50 @@
+"""Client for the Ming voice service (plain standard library, so tests can load it)."""
+import http.client
+import json
+import time
+
+
+class MingDown(Exception):
+    """The Ming service could not give audio; the caller falls back to Kokoro."""
+
+
+class MingClient:
+    BLOCK = 8192
+    COOLDOWN = 20.0  # seconds to skip Ming after a failure, so each sentence does not wait on a dead service
+
+    def __init__(self, host, port, connect_timeout=1.0, read_timeout=15.0):
+        self.host, self.port = host, port
+        self.connect_timeout, self.read_timeout = connect_timeout, read_timeout
+        self.down_until = 0.0
+
+    def usable(self):
+        return time.monotonic() >= self.down_until
+
+    def stream(self, text, stop=None):
+        """Yields PCM16 blocks. Raises MingDown if nothing could be read at all. `stop` is a threading.Event."""
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=self.connect_timeout)
+        got = False
+        odd = b""
+        try:
+            conn.request("POST", "/speak", json.dumps({"text": text}), {"Content-Type": "application/json"})
+            conn.sock.settimeout(self.read_timeout)
+            resp = conn.getresponse()
+            if resp.status != 200:
+                raise OSError("status %d" % resp.status)
+            while not (stop and stop.is_set()):
+                b = resp.read(self.BLOCK)
+                if not b:
+                    break
+                got = True
+                b = odd + b
+                odd = b[len(b) - len(b) % 2:]
+                b = b[:len(b) - len(odd)]
+                if b:
+                    yield b
+        except OSError as e:
+            if not got:
+                self.down_until = time.monotonic() + self.COOLDOWN
+                raise MingDown(str(e)) from e
+            raise
+        finally:
+            conn.close()
