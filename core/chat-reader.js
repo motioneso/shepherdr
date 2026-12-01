@@ -161,7 +161,7 @@ export class ChatReader {
 
   // The page before what is read. -> true when there was one.
   async earlier() {
-    if (!this.start || !this.path) return false;
+    if (!this.start || !this.path || this.records.length >= SEARCH_KEEP) return false;
     const path = this.path, before = this.start;
     const r = await this.log(["page", path, String(before), String(PAGE)]);
     const { head, records: recs } = records(r.stdout);

@@ -1244,7 +1244,10 @@ export default class Chat extends View {
   // quiet (a search reading on): the view stays where it is and the chosen match keeps its place.
   loadEarlier(cx, quiet = false) {
     if (this.loadingEarlier || !this.start || !this.path) return;
+    quiet = quiet || (this.finding && Boolean(this.findBox.value().trim()));
     this.loadingEarlier = true;
+    let moved = false;
+    const queryBefore = this.findQuery();
     const path = this.path, before = this.start;
     const rows = this.rows();
     const matchesBefore = quiet ? this.findMatches(rows).reduce((n, m) => n + m.n, 0) : 0;
@@ -1257,11 +1260,14 @@ export default class Chat extends View {
         if (path !== this.path || this.start !== before || head[0] !== "P") return;
         this.start = Number(head[1]);
         this.records = [...recs, ...this.records];
+        moved = true;
         this.keepMax = Math.min(SEARCH_KEEP, Math.max(this.keepMax ?? KEEP, this.records.length + PAGE));
         this.rebuild();
         if (quiet) {
-          const now = this.findMatches(this.rows()).reduce((n, m) => n + m.n, 0);
-          this.findIdx += now - matchesBefore;
+          const matches = this.findMatches(this.rows());
+          const now = matches.reduce((n, m) => n + m.n, 0);
+          // the chosen match keeps its place, unless the words changed meanwhile or none was chosen
+          if (matchesBefore > 0 && this.findQuery() === queryBefore) this.findIdx = Math.max(0, Math.min(now - 1, this.findIdx + now - matchesBefore));
         } else {
           this.anchor = first ? { id: first, until: Date.now() + 3000 } : null;
           this.reanchor = true;
@@ -1271,7 +1277,7 @@ export default class Chat extends View {
       } finally {
         this.loadingEarlier = false;
         cx.notify();
-        this.findMore(cx);
+        if (moved) this.findMore(cx);
       }
     });
   }
@@ -1759,6 +1765,7 @@ export default class Chat extends View {
 
   closeFind(cx) {
     this.finding = false;
+    this.keepMax = KEEP;
     this.box.focus();
     cx.notify();
   }
