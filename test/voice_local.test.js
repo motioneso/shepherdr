@@ -17,18 +17,19 @@ test("the service address comes from the env file", () => {
   expect(localUrl("VOICE_URL=http://evil/x y\n")).toBe("ws://127.0.0.1:5191");
 });
 
-test("a local call starts with the same tools as the ElevenLabs agent", () => {
+test("a local call starts with a greeting and no model setup", () => {
   const m = localStart("Ada");
   expect(m.type).toBe("start");
-  expect(m.tools.map((t) => t.name)).toEqual(["send_to_agent", "read_chat"]);
-  expect(m.tools[0].input_schema.required).toEqual(["text"]);
   expect(m.greeting).toContain("Ada");
+  expect(m.tools).toBeUndefined();
+  expect(m.prompt).toBeUndefined();
 });
 
-test("replies are spoken, working and idle are quiet notes, blocked is spoken", () => {
-  expect(localReply("Ada", "done").speak).toBe(true);
-  expect(localStatus("Ada", "working").speak).toBe(false);
-  expect(localStatus("Ada", "idle").speak).toBe(false);
-  expect(localStatus("Ada", "blocked", "which file?").speak).toBe(true);
-  expect(localStatus("Ada", "weird")).toBeNull();
+test("the agent's reply goes to the service as written, and only a blocked status is spoken", () => {
+  const r = localReply("Ada", "**done** with it");
+  expect(r).toEqual({ type: "update", speak: true, raw: "**done** with it" });
+  expect(localStatus("Ada", "working")).toBeNull();
+  expect(localStatus("Ada", "idle")).toBeNull();
+  expect(localStatus("Ada", "blocked", "which file?").raw).toContain("which file?");
+  expect(localStatus("Ada", "blocked").speak).toBe(true);
 });

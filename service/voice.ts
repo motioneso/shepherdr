@@ -90,7 +90,7 @@ export function voiceCall(hub: Hub, addr: string, who: string, view: ChatView, p
       if (typeof e.data !== "string") { const pcm = new Uint8Array(e.data as ArrayBuffer); if (pcm.length % 2 === 0) page.send(pcm); return; }
       let m: any;
       try { m = JSON.parse(e.data); } catch { return; }
-      if (m.type === "state") tell({ type: "state", state: m.state === "thinking" ? "thinking" : "listening" });
+      if (m.type === "state") tell({ type: "state", state: m.state === "waiting" || m.state === "thinking" ? "thinking" : "listening" });
       else if (m.type === "user_transcript") tell({ type: "state", state: "thinking" });
       else if (m.type === "agent_response") tell({ type: "state", state: "listening" });
       else if (m.type === "interrupt") tell({ type: "interrupt" });

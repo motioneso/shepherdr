@@ -2,23 +2,24 @@
 """herdr-voice: the local voice for Herdr's chat call.
 
 One always-on service on the RTX 5060 Ti. A call is one websocket on 127.0.0.1:<port>.
-Hearing is faster-whisper, the end of speech is Silero VAD (CPU), the middle is Claude Haiku
-(tool calls run in the caller, which owns the chat) and the voice is Kokoro.
+Hearing is faster-whisper, the end of speech is Silero VAD (CPU), the voice is Kokoro. What the person says goes to the agent (tidied by Haiku), and the agent's reply is read out as written.
 
 Wire format (caller <-> service)
   caller -> service
-    text   {"type":"start","prompt":str,"tools":[{name,description,input_schema}],"greeting":str}
-    text   {"type":"update","text":str,"speak":bool}      speak: say it now; else a note for the next turn
+    text   {"type":"start","greeting":str}
+    text   {"type":"update","raw":str,"speak":bool}   speak: read raw aloud (the agent's reply)
     text   {"type":"tool_result","id":str,"result":str,"is_error":bool}
     binary 16 kHz mono PCM16 (the microphone, any chunk size)
   service -> caller
-    text   {"type":"ready"} {"type":"state","state":"listening|thinking"} {"type":"interrupt"}
-           {"type":"tool_call","id","name","input"} {"type":"user_transcript","text"}
+    text   {"type":"ready"} {"type":"state","state":"listening|thinking|waiting"} {"type":"interrupt"}
+           {"type":"tool_call","id","name":"send_to_agent","input":{"text"}} {"type":"user_transcript","text"}
            {"type":"agent_response","text"} {"type":"metric",...} {"type":"error","message"}
-    binary 16 kHz mono PCM16 (the voice)
+    binary 16 kHz mono PCM16 (the voice, and the typing sound while the agent works)
+
+Haiku only tidies the person's words (tidy.py) before they are sent; replies are read out as written.
 
 Environment (see ~/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
-VOICE_STT_COMPUTE, VOICE_LLM_MODEL, VOICE_END_MS, VOICE_VOICE, VOICE_GPU_MATCH.
+VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_GPU_MATCH.
 """
 import asyncio
 import json
@@ -37,8 +38,6 @@ os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 PORT = int(os.environ.get("VOICE_PORT", "0") or 0)
 STT_MODEL = os.environ.get("VOICE_STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
 STT_COMPUTE = os.environ.get("VOICE_STT_COMPUTE", "int8_float16")
-LLM_MODEL = os.environ.get("VOICE_LLM_MODEL", "claude-haiku-5-5")
-LLM_BACKEND = os.environ.get("VOICE_LLM_BACKEND", "api")
 END_MS = int(os.environ.get("VOICE_END_MS", "600"))
 VOICE = os.environ.get("VOICE_VOICE", "af_heart")
 HOSTS = [h.strip() for h in os.environ.get("VOICE_HOSTS", "127.0.0.1").split(",") if h.strip()]
@@ -50,11 +49,6 @@ FRAME_MS = 32
 START_FRAMES = 3
 BARGE_MS = 300
 MAX_UTT_S = 30
-HISTORY_MAX = 40
-
-STYLE = ("\n- You are being heard, not read: plain short spoken sentences, no markdown, lists, emoji or symbols."
-         "\n- Keep each reply to a sentence or two unless the person asks for more.")
-
 
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, file=sys.stderr, flush=True)
@@ -74,6 +68,8 @@ from kokoro import KPipeline  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
+from speech import speakable, typing  # noqa: E402
+from tidy import tidy  # noqa: E402
 
 stt = None
 tts = None
@@ -184,42 +180,6 @@ class Splitter:
         return [piece] if piece else []
 
 
-# ---------------------------------------------------------------- the middle
-
-class ApiMiddle:
-    """Claude through the Anthropic API. Swappable: anything with stream(system, tools, messages)."""
-
-    def __init__(self):
-        import anthropic
-        key = os.environ.get("ANTHROPIC_API_KEY", "")
-        if not key:
-            raise RuntimeError("No ANTHROPIC_API_KEY for the voice service.")
-        self.client = anthropic.AsyncAnthropic(api_key=key, base_url="https://api.anthropic.com", max_retries=1, timeout=30)
-
-    async def stream(self, system, tools, messages, on_text):
-        """Runs one model call; on_text(str) gets text as it streams. Returns (blocks, stop_reason)."""
-        kw = dict(model=LLM_MODEL, max_tokens=400, system=system, messages=messages,
-                  thinking={"type": "disabled"}, output_config={"effort": "low"})
-        if tools:
-            kw["tools"] = tools
-        async with self.client.messages.stream(**kw) as s:
-            async for t in s.text_stream:
-                on_text(t)
-            m = await s.get_final_message()
-        blocks = []
-        for b in m.content:
-            if b.type == "text":
-                blocks.append({"type": "text", "text": b.text})
-            elif b.type == "tool_use":
-                blocks.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
-        return blocks, m.stop_reason
-
-
-middle = None
-
-
-# ---------------------------------------------------------------- one call
-
 class Call:
     def __init__(self, ws):
         self.ws = ws
@@ -234,10 +194,6 @@ class Call:
         self.last_voiced = 0.0
         self.speech_started = 0.0
         self.play_end = 0.0
-        self.system = ""
-        self.tools = []
-        self.history = []
-        self.notes = []
         self.queue = asyncio.Queue()
         self.cur = None
         self.waiters = {}
@@ -247,6 +203,9 @@ class Call:
         self.eos_voiced = 0.0
         self.first_audio_at = None
         self.cpu0 = time.process_time()
+        self.waiting = False
+        self.typing_task = None
+        self.sends = 0
 
     # --- output
     async def say(self, obj):
@@ -256,7 +215,7 @@ class Call:
             except Exception:
                 self.closed = True
 
-    async def audio(self, pcm):
+    async def audio(self, pcm, metric=True):
         """Sends audio, paced so the caller never holds more than ~12 s ahead."""
         now = time.monotonic()
         lead = self.play_end - now
@@ -268,7 +227,7 @@ class Call:
             await self.ws.send(pcm[i:i + 64000])
         now = time.monotonic()
         self.play_end = max(self.play_end, now) + len(pcm) / 2 / 16000
-        if self.first_audio_at is None:
+        if metric and self.first_audio_at is None:
             self.first_audio_at = now
             if self.eos_voiced:
                 met = {"type": "metric", "end_of_speech_wait_ms": round((self.eos_at - self.eos_voiced) * 1000),
@@ -358,86 +317,62 @@ class Call:
         while not self.closed:
             item = await self.queue.get()
             kind, text = item[0], item[1]
-            if kind == "update":
+            if kind in ("update", "reply"):
                 # wait until the person has stopped talking
                 while self.in_speech and not self.closed:
                     await asyncio.sleep(0.1)
-            self.cur = asyncio.create_task(self.turn(kind, text))
+            self.cur = asyncio.create_task(self.direct_turn(kind, text))
             await asyncio.wait({self.cur})
 
-    async def turn(self, kind, text):
-        body = text
-        if self.notes:
-            body = "\n".join(self.notes) + "\n" + body
-            self.notes = []
-        self.history.append({"role": "user", "content": body})
-        spoken = []
+    # --- direct mode: no model; the person's words go to the agent as they are and its reply is read out
+    async def direct_turn(self, kind, text):
         try:
-            await self.run_llm(spoken)
+            if kind == "user":
+                self.sends += 1
+                t0 = time.time()
+                text, ok = await tidy(text)
+                log("tidy", "ok" if ok else "raw", "%d ms" % ((time.time() - t0) * 1000))
+                _, err = await self.client_tool({"id": "direct%d" % self.sends, "name": "send_to_agent", "input": {"text": text}})
+                if err:
+                    self.waiting = False
+                    await self.speak_text("I couldn't send that.")
+                else:
+                    self.waiting = True
+                    if not self.typing_task or self.typing_task.done():
+                        self.typing_task = asyncio.create_task(self.typing_loop())
+            elif kind == "reply":
+                self.waiting = False
+                if self.typing_task:
+                    self.typing_task.cancel()
+                words = speakable(text)
+                if words:
+                    await self.say({"type": "agent_response", "text": words})
+                    await self.speak_text(words)
         except asyncio.CancelledError:
-            if spoken:
-                self.history.append({"role": "assistant", "content": " ".join(spoken) + " [interrupted]"})
             raise
         except Exception as e:  # noqa: BLE001
-            log("turn failed:", repr(e)[:300])
-            await self.say({"type": "error", "message": f"The voice model failed: {str(e)[:200]}"})
+            log("direct turn failed:", repr(e)[:300])
+            await self.say({"type": "error", "message": f"The voice service failed: {str(e)[:200]}"})
         finally:
-            self.trim()
-            await self.say({"type": "state", "state": "listening"})
+            await self.say({"type": "state", "state": "waiting" if self.waiting else "listening"})
             stats["turns"] += 1
 
-    def trim(self):
-        while len(self.history) > HISTORY_MAX:
-            self.history.pop(0)
-        while self.history and not (self.history[0]["role"] == "user" and isinstance(self.history[0]["content"], str)):
-            self.history.pop(0)
+    async def speak_text(self, words):
+        sp = Splitter()
+        for piece in sp.feed(words) + sp.rest():
+            pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece)
+            await self.audio(pcm, metric=False)
 
-    async def run_llm(self, spoken):
-        msgs = self.history
-        if middle is None:
-            raise RuntimeError("no Anthropic key is set for the voice service")
-        for _ in range(5):
-            sp = Splitter()
-            q = asyncio.Queue()
-
-            def on_text(t):
-                for piece in sp.feed(t):
-                    q.put_nowait(piece)
-
-            async def speaker():
-                while True:
-                    piece = await q.get()
-                    if piece is None:
-                        return
-                    pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece)
-                    spoken.append(piece)
-                    await self.audio(pcm)
-
-            spk = asyncio.create_task(speaker())
-            try:
-                blocks, stop = await middle.stream(self.system, self.tools, msgs, on_text)
-                for piece in sp.rest():
-                    q.put_nowait(piece)
-            except BaseException:
-                spk.cancel()
-                raise
-            q.put_nowait(None)
-            await spk
-            text = " ".join(b["text"] for b in blocks if b["type"] == "text").strip()
-            calls = [b for b in blocks if b["type"] == "tool_use"]
-            if text:
-                await self.say({"type": "agent_response", "text": text})
-            if not calls:
-                if blocks:
-                    msgs.append({"role": "assistant", "content": blocks})
-                return
-            results = []
-            for c in calls:
-                r, err = await self.client_tool(c)
-                results.append({"type": "tool_result", "tool_use_id": c["id"], "content": r, "is_error": err})
-            msgs.append({"role": "assistant", "content": blocks})
-            msgs.append({"role": "user", "content": results})
-            spoken.clear()
+    async def typing_loop(self):
+        """Keyboard typing while the agent works, never over the person or the voice."""
+        n = 0
+        await asyncio.sleep(1.0)
+        end = time.monotonic() + 600
+        while self.waiting and not self.closed and time.monotonic() < end:
+            if not self.in_speech and not self.speaking() and not (self.cur and not self.cur.done()):
+                await self.audio(typing(n), metric=False)
+                n += 1
+            await asyncio.sleep(3.5)
 
     async def client_tool(self, c):
         fut = asyncio.get_running_loop().create_future()
@@ -454,26 +389,17 @@ class Call:
     async def control(self, m):
         t = m.get("type")
         if t == "start":
-            self.system = str(m.get("prompt", "")) + STYLE
-            self.tools = [{"name": x["name"], "description": x.get("description", ""),
-                           "input_schema": x.get("input_schema") or {"type": "object", "properties": {}}}
-                          for x in m.get("tools", [])][:8]
             greet = clean_for_speech(str(m.get("greeting", "")))
             self.started.set()
             await self.say({"type": "ready"})
             await self.say({"type": "state", "state": "listening"})
             if greet:
-                self.history.append({"role": "user", "content": "[Update] The call just connected."})
-                self.history.append({"role": "assistant", "content": greet})
                 self.eos_voiced = 0.0
-                await self.audio(await asyncio.get_running_loop().run_in_executor(tts_pool, synth, greet))
+                await self.audio(await asyncio.get_running_loop().run_in_executor(tts_pool, synth, greet), metric=False)
         elif t == "update":
-            text = str(m.get("text", ""))[:4000]
-            if m.get("speak"):
-                await self.queue.put(("update", text))
-            else:
-                self.notes.append(text)
-                self.notes = self.notes[-6:]
+            raw = str(m.get("raw", ""))[:12000]
+            if m.get("speak") and raw:
+                await self.queue.put(("reply", raw))
         elif t == "tool_result":
             f = self.waiters.get(m.get("id"))
             if f and not f.done():
@@ -515,20 +441,15 @@ def health(connection, request):
     if request.path == "/health":
         import json as j
         body = j.dumps({"ok": True, "calls": stats["calls"], "turns": stats["turns"], "gpu": torch.cuda.get_device_name(0),
-                        "stt": STT_MODEL, "llm": LLM_MODEL, "cpu_s": round(time.process_time(), 1),
+                        "stt": STT_MODEL, "cpu_s": round(time.process_time(), 1),
                         "rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}).encode()
         return connection.respond(200, body.decode())
     return None
 
 
 async def main():
-    global middle
     import websockets
     load_models()
-    try:
-        middle = ApiMiddle()
-    except RuntimeError as e:
-        log("no middle model:", e)
     async with websockets.serve(handle, HOSTS, PORT, process_request=health, max_size=1 << 20, ping_interval=20):
         log("listening on %s:%d" % (",".join(HOSTS), PORT))
         await asyncio.Future()

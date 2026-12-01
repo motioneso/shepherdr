@@ -1,0 +1,90 @@
+import os
+import sys
+import asyncio
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "voice-service"))
+from speech import speakable, typing  # noqa: E402
+from tidy import tidy  # noqa: E402
+
+
+class Speakable(unittest.TestCase):
+    def test_plain_text_is_read_as_written(self):
+        self.assertEqual(speakable("All done. The build passed."), "All done. The build passed.")
+
+    def test_markdown_marks_go(self):
+        self.assertEqual(speakable("**Fixed** the `foo` bug, see [the docs](https://x.io/a)."), "Fixed the foo bug, see the docs.")
+
+    def test_code_block_becomes_a_note(self):
+        s = speakable("Run this:\n```sh\nls -l\n```\nThen retry.")
+        self.assertEqual(s, "Run this:\nThere's a code block on screen.\nThen retry.")
+
+    def test_open_code_block_still_a_note(self):
+        self.assertIn("code block on screen", speakable("```py\nprint(1)"))
+
+    def test_table_becomes_one_note(self):
+        t = "Results:\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\nDone."
+        self.assertEqual(speakable(t), "Results:\nThere's a table on screen.\nDone.")
+
+    def test_lists_and_headings(self):
+        self.assertEqual(speakable("## Plan\n- one\n- two\n1. three"), "Plan.\none.\ntwo.\nthree.")
+
+    def test_bare_links_and_images(self):
+        self.assertEqual(speakable("See https://example.com/x now ![chart](c.png)"), "See a link now an image.")
+
+    def test_long_text_is_cut(self):
+        s = speakable("word " * 5000)
+        self.assertTrue(s.endswith("The rest is on screen."))
+        self.assertLess(len(s), 6100)
+
+    def test_empty(self):
+        self.assertEqual(speakable(""), "")
+        self.assertEqual(speakable(None), "")
+
+
+class Typing(unittest.TestCase):
+    def test_typing_is_quiet_sized_and_varies(self):
+        t = typing(0)
+        self.assertEqual(len(t), int(16000 * 2.5) * 2)
+        peak = max(abs(int.from_bytes(t[i:i + 2], "little", signed=True)) for i in range(0, len(t), 2))
+        self.assertLess(peak, 32767 * 0.35)
+        self.assertGreater(peak, 32767 * 0.1)
+        self.assertNotEqual(t, typing(1))
+
+
+class Tidy(unittest.TestCase):
+    def run_tidy(self, ask, text="um so i think we should uh ship it"):
+        return asyncio.run(tidy(text, ask))
+
+    def test_uses_the_tidied_text(self):
+        async def ask(t):
+            return " I think we should ship it. "
+        self.assertEqual(self.run_tidy(ask), ("I think we should ship it.", True))
+
+    def test_error_falls_back_to_raw(self):
+        async def ask(t):
+            raise RuntimeError("down")
+        self.assertEqual(self.run_tidy(ask), ("um so i think we should uh ship it", False))
+
+    def test_slow_falls_back_to_raw(self):
+        import tidy as tm
+        old, tm.TIMEOUT_S = tm.TIMEOUT_S, 0.05
+        async def ask(t):
+            await asyncio.sleep(1)
+            return "late"
+        try:
+            self.assertEqual(self.run_tidy(ask)[1], False)
+        finally:
+            tm.TIMEOUT_S = old
+
+    def test_runaway_or_empty_answer_falls_back(self):
+        async def long(t):
+            return "x" * 500
+        async def empty(t):
+            return "  "
+        self.assertFalse(self.run_tidy(long)[1])
+        self.assertFalse(self.run_tidy(empty)[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

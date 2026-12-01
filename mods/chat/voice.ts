@@ -263,7 +263,7 @@ function localCall(url: string) {
       startMic().catch((err) => end(`The microphone didn't start: ${err?.message ?? err}`));
     }
     else if (m.type === "user_transcript") { phase = "thinking"; thinkingAt = Date.now(); state(); }
-    else if (m.type === "state") { phase = m.state === "thinking" ? "thinking" : "listening"; if (phase === "thinking") thinkingAt = Date.now(); state(); }
+    else if (m.type === "state") { phase = m.state === "waiting" || m.state === "thinking" ? "thinking" : "listening"; if (phase === "thinking") thinkingAt = Date.now() + 580000; /* the agent can take minutes */ state(); }
     else if (m.type === "agent_response") { phase = "listening"; state(); }
     else if (m.type === "interrupt") hush();
     else if (m.type === "error") end(String(m.message ?? "The voice service failed.").slice(0, 300));

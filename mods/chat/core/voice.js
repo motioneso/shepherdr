@@ -85,23 +85,13 @@ export const localUrl = (envText) => {
 // Which voice a call uses. "local" unless the person's setting (VOICE_BACKEND in the service env file) says elevenlabs.
 export const backendOf = (envText) => (envLines(envText).VOICE_BACKEND === "elevenlabs" ? "elevenlabs" : "local");
 
-const localTool = (name, description, properties, required) => ({ name, description, input_schema: { type: "object", properties, required } });
+// What starts a local call, once its socket is open. The service sends the person's words on as they are.
+export const localStart = (who) => ({ type: "start", greeting: `You're on a call about ${who}. Go ahead.` });
 
-// What starts a local call, once its socket is open: the same words and tools as the ElevenLabs agent.
-export const localStart = (who) => ({
-  type: "start",
-  prompt: prompt(who),
-  greeting: `You're on a call about ${who}. Go ahead.`,
-  tools: [
-    localTool("send_to_agent", "Pass the person's request to the coding agent as a chat message. Only for what is meant for the coding agent.", { text: { type: "string", description: "The request, in the person's words" } }, ["text"]),
-    localTool("read_chat", "Read the coding agent's status and its last messages.", {}, []),
-  ],
-});
-
-// The same updates as replyLine and statusLine, for the local service. speak: said out loud, else a quiet note.
-export const localReply = (who, text) => ({ type: "update", speak: true, text: `[Update] ${who} replied in the chat: """${String(text).slice(0, 3000)}""" Tell the person what it says, briefly.` });
+// The agent's reply, read out as written (the service strips markdown). Its status is spoken only when it needs the person.
+export const localReply = (_who, text) => ({ type: "update", speak: true, raw: String(text).slice(0, 6000) });
 
 export function localStatus(who, status, asking) {
-  const m = statusLine(who, status, asking);
-  return m ? { type: "update", speak: m.type === "user_message", text: m.text } : null;
+  if (status !== "blocked") return null;
+  return { type: "update", speak: true, raw: `${who} needs you${asking ? `. ${String(asking).slice(0, 600)}` : " to answer something in the terminal."}` };
 }
