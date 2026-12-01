@@ -5,6 +5,7 @@ answer the raw transcript is returned, so the message always goes through.
 """
 import asyncio
 import os
+import sys
 
 MODEL = os.environ.get("VOICE_TIDY_MODEL", "claude-haiku-5-5")
 TIMEOUT_S = float(os.environ.get("VOICE_TIDY_TIMEOUT", "3"))
@@ -17,6 +18,7 @@ SYSTEM = (
 )
 
 _client = None
+_warned = False
 
 
 def _get():
@@ -45,7 +47,11 @@ async def tidy(text, ask=_ask):
         return raw, False
     try:
         out = (await asyncio.wait_for(ask(raw), TIMEOUT_S)).strip()
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        global _warned
+        if not _warned:
+            _warned = True
+            print("tidy failed (raw text is sent):", type(e).__name__, file=sys.stderr, flush=True)
         return raw, False
     # a runaway answer is not a tidy of this text
     if not out or len(out) > 2 * len(raw) + 40:

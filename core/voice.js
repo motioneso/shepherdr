@@ -86,7 +86,8 @@ export const localUrl = (envText) => {
 export const backendOf = (envText) => (envLines(envText).VOICE_BACKEND === "elevenlabs" ? "elevenlabs" : "local");
 
 // What starts a local call, once its socket is open. The service sends the person's words on as they are.
-export const localStart = (who) => ({ type: "start", greeting: `You're on a call about ${who}. Go ahead.` });
+// echo false: the caller mutes its microphone while sound plays, so the wait sound is kept short.
+export const localStart = (who, echo = true) => ({ type: "start", echo, greeting: `You're on a call about ${who}. Go ahead.` });
 
 // The agent's reply, read out as written (the service strips markdown). Its status is spoken only when it needs the person.
 export const localReply = (_who, text) => ({ type: "update", speak: true, raw: String(text).slice(0, 6000) });

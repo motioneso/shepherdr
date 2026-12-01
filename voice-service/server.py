@@ -196,6 +196,9 @@ class Call:
         self.play_end = 0.0
         self.queue = asyncio.Queue()
         self.cur = None
+        self.cur_kind = None
+        self.tasks = set()
+        self.typing_s = 2.5
         self.waiters = {}
         self.started = asyncio.Event()
         self.closed = False
@@ -271,7 +274,7 @@ class Call:
         self.utt_frames += 1
         self.silence = 0 if p >= 0.35 else self.silence + 1
         # talking over the voice
-        if (self.speaking() or (self.cur and not self.cur.done())) and not self.barged \
+        if (self.speaking() or self.reply_running()) and not self.barged \
                 and now - self.speech_started >= BARGE_MS / 1000 and self.silence == 0:
             self.barged = True
             await self.interrupt()
@@ -286,26 +289,45 @@ class Call:
             if len(audio) >= 16000 * 0.3:
                 self.eos_at = now
                 self.eos_voiced = self.last_voiced
-                asyncio.create_task(self.utterance(audio))
+                self.spawn(self.utterance(audio))
+
+    def reply_running(self):
+        return bool(self.cur and not self.cur.done() and self.cur_kind in ("reply", "update"))
+
+    def spawn(self, coro):
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+        return t
 
     async def interrupt(self):
-        if self.cur and not self.cur.done():
+        # only a reply being spoken is cut; a message still being tidied or sent must finish
+        if self.reply_running():
             self.cur.cancel()
-        if self.speaking() or self.cur is not None:
+        if self.speaking() or self.reply_running():
             await self.say({"type": "interrupt"})
         self.play_end = 0.0
 
     async def utterance(self, audio):
+        try:
+            await self.utterance_inner(audio)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log("hearing failed:", repr(e)[:300])
+            await self.say({"type": "error", "message": "The voice service could not hear that (%s)." % type(e).__name__})
+
+    async def utterance_inner(self, audio):
         t = time.monotonic()
         text = await asyncio.get_running_loop().run_in_executor(stt_pool, hear, audio)
-        log(f"heard {len(audio) / 16000:.1f}s in {(time.monotonic() - t) * 1000:.0f} ms: {text!r}")
+        log(f"heard {len(audio) / 16000:.1f}s in {(time.monotonic() - t) * 1000:.0f} ms, {len(text)} chars")
         if not text or text.lower() in NOISE:
             return
         self.first_audio_at = None
         await self.say({"type": "user_transcript", "text": text})
         await self.say({"type": "state", "state": "thinking"})
         # a new person's turn replaces a reply still being made
-        if self.cur and not self.cur.done():
+        if self.reply_running():
             self.cur.cancel()
             await self.say({"type": "interrupt"})
             self.play_end = 0.0
@@ -321,6 +343,7 @@ class Call:
                 # wait until the person has stopped talking
                 while self.in_speech and not self.closed:
                     await asyncio.sleep(0.1)
+            self.cur_kind = kind
             self.cur = asyncio.create_task(self.direct_turn(kind, text))
             await asyncio.wait({self.cur})
 
@@ -370,16 +393,16 @@ class Call:
         end = time.monotonic() + 600
         while self.waiting and not self.closed and time.monotonic() < end:
             if not self.in_speech and not self.speaking() and not (self.cur and not self.cur.done()):
-                await self.audio(typing(n), metric=False)
+                await self.audio(typing(n, seconds=self.typing_s), metric=False)
                 n += 1
-            await asyncio.sleep(3.5)
+            await asyncio.sleep(self.typing_s + 1.0)
 
     async def client_tool(self, c):
         fut = asyncio.get_running_loop().create_future()
         self.waiters[c["id"]] = fut
         await self.say({"type": "tool_call", "id": c["id"], "name": c["name"], "input": c["input"]})
         try:
-            return await asyncio.wait_for(fut, 25)
+            return await asyncio.wait_for(fut, 120)
         except asyncio.TimeoutError:
             return "The tool did not answer.", True
         finally:
@@ -390,6 +413,8 @@ class Call:
         t = m.get("type")
         if t == "start":
             greet = clean_for_speech(str(m.get("greeting", "")))
+            # a caller without echo cancellation mutes its mic while sound plays, so it asks for short clips
+            self.typing_s = 2.5 if m.get("echo", True) else 0.8
             self.started.set()
             await self.say({"type": "ready"})
             await self.say({"type": "state", "state": "listening"})
@@ -414,14 +439,18 @@ class Call:
                         await self.mic(msg)
                 else:
                     try:
-                        await self.control(json.loads(msg))
-                    except (ValueError, KeyError):
+                        m = json.loads(msg)
+                        if isinstance(m, dict):
+                            await self.control(m)
+                    except (ValueError, KeyError, TypeError):
                         pass
         finally:
             self.closed = True
             w.cancel()
             if self.cur:
                 self.cur.cancel()
+            for t in list(self.tasks):
+                t.cancel()
             for f in self.waiters.values():
                 if not f.done():
                     f.cancel()
@@ -429,11 +458,17 @@ class Call:
 
 async def handle(ws):
     stats["calls"] += 1
+    if stats.get("open", 0) >= 3:
+        await ws.close(1013, "busy")
+        return
+    stats["open"] = stats.get("open", 0) + 1
     log("call open")
     try:
         await Call(ws).run()
     except Exception as e:  # noqa: BLE001
         log("call error:", repr(e)[:300])
+    finally:
+        stats["open"] -= 1
     log("call closed")
 
 

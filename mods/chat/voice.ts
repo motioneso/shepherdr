@@ -248,7 +248,7 @@ function localCall(url: string) {
   local = true;
   ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => ws!.send(JSON.stringify(localStart(who)));
+  ws.onopen = () => ws!.send(JSON.stringify(localStart(who, false)));
   ws.onmessage = async (e) => {
     if (ended) return;
     if (typeof e.data !== "string") {

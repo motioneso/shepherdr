@@ -111,7 +111,7 @@ if x["op"] == "install":
             have = ""
         if not re.search(r"^VOICE_URL=", have, re.M):
             os.makedirs(vdir, exist_ok=True)
-            with open(vfile, "w") as f:
+            with open(os.open(vfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
                 f.write(have + ("" if not have or have.endswith("\n") else "\n") + "VOICE_URL=" + x["voice_url"] + "\n")
     if p.returncode == 0:
         p = subprocess.run([sys.executable, os.path.join(APP, "bin", "shepherdr"), "doctor"], capture_output=True, text=True,
