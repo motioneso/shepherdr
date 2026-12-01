@@ -176,6 +176,25 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(inSpace(rangerGame, activeRanger, extras)).toBe(true);
   });
 
+  test("inSpace includes folders inside the space folder, but not another space's, home's, or lookalikes", () => {
+    const space = { name: "app-research", folder: "/media/ben/Downloads/app-research", machine: null };
+    const sub = { folder: "/media/ben/Downloads/app-research/uad", machine: null };
+    const deep = { folder: "/media/ben/Downloads/app-research/uad/x", machine: null };
+    expect(inSpace(sub, space, null, {})).toBe(true);
+    expect(inSpace(deep, space, null, {})).toBe(true);
+    expect(inSpace({ folder: "/media/ben/Downloads/app-research-old", machine: null }, space, null, {})).toBe(false);
+    expect(inSpace({ ...sub, machine: "laptop" }, space, null, {})).toBe(false);
+    // a nested space owns its own folder
+    const others = [{ folder: sub.folder, machine: null }];
+    expect(inSpace(sub, space, null, { others })).toBe(false);
+    expect(inSpace(deep, space, null, { others })).toBe(false);
+    // a space at home owns no subfolders
+    const home = { name: "Home", folder: "/home/ben", machine: null };
+    expect(inSpace({ folder: "/home/ben/Jarv1s", machine: null }, home, null, { home: "/home/ben" })).toBe(false);
+    expect(inSpace({ folder: "/home/ben", machine: null }, home, null, { home: "/home/ben" })).toBe(true);
+    expect(inSpace(sub, space, null, { home: "/home/ben", others: [] })).toBe(true);
+  });
+
   test("scopeLists shows current space when All is off, all spaces when on, and narrows to picked spaces", () => {
     const activeGen = { name: "General", folder: "/work/general", machine: null };
     expect(scopeLists(all, { allSpaces: false, activeSpace: activeGen, extraFolders: extras })).toEqual([gen]);

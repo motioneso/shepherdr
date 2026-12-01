@@ -25,19 +25,26 @@ export const taskKey = (list, task) => `${list.machine ?? ""}:${list.folder}#${t
 // A task list's unique key across machines and folders: "<machine, empty here>:<folder>".
 export const listKey = (list) => `${list.machine ?? ""}:${list.folder}`;
 
-// Whether a list (or folder + machine) belongs to the active space, including any extraFolders configured for it.
-export function inSpace(list, activeSpace, extraFolders = null) {
+// Whether a list (or folder + machine) belongs to the active space: its own folder, a folder inside
+// it (a coordinator keeps each project's tasks in a subfolder), or any extraFolders configured for it.
+// A folder inside another space's folder belongs to that space, and a space at home or at the root
+// owns no subfolders (they are unrelated projects). ctx = { home, others: [{ folder, machine }] }.
+export function inSpace(list, activeSpace, extraFolders = null, ctx = {}) {
   if (!activeSpace) return true;
   if ((list.machine ?? null) !== (activeSpace.machine ?? null)) return false;
   if (list.folder === activeSpace.folder) return true;
   const extras = extraFolders && Array.isArray(extraFolders[activeSpace.name]) ? extraFolders[activeSpace.name] : [];
-  return extras.includes(list.folder);
+  if (extras.includes(list.folder)) return true;
+  const own = String(activeSpace.folder ?? "").replace(/\/+$/, "");
+  const within = (dir, root) => Boolean(root) && String(dir ?? "").startsWith(`${root}/`);
+  if (!own || own === String(ctx.home ?? "").replace(/\/+$/, "") || !within(list.folder, own)) return false;
+  return !(ctx.others ?? []).some((o) => (o.machine ?? null) === (list.machine ?? null) && o.folder !== own && within(o.folder, own) && (list.folder === o.folder || within(list.folder, o.folder.replace(/\/+$/, ""))));
 }
 
 // Lists in view for the Tasks panel: when allSpaces is off, the active space's lists only; when on,
 // every list, narrowed to selectedSpaces (listKey strings) if any picked keys match a known list.
-export function scopeLists(lists, { allSpaces = false, activeSpace = null, extraFolders = null, selectedSpaces = null } = {}) {
-  const base = allSpaces ? lists : lists.filter((l) => inSpace(l, activeSpace, extraFolders));
+export function scopeLists(lists, { allSpaces = false, activeSpace = null, extraFolders = null, selectedSpaces = null, ctx = {} } = {}) {
+  const base = allSpaces ? lists : lists.filter((l) => inSpace(l, activeSpace, extraFolders, ctx));
   if (!allSpaces || !selectedSpaces) return base;
   const picked = selectedSpaces instanceof Set ? selectedSpaces : new Set(selectedSpaces);
   if (!picked.size) return base;

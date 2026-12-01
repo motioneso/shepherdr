@@ -70,10 +70,15 @@ async function cli(machine, [command, ...args], folder) {
 // Used when the setting is absent (the app rewrites shared.json, so a hand edit does not last).
 const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
 
+// What inSpace needs to tell a space's own subfolders from another space's or from home.
+function spaceCtx(active) {
+  return { home: home(), others: spaces().filter((s) => s !== active && s.id !== active?.id).map((s) => ({ folder: s.folder, machine: s.machine })) };
+}
+
 function inThisSpace(folder, machine = null) {
   const a = spaces().find((s) => s.active) ?? null;
   const extra = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
-  return inSpace({ folder, machine }, a, extra);
+  return inSpace({ folder, machine }, a, extra, spaceCtx(a));
 }
 
 export { GROUP_BY };
@@ -431,9 +436,9 @@ export default class Tasks extends View {
     const extraFolders = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
     const listIdx = new Map(this.lists.map((l, i) => [l, i]));
     const allLists = [...this.lists].sort((a, b) => spaceOf(a).at - spaceOf(b).at || listIdx.get(a) - listIdx.get(b));
-    const modeLists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders });
+    const modeLists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders, ctx: spaceCtx(activeSpace) });
     const activeSpaceKeys = this.allSpaces ? modeLists.filter((l) => this.spaceFilter.has(listKey(l))).map(listKey) : [];
-    const lists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders, selectedSpaces: this.spaceFilter });
+    const lists = scopeLists(allLists, { allSpaces: this.allSpaces, activeSpace, extraFolders, selectedSpaces: this.spaceFilter, ctx: spaceCtx(activeSpace) });
     const scopedKeys = new Set(lists.map(listKey));
     const allMulti = new Set(modeLists.filter((l) => l.tasks.length || l.automations?.length).map((l) => l.machine ?? "")).size > 1;
     // Identify any archived task woken up by a live working/blocked agent in O(live terminals)
