@@ -89,7 +89,19 @@ export const backendOf = (envText) => (envLines(envText).VOICE_BACKEND === "elev
 // echo false: the caller mutes its microphone while sound plays, so the wait sound is kept short.
 // The spoken opening: "Hi, this is the Ranger coordinator." for a space's Coordinator, else "Hi, this is <name>."
 export const greetingFor = (who) => `Hi, this is ${String(who).replace(/^(the .+) Coordinator$/i, "$1 coordinator")}.`;
-export const localStart = (who, echo = true) => ({ type: "start", echo, greeting: greetingFor(who) });
+
+// The call voice for a space's Coordinator. Every other agent and space speaks in the service's own voice.
+export const SPACE_VOICES = { ranger: "am_michael", moss: "af_heart" };
+export const voiceFor = (who) => {
+  const m = /^the (.+) coordinator$/i.exec(String(who).trim());
+  return (m && SPACE_VOICES[m[1].trim().toLowerCase()]) || null;
+};
+
+// The start message carries the voice only when the space has its own. The service checks it against its list and falls back to its default.
+export const localStart = (who, echo = true) => {
+  const voice = voiceFor(who);
+  return { type: "start", echo, greeting: greetingFor(who), ...(voice ? { voice } : {}) };
+};
 
 // The agent's reply, read out as written (the service strips markdown). Its status is spoken only when it needs the person.
 export const localReply = (_who, text) => ({ type: "update", speak: true, raw: String(text).slice(0, 6000) });

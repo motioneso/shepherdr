@@ -41,3 +41,20 @@ test("the greeting names who answers", () => {
   expect(greetingFor("Claude Code")).toBe("Hi, this is Claude Code.");
   expect(greetingFor("GENE-70")).toBe("Hi, this is GENE-70.");
 });
+
+import { voiceFor } from "../core/voice.js";
+test("only the Ranger and Moss coordinators ask for their own voice", () => {
+  expect(voiceFor("the Ranger Coordinator")).toBe("am_michael");
+  expect(voiceFor("the Moss Coordinator")).toBe("af_heart");
+  expect(voiceFor("the ranger coordinator")).toBe("am_michael");
+  expect(voiceFor("the General Coordinator")).toBeNull();
+  expect(voiceFor("GENE-70")).toBeNull();
+  expect(voiceFor("Ranger")).toBeNull();
+});
+
+test("the start message carries a voice only for a space that has one", () => {
+  expect(localStart("the Ranger Coordinator", false).voice).toBe("am_michael");
+  expect(localStart("the Moss Coordinator", false).voice).toBe("af_heart");
+  expect("voice" in localStart("the General Coordinator", false)).toBe(false);
+  expect("voice" in localStart("Claude Code", false)).toBe(false);
+});

@@ -6,7 +6,7 @@ Hearing is faster-whisper, the end of speech is Silero VAD (CPU), the voice is K
 
 Wire format (caller <-> service)
   caller -> service
-    text   {"type":"start","greeting":str}
+    text   {"type":"start","greeting":str,"voice":str?,"speed":float?}   voice: one of voices.ALLOWED, else the service default
     text   {"type":"update","raw":str,"speak":bool}   speak: read raw aloud (the agent's reply)
     text   {"type":"tool_result","id":str,"result":str,"is_error":bool}
     binary 16 kHz mono PCM16 (the microphone, any chunk size)
@@ -87,12 +87,13 @@ from kokoro import KPipeline  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
+from voices import ALLOWED, choose, lang  # noqa: E402
 from speech import has_words, is_own_voice, speakable, typing, without_own_voice  # noqa: E402
 from tidy import tidy  # noqa: E402
 from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
 
 stt = None
-tts = None
+tts = {}
 vad_session = None
 stt_pool = ThreadPoolExecutor(1, "stt")
 tts_pool = ThreadPoolExecutor(1, "tts")
@@ -105,7 +106,11 @@ def load_models():
     global stt, tts, vad_session
     t = time.time()
     stt = WhisperModel(STT_MODEL, device="cuda", compute_type=STT_COMPUTE)
-    tts = KPipeline(lang_code=VOICE[:1] if VOICE[:1] in ("a", "b") else "a", repo_id="hexgrad/Kokoro-82M", device="cuda")
+    # one model shared by a British and an American pipeline (only the text-to-sound rules differ)
+    first = KPipeline(lang_code=lang(VOICE), repo_id="hexgrad/Kokoro-82M", device="cuda")
+    other = "a" if lang(VOICE) == "b" else "b"
+    tts[lang(VOICE)] = first
+    tts[other] = KPipeline(lang_code=other, repo_id="hexgrad/Kokoro-82M", model=first.model)
     o = ort.SessionOptions()
     o.intra_op_num_threads = 1
     o.inter_op_num_threads = 1
@@ -115,7 +120,8 @@ def load_models():
         sess_options=o, providers=["CPUExecutionProvider"])
     # warm both GPU models so the first call is not slow
     list(stt.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
-    synth("Ready.")
+    for v in ALLOWED:
+        synth("Ready.", voice=v)
     log(f"models loaded in {time.time() - t:.1f}s on {torch.cuda.get_device_name(0)}")
 
 
@@ -134,10 +140,11 @@ class Vad:
         return float(np.asarray(out).reshape(-1)[0])
 
 
-def synth(text, speed=None):
-    """Kokoro: text -> 16 kHz PCM16 bytes."""
+def synth(text, speed=None, voice=None):
+    """Kokoro: text -> 16 kHz PCM16 bytes, in the call's voice (default: the service voice)."""
+    voice = voice or VOICE
     parts = []
-    for r in tts(text, voice=VOICE, speed=speed or SPEED):
+    for r in tts[lang(voice)](text, voice=voice, speed=speed or SPEED):
         a = r.audio.cpu().numpy() if hasattr(r.audio, "cpu") else np.asarray(r.audio)
         parts.append(a)
     if not parts:
@@ -221,6 +228,7 @@ class Call:
         self.cur_kind = None
         self.tasks = set()
         self.typing_s = 2.5
+        self.voice, self.speed = VOICE, SPEED
         self.waiters = {}
         self.started = asyncio.Event()
         self.closed = False
@@ -463,7 +471,7 @@ class Call:
         for piece in sp.feed(words) + sp.rest():
             if ming and ming.usable() and await self.speak_ming(piece):
                 continue
-            pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece)
+            pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece, self.speed, self.voice)
             await self.audio(pcm, metric=False)
 
     async def speak_ming(self, piece):
@@ -540,6 +548,8 @@ class Call:
             greet = clean_for_speech(str(m.get("greeting", "")))
             # a caller without echo cancellation mutes its mic while sound plays, so it asks for short clips
             self.typing_s = 2.5 if m.get("echo", True) else 0.8
+            self.voice, self.speed = choose(m.get("voice"), m.get("speed"), VOICE, SPEED)
+            log("call voice %s at speed %.2f" % (self.voice, self.speed))
             log("call start, caller echo cancelling:", bool(m.get("echo", True)))
             self.started.set()
             await self.say({"type": "ready"})
