@@ -473,7 +473,7 @@ class Call:
             await self.say({"type": "state", "state": "listening"})
             if greet:
                 self.eos_voiced = 0.0
-                await self.audio(await asyncio.get_running_loop().run_in_executor(tts_pool, synth, greet), metric=False)
+                await self.speak_text(greet)
         elif t == "update":
             raw = str(m.get("raw", ""))[:12000]
             if m.get("speak") and raw:

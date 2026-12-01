@@ -110,6 +110,15 @@ class Split(unittest.TestCase):
         self.assertTrue(all(len(p) <= 60 for p in parts))
         self.assertEqual(" ".join(parts).replace(" ", ""), t.replace(" ", ""))
 
+class GreetingUsesReplyPath(unittest.TestCase):
+    """server.py loads the speech models on import, so this reads the source."""
+
+    def test_greeting_goes_through_speak_text(self):
+        src = open(os.path.join(os.path.dirname(__file__), "..", "voice-service", "server.py")).read()
+        start = src.index('if t == "start":')
+        block = src[start:src.index('elif t == "update":', start)]
+        self.assertIn("await self.speak_text(greet)", block)
+        self.assertNotIn("synth", block)
 
 if __name__ == "__main__":
     unittest.main()
