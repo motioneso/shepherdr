@@ -65,3 +65,43 @@ export function envLines(text) {
 
 // An error from ElevenLabs, said without anything that looks like a key.
 export const apiError = (status, body) => `ElevenLabs said ${status}${body ? `: ${String(body).slice(0, 300).replace(/[A-Za-z0-9_-]{32,}/g, "…")}` : ""}`;
+
+// ---- The local voice service (voice-service/server.py): hearing, speech and the model run on this machine.
+
+export const LOCAL_PORT = 5191;
+
+// The port, from the service's env file text (VOICE_PORT=...).
+export const localPort = (envText) => {
+  const n = Number(envLines(envText).VOICE_PORT);
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : LOCAL_PORT;
+};
+
+// Where the service is: VOICE_URL (another machine's, for example a Mac using the server's GPU), else this machine's port.
+export const localUrl = (envText) => {
+  const u = envLines(envText).VOICE_URL;
+  return u && /^wss?:\/\/[\w.\-]+(:\d+)?\/?$/.test(u) ? u : `ws://127.0.0.1:${localPort(envText)}`;
+};
+
+// Which voice a call uses. "local" unless the person's setting (VOICE_BACKEND in the service env file) says elevenlabs.
+export const backendOf = (envText) => (envLines(envText).VOICE_BACKEND === "elevenlabs" ? "elevenlabs" : "local");
+
+const localTool = (name, description, properties, required) => ({ name, description, input_schema: { type: "object", properties, required } });
+
+// What starts a local call, once its socket is open: the same words and tools as the ElevenLabs agent.
+export const localStart = (who) => ({
+  type: "start",
+  prompt: prompt(who),
+  greeting: `You're on a call about ${who}. Go ahead.`,
+  tools: [
+    localTool("send_to_agent", "Pass the person's request to the coding agent as a chat message. Only for what is meant for the coding agent.", { text: { type: "string", description: "The request, in the person's words" } }, ["text"]),
+    localTool("read_chat", "Read the coding agent's status and its last messages.", {}, []),
+  ],
+});
+
+// The same updates as replyLine and statusLine, for the local service. speak: said out loud, else a quiet note.
+export const localReply = (who, text) => ({ type: "update", speak: true, text: `[Update] ${who} replied in the chat: """${String(text).slice(0, 3000)}""" Tell the person what it says, briefly.` });
+
+export function localStatus(who, status, asking) {
+  const m = statusLine(who, status, asking);
+  return m ? { type: "update", speak: m.type === "user_message", text: m.text } : null;
+}

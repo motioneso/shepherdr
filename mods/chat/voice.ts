@@ -20,7 +20,7 @@
 import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, mkdirSync, existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { API, agentSpec, opening, replyLine, statusLine, envLines, apiError } from "./core/voice.js";
+import { API, agentSpec, opening, replyLine, statusLine, envLines, apiError, backendOf, localUrl, localStart, localReply, localStatus } from "./core/voice.js";
 import { sendAsPerson } from "./core/person-send.js";
 import { refusal } from "./core/send.js";
 
@@ -39,6 +39,7 @@ let since = Date.now();
 let error: string | null = null;
 let thinkingAt = 0;
 let heardAt = 0;
+let local = false; // the machine's own voice service (voice-service/server.py), else ElevenLabs
 
 function state() {
   const speaking = player && Date.now() < playEnd + 250;
@@ -165,7 +166,7 @@ async function startMic() {
       // No echo cancellation here: while its own voice plays (and a moment after), the voice
       // agent hears silence instead of hearing itself. Muted sends silence too.
       if (muted || Date.now() < playEnd + 350) piece = new Uint8Array(chunk);
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
+      if (ws?.readyState === WebSocket.OPEN) ws.send(local ? piece : JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
     }
   }
 }
@@ -212,10 +213,10 @@ function inbox() {
     if (!m) continue;
     if (m.type === "hangup") return end();
     if (m.type === "mute") { muted = Boolean(m.on); state(); }
-    if (m.type === "reply" && typeof m.text === "string") send(replyLine(who, m.text));
+    if (m.type === "reply" && typeof m.text === "string") send(local ? localReply(who, m.text) : replyLine(who, m.text));
     if (m.type === "status" && m.status !== lastStatus) {
       lastStatus = m.status;
-      const line = statusLine(who, m.status, m.asking);
+      const line = local ? localStatus(who, m.status, m.asking) : statusLine(who, m.status, m.asking);
       if (line) send(line);
     }
   }
@@ -223,9 +224,53 @@ function inbox() {
 
 // ---- the call -----------------------------------------------------------------------------
 
+// The call through the machine's own voice service: 16 kHz PCM both ways, tools run here.
+function localCall(url: string) {
+  local = true;
+  ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => ws!.send(JSON.stringify(localStart(who)));
+  ws.onmessage = async (e) => {
+    if (ended) return;
+    if (typeof e.data !== "string") {
+      const pcm = new Uint8Array(e.data as ArrayBuffer);
+      if (pcm.length % 2 === 0) play(pcm);
+      return;
+    }
+    let m: any;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type === "ready") {
+      phase = "listening"; state();
+      startMic().catch((err) => end(`The microphone didn't start: ${err?.message ?? err}`));
+    }
+    else if (m.type === "user_transcript") { phase = "thinking"; thinkingAt = Date.now(); state(); }
+    else if (m.type === "state") { phase = m.state === "thinking" ? "thinking" : "listening"; if (phase === "thinking") thinkingAt = Date.now(); state(); }
+    else if (m.type === "agent_response") { phase = "listening"; state(); }
+    else if (m.type === "interrupt") hush();
+    else if (m.type === "error") end(String(m.message ?? "The voice service failed.").slice(0, 300));
+    else if (m.type === "tool_call") {
+      let result = "", isError = false;
+      try {
+        if (m.name === "send_to_agent") {
+          const text = String(m.input?.text ?? "").trim();
+          if (!text || text.length > 16000) throw new Error("Nothing to send.");
+          result = await sendToAgent(text);
+        } else if (m.name === "read_chat") result = readChat();
+        else throw new Error("No such tool.");
+      } catch (err: any) { result = String(err?.message ?? err).slice(0, 500); isError = true; }
+      send({ type: "tool_result", id: m.id, result, is_error: isError });
+    }
+  };
+  ws.onerror = () => end("The local voice service is not running. Start it with: systemctl --user start herdr-voice");
+  ws.onclose = (e) => end(ended ? null : e.code === 1000 ? null : `The call was closed (${e.code}${e.reason ? `: ${e.reason}` : ""}).`);
+}
+
 async function main() {
   mkdirSync(join(dir, "in"), { recursive: true });
   state();
+  let svc = "";
+  try { svc = readFileSync(join(process.env.HOME ?? "", ".config/herdr-voice/env"), "utf8"); } catch {}
+  if (backendOf(svc) === "local") return localCall(localUrl(svc));
   const key = envFile(join(SECRETS, "elevenlabs.env")).ELEVENLABS_API_KEY || vaultKey("ELEVENLABS_API_KEY");
   if (!key) return end("No ElevenLabs key. Add ELEVENLABS_API_KEY in Settings › Secrets.");
   const id = await agentId(key);

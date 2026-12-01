@@ -41,6 +41,7 @@ LLM_MODEL = os.environ.get("VOICE_LLM_MODEL", "claude-haiku-5-5")
 LLM_BACKEND = os.environ.get("VOICE_LLM_BACKEND", "api")
 END_MS = int(os.environ.get("VOICE_END_MS", "600"))
 VOICE = os.environ.get("VOICE_VOICE", "af_heart")
+HOSTS = [h.strip() for h in os.environ.get("VOICE_HOSTS", "127.0.0.1").split(",") if h.strip()]
 GPU_MATCH = os.environ.get("VOICE_GPU_MATCH", "5060")
 SPEECH_HINT = os.environ.get("VOICE_HINT", "Herdr, Shepherdr, Claude, Bellwethr.")
 
@@ -525,8 +526,8 @@ async def main():
         middle = ApiMiddle()
     except RuntimeError as e:
         log("no middle model:", e)
-    async with websockets.serve(handle, "127.0.0.1", PORT, process_request=health, max_size=1 << 20, ping_interval=20):
-        log("listening on 127.0.0.1:%d" % PORT)
+    async with websockets.serve(handle, HOSTS, PORT, process_request=health, max_size=1 << 20, ping_interval=20):
+        log("listening on %s:%d" % (",".join(HOSTS), PORT))
         await asyncio.Future()
 
 

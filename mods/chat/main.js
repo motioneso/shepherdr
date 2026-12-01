@@ -2263,7 +2263,9 @@ export default class Chat extends View {
     const keyFile = `${appHome()}/secrets/elevenlabs.env`;
     const ok = await exec("sh", ["-c", 'grep -q "^[[:space:]]*\\(export[[:space:]]*\\)\\{0,1\\}ELEVENLABS_API_KEY=." "$1" 2>/dev/null && echo yes', "x", keyFile]);
     // Or kept in Settings › Secrets (Everywhere): voice.ts reads it from the vault itself.
-    const kept = ok.stdout.trim() === "yes" || (await secrets.entries().catch(() => [])).some((e) => e.name === "ELEVENLABS_API_KEY" && e.scope === "everywhere");
+    // The machine's own voice service needs no key: only VOICE_BACKEND=elevenlabs in its env file asks for one.
+    const svc = await readTextFile(`${home()}/.config/herdr-voice/env`).catch(() => "");
+    const kept = !/^\s*VOICE_BACKEND\s*=\s*elevenlabs\s*$/m.test(svc) || ok.stdout.trim() === "yes" || (await secrets.entries().catch(() => [])).some((e) => e.name === "ELEVENLABS_API_KEY" && e.scope === "everywhere");
     if (!kept) {
       this.call = null;
       this.callHelp = true;

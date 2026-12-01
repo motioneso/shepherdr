@@ -11,7 +11,7 @@ import { HOME } from "./paths.ts";
 import * as V from "../core/voice.js";
 import { refusal } from "../core/send.js";
 
-const { API, agentSpec, opening, replyLine, statusLine, envLines, apiError } = V as any;
+const { API, agentSpec, opening, replyLine, statusLine, envLines, apiError, backendOf, localUrl, localStart, localReply, localStatus } = V as any;
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
 const SECRETS = join(APP, "secrets");
 
@@ -51,7 +51,7 @@ export type ChatView = { lastReply(): { id: string; text: string } | null; recen
 
 /** One call: the page's audio to the voice agent and back. message(): a frame from the page; end(): the page went. */
 export function voiceCall(hub: Hub, addr: string, who: string, view: ChatView, page: Page) {
-  let ws: WebSocket | null = null, ended = false;
+  let ws: WebSocket | null = null, ended = false, local = false;
   let lastStatus = view.status(), lastReply = view.lastReply()?.id ?? null;
   const tell = (m: object) => { try { page.send(JSON.stringify(m)); } catch {} };
   const toVoice = (m: object) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
@@ -67,9 +67,9 @@ export function voiceCall(hub: Hub, addr: string, who: string, view: ChatView, p
   const watch = setInterval(() => {
     if (ended) return;
     const st = view.status();
-    if (st !== lastStatus) { lastStatus = st; const line = statusLine(who, st, view.asking()); if (line) toVoice(line); }
+    if (st !== lastStatus) { lastStatus = st; const line = local ? localStatus(who, st, view.asking()) : statusLine(who, st, view.asking()); if (line) toVoice(line); }
     const r = view.lastReply();
-    if (r && r.id !== lastReply) { lastReply = r.id; toVoice(replyLine(who, r.text)); }
+    if (r && r.id !== lastReply) { lastReply = r.id; toVoice(local ? localReply(who, r.text) : replyLine(who, r.text)); }
   }, 1000);
 
   async function sendToAgent(text: string) {
@@ -79,7 +79,43 @@ export function voiceCall(hub: Hub, addr: string, who: string, view: ChatView, p
     return "Sent to the coding agent.";
   }
 
+  // The call through the machine's own voice service: the page's 16 kHz audio straight through, tools run here.
+  function localCall(url: string) {
+    local = true;
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => toVoice(localStart(who));
+    ws.onmessage = async (e) => {
+      if (ended) return;
+      if (typeof e.data !== "string") { const pcm = new Uint8Array(e.data as ArrayBuffer); if (pcm.length % 2 === 0) page.send(pcm); return; }
+      let m: any;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === "state") tell({ type: "state", state: m.state === "thinking" ? "thinking" : "listening" });
+      else if (m.type === "user_transcript") tell({ type: "state", state: "thinking" });
+      else if (m.type === "agent_response") tell({ type: "state", state: "listening" });
+      else if (m.type === "interrupt") tell({ type: "interrupt" });
+      else if (m.type === "error") end(String(m.message ?? "The voice service failed.").slice(0, 300));
+      else if (m.type === "tool_call") {
+        let result = "", isError = false;
+        try {
+          if (m.name === "send_to_agent") {
+            const text = String(m.input?.text ?? "").trim();
+            if (!text || text.length > 16000) throw new Error("Nothing to send.");
+            result = await sendToAgent(text);
+          } else if (m.name === "read_chat") result = view.recent() || "Nothing yet.";
+          else throw new Error("No such tool.");
+        } catch (err: any) { result = String(err?.message ?? err).slice(0, 500); isError = true; }
+        toVoice({ type: "tool_result", id: m.id, result, is_error: isError });
+      }
+    };
+    ws.onerror = () => end("The local voice service is not running (systemctl --user start herdr-voice).");
+    ws.onclose = (e) => end(ended ? null : e.code === 1000 ? null : `The call was closed (${e.code}${e.reason ? `: ${e.reason}` : ""}).`);
+  }
+
   (async () => {
+    let svc = "";
+    try { svc = readFileSync(join(HOME, ".config", "herdr-voice", "env"), "utf8"); } catch {}
+    if (backendOf(svc) === "local") return localCall(localUrl(svc));
     const key = envFile(join(SECRETS, "elevenlabs.env")).ELEVENLABS_API_KEY || vaultKey("ELEVENLABS_API_KEY");
     if (!key) return end("No ElevenLabs key. Add ELEVENLABS_API_KEY in Settings › Secrets.");
     const id = await agentId(key);
@@ -132,7 +168,7 @@ export function voiceCall(hub: Hub, addr: string, who: string, view: ChatView, p
       if (typeof data === "string" || ended || ws?.readyState !== WebSocket.OPEN) return;
       const pcm = Buffer.from(data as ArrayBuffer);
       if (pcm.length > 256 * 1024 || pcm.length % 2) return;
-      ws.send(JSON.stringify({ user_audio_chunk: pcm.toString("base64") }));
+      ws.send(local ? pcm : JSON.stringify({ user_audio_chunk: pcm.toString("base64") }));
     },
     end: () => end(),
   };
