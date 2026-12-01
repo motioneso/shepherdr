@@ -736,7 +736,7 @@ def _hops(route_names, hows, inner):
 
 def _deliver(names, hows, address, text):
     """hc send on the receiver's own machine, reached through the route: there it's a plain
-    send, as news is (no <hc from> of this machine's). Mid-turn, Claude Code's "send now"."""
+    send, as news is (no <hc from> of this machine's). Mid-turn, Claude Code queues it for the next tool result (no "send now": it cancels a pending tool call)."""
     guard(["hc"])
     env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
     there = lambda inner: subprocess.run(_hops(names, hows, inner), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -750,11 +750,6 @@ def _deliver(names, hows, address, text):
         time.sleep(5)
     if there(["hc", "send", address, text]).returncode != 0:
         return False
-    for i in range(3):
-        time.sleep(0.4)
-        if "ctrl+enter to send now" in there(["hc", "read", address, "--lines", "40"]).stdout.lower():
-            there(["hc", "keys", address, "ctrl+enter"])
-            break
     return True
 
 

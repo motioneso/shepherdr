@@ -297,8 +297,9 @@ def news_read(quiet):
 
 
 def news_send(address, text, check=True):
-    """Delivers news as the chat delivers the person's words: typed in, sent at once mid-turn (for
-    Claude Code its "send now", Ctrl+Enter). Not as a message from this terminal: no <hc from>.
+    """Delivers news as the chat delivers the person's words: typed in; mid-turn, Claude Code queues it and
+    hands it over with the next tool result. Never Ctrl+Enter ("send now"): it cancels a tool call that is
+    issued but not yet running. Not as a message from this terminal: no <hc from>.
     False when it can't take it now (a dialog of its own is open, or the person is writing to it:
     typing()): tried again next time. check=False: typing() was just asked."""
     if check and typing(address):
@@ -308,14 +309,6 @@ def news_send(address, text, check=True):
     r = subprocess.run(["hc", "send", address, text], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     if r.returncode != 0:
         return False
-    k = hc_json("get", address) or {}
-    if (k.get("labels") or {}).get("herdr.agent", "claude") == "claude" and status_word(k) == "working":
-        for i in range(4):
-            time.sleep(0.3 if i else 0.15)
-            screen = run(["hc", "read", address, "--lines", "40"]).stdout
-            if re.search(r"ctrl\+enter to send now", screen, re.I):
-                run(["hc", "keys", address, "ctrl+enter"])
-                break
     return True
 
 

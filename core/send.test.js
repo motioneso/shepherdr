@@ -52,6 +52,12 @@ test("one that went in presses nothing more, and words alone are never watched",
   expect(d.calls).toEqual(["send"]);
 });
 
+test("a message to a busy Claude Code is sent and never followed by Ctrl+Enter (it cancels a pending tool call)", async () => {
+  const c = fakeClaude({ lost: false });
+  await sendBody(c.io, "t1", "claude", "GENE-69 is working again");
+  expect(c.calls).toEqual(["send"]);
+});
+
 // A Claude Code log as LOG reads it, fed to a Conversation.
 async function conv(lines) {
   const dir = mkdtempSync(join(tmpdir(), "queue-"));

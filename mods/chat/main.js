@@ -35,7 +35,7 @@ import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
 import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, buildUserRowIndex, pinnedUserRow } from "./core/chat-view.js";
 import { paneOf, loadSelf, learnSelf } from "./own-pane.js";
 // Sending the person's words, as the web app does (core/send.js), with no caller (core/person-send.js).
-import { refusal, taskTag, messageBody, replyInstead, steerNow, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
+import { refusal, taskTag, messageBody, replyInstead, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
 import { sendAsPerson, asPersonHc } from "./core/person-send.js";
 const sendPerson = (addr, text) => sendAsPerson(exec, addr, text);
 const hcPerson = asPersonHc(hc, exec);
@@ -1454,9 +1454,6 @@ export default class Chat extends View {
       // sent from here.
       p.delivered = true;
       cx.notify();
-      // Mid-turn, Claude Code holds a typed message until its turn ends ("ctrl+enter to send
-      // now"): send it now, so the agent takes it at once (it steers).
-      if (this.kind === "claude") await this.steerNow(cx);
       if (menu) {
         // A command with its own menu: show it where it works, the terminal.
         await cx.sleep(900);
@@ -1489,12 +1486,6 @@ export default class Chat extends View {
   retry(p, cx) {
     this.pending = this.pending.filter((x) => x !== p);
     this.deliver(p.msg, cx);
-  }
-
-  // Claude Code's "send now" for a message it queued while working: Ctrl+Enter, only when its
-  // screen offers it (pressed on an empty prompt it would do something else).
-  steerNow(cx) {
-    return steerNow(this.sendIo(cx), this.addr);
   }
 
   // A held message sent at once (the agent takes it mid-turn).

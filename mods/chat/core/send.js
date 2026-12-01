@@ -1,8 +1,9 @@
 // Sending the person's words to an agent, the same way from the window's chat and from the web app:
 // the tag lines Herdr puts before them (the message it replies to, the tasks it mentions), then hc send. When
 // the agent waits on its own dialog in its terminal (a question, a permission), Esc closes it and the words go
-// as a message ("Reply instead…"). Claude Code holds a message typed mid-turn until its turn ends: its own
-// "send now" (Ctrl+Enter) makes it steer at once (DECISIONS: messages are never held unless asked).
+// as a message ("Reply instead…"). A message typed mid-turn is queued by Claude Code and reaches the agent
+// with its next tool result. Herdr never presses Ctrl+Enter ("send now"): pressed while a tool call is issued
+// but not yet running (auto-mode check, hooks) it cancels that call.
 // io = { hc(args) -> Promise<{ code, stdout, stderr }>, sleep(ms), status() -> the agent's status now }.
 // Shared core: the source is core/send.js; bin/sync-shared copies it into the mods in lib/COPIES.
 
@@ -90,17 +91,6 @@ export async function replyInstead(io, addr, text) {
   return r;
 }
 
-// Claude Code's "send now" for a message it queued while working: Ctrl+Enter, only when its screen offers it
-// (pressed on an empty prompt it would do something else).
-export async function steerNow(io, addr) {
-  for (let i = 0; i < 4; i++) {
-    await io.sleep(i ? 300 : 150);
-    const r = await io.hc(["read", addr, "--lines", "40"]).catch(() => null);
-    if (/ctrl\+enter to send now/i.test(r?.stdout ?? "")) { await io.hc(["keys", addr, "ctrl+enter"]); return; }
-    if (io.status() !== "working") return;
-  }
-}
-
 // A picture's path on a line of its own, as a sent file goes after the words.
 const PICTURE = /^[/~]\S*\.(png|jpe?g|gif|webp|bmp|heic)$/im;
 
@@ -137,6 +127,5 @@ export const reactionLine = (emoji, text, on = true) => `<hc from="person" ${on 
 export async function sendBody(io, addr, kind, body) {
   let r = await sendTyped(io, addr, kind, body);
   if (r.code !== 0 && refusal(r).kind === "blocked" && (kind === "claude" || kind === "codex")) r = await replyInstead(io, addr, body);
-  if (r.code === 0 && kind === "claude") await steerNow(io, addr);
   return r;
 }

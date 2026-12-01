@@ -1673,5 +1673,29 @@ class TypedInput(unittest.TestCase):
         self.assertEqual(typed_input(draft_with_gt), "checking a diff\n>foo")
 
 
+
+class NoSendNow(unittest.TestCase):
+    """Delivery never presses Ctrl+Enter: it cancels a tool call that is issued but not yet running (GENE-71)."""
+
+    def test_news_send_only_sends(self):
+        sys.path.insert(0, os.path.join(BIN))
+        from herdr_task import news
+        calls = []
+        screen = "  Queued - ctrl+enter to send now"
+
+        def fake_run(args, **kw):
+            calls.append(args[:2] + args[2:3])
+            return mock.Mock(returncode=0, stdout=screen, stderr="")
+
+        with mock.patch.object(news, "typing", lambda *a, **k: None), \
+             mock.patch.object(news, "guard", lambda *a, **k: None), \
+             mock.patch.object(news.subprocess, "run", fake_run), \
+             mock.patch.object(news, "run", fake_run), \
+             mock.patch.object(news, "hc_json", lambda *a, **k: {"labels": {}, "status": {"state": "working"}}):
+            self.assertTrue(news.news_send("t1", "GENE-69 is working again"))
+        self.assertEqual([c[1] for c in calls], ["send"])
+        self.assertNotIn("keys", [c[1] for c in calls])
+
+
 if __name__ == "__main__":
     unittest.main()
