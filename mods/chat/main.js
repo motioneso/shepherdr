@@ -2279,7 +2279,8 @@ export default class Chat extends View {
     this.callRecent();
     // The helper runs beside the app (setsid: not tied to this mod's exec); it ends itself when
     // the chat stops touching `alive`.
-    await exec("sh", ["-c", 'setsid bun "$2" "$1" "$3" "$4" </dev/null >"$1/log" 2>&1 &', "x", dir, `${appHome()}/mods/chat/voice.ts`, this.addr, name]);
+    // macOS has no setsid, and bun lives in ~/.bun/bin there.
+    await exec("sh", ["-c", 'export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; if command -v setsid >/dev/null 2>&1; then S=setsid; else S=nohup; fi; $S bun "$2" "$1" "$3" "$4" </dev/null >"$1/log" 2>&1 &', "x", dir, `${appHome()}/mods/chat/voice.ts`, this.addr, name]);
     const call = this.call;
     let touched = 0, lastStatus = null, seen = new Set((this.conv?.items ?? []).map((x) => x.id));
     while (this.call === call) {
