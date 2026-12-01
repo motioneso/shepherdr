@@ -63,7 +63,10 @@ SPEECH_HINT = os.environ.get("VOICE_HINT", "Herdr, Shepherdr, Claude, Bellwethr.
 FRAME = 512  # Silero frame at 16 kHz: 32 ms
 FRAME_MS = 32
 START_FRAMES = 3
-BARGE_MS = 300
+BARGE_MS = 450          # speech over the voice this long is checked for being the person
+BARGE_RECHECK_MS = 500  # an echo is checked again this often while it goes on
+ECHO_TAIL_S = 2.0       # the room still rings this long after a reading is cut off
+OPENING_S = 3.0         # a reading's first two words, heard this soon, are enough to know it is the echo
 MAX_UTT_S = 30
 
 def log(*a):
@@ -228,6 +231,8 @@ class Call:
         self.waiting = False
         self.typing_task = None
         self.sends = 0
+        self.checking = False
+        self.next_check = 0.0
         self.said = []  # [text, started, ended] of what this call read out, newest last
 
     # --- output
@@ -294,10 +299,10 @@ class Call:
         self.utt_frames += 1
         self.silence = 0 if p >= 0.35 else self.silence + 1
         # talking over the voice
-        if (self.speaking() or self.reply_running()) and not self.barged \
-                and now - self.speech_started >= BARGE_MS / 1000 and self.silence == 0:
-            self.barged = True
-            await self.interrupt()
+        if (self.speaking() or self.reply_running()) and not self.barged and not self.checking \
+                and now - self.speech_started >= BARGE_MS / 1000 and now >= self.next_check and self.silence == 0:
+            self.checking = True
+            self.spawn(self.barge_check(np.concatenate(self.utt), self.speech_started))
         if self.silence * FRAME_MS >= END_MS or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000:
             audio = np.concatenate(self.utt)
             keep = max(0, len(audio) - max(0, self.silence - 3) * FRAME)
@@ -319,6 +324,27 @@ class Call:
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
         return t
+
+    async def barge_check(self, audio, began):
+        """Cuts the reading only when what is heard over it is not the reading's own echo."""
+        try:
+            text = await asyncio.get_running_loop().run_in_executor(stt_pool, hear, audio)
+            if self.closed or not self.in_speech or self.began_of_speech() != began or self.barged:
+                return
+            if not has_words(text) or text.lower() in NOISE:
+                return
+            if self.own_voice(text, began):
+                self.barged = True
+                log("talk-over heard: %r" % text[:60])
+                await self.interrupt()
+            else:
+                log("loud echo kept the reading going: %r" % text[:60])
+        finally:
+            self.checking = False
+            self.next_check = time.monotonic() + BARGE_RECHECK_MS / 1000
+
+    def began_of_speech(self):
+        return self.speech_started
 
     async def interrupt(self):
         # only a reply being spoken is cut; a message still being tidied or sent must finish
@@ -342,13 +368,15 @@ class Call:
         now = time.monotonic()
         self.said = [e for e in self.said if now - e[2] < 60]
         # only speech that began while a reading was playing: a short answer after it is the person's
-        near = [e[0] for e in self.said if e[1] <= began <= max(e[2], self.play_end)]
+        # (the echo of a reading that was just cut off can still arrive for a moment)
+        live = [e for e in self.said if e[1] <= began <= max(e[2], self.play_end) + ECHO_TAIL_S]
+        near = [e[0] for e in live]
         if not near:
             return text
-        if is_own_voice(text, near):
-            log("dropped what was heard, it is the service's own voice: %r" % text[:80])
+        opening = [e[0] for e in live if began - e[1] < OPENING_S]
+        if is_own_voice(text, near, opening):
             return ""
-        return without_own_voice(text, near)
+        return without_own_voice(text, near, opening)
 
     async def utterance_inner(self, audio, began=0.0):
         t = time.monotonic()
@@ -511,6 +539,7 @@ class Call:
             greet = clean_for_speech(str(m.get("greeting", "")))
             # a caller without echo cancellation mutes its mic while sound plays, so it asks for short clips
             self.typing_s = 2.5 if m.get("echo", True) else 0.8
+            log("call start, caller echo cancelling:", bool(m.get("echo", True)))
             self.started.set()
             await self.say({"type": "ready"})
             await self.say({"type": "state", "state": "listening"})

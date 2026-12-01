@@ -158,3 +158,20 @@ class StrayText(unittest.TestCase):
         for t in ("You deployed it to the staging server and the tests failed", "I deployed it to the production server and the tests all passed",
                   "No, the dots came from the call", "Yes, you're right"):
             self.assertFalse(is_own_voice(t, [reply, self.REPLY]), t)
+
+    REPLY2 = "Go ahead. It's replaying the call now, and then I will summarise it."
+
+    def test_echo_cut_off_mid_word_is_own_voice(self):
+        from speech import without_own_voice, is_own_voice
+        self.assertEqual(without_own_voice("Go ahead. It's repl-", [self.REPLY2]), "")
+        self.assertTrue(is_own_voice("Go ahead. It's repl-", [self.REPLY2]))
+
+    def test_the_first_two_words_of_a_fresh_reading_are_echo(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Go ahead.", [self.REPLY2], opening=[self.REPLY2]), "")
+        self.assertEqual(without_own_voice("Go ahead.", [self.REPLY2]), "Go ahead.")
+
+    def test_talk_over_the_echo_keeps_the_persons_words(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Go ahead. It's replaying. Stop, wait.", [self.REPLY2]), "Stop, wait.")
+        self.assertEqual(without_own_voice("Stop, wait.", [self.REPLY2], opening=[self.REPLY2]), "Stop, wait.")

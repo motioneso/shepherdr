@@ -108,11 +108,17 @@ def _same(a, b):
     return len(a) >= 4 and len(b) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
 
 
-def without_own_voice(text, spoken):
+def _same_cut(a, b):
+    """Like _same, but `a` may be the cut-off start of `b` (the last word of a heard text, "repl" for "replying")."""
+    return _same(a, b) or (len(a) >= 3 and b.startswith(a))
+
+
+def without_own_voice(text, spoken, opening=()):
     """Drops the start of `text` that repeats words the service itself just said.
 
     `spoken` is a list of strings it read out. The longest run of leading words that
     also appears, in order, in one of them (three or more words) is removed. Returns the rest, which is "" when all of it was echo.
+    Two words are enough when they are the first two words of a string in `opening` (a reading that just began).
     """
     heard = _words(text)
     best = 0
@@ -120,8 +126,11 @@ def without_own_voice(text, spoken):
         said = [w for w, _, _ in _words(s)]
         for start in range(len(said)):
             k = 0
-            while k < len(heard) and start + k < len(said) and _same(heard[k][0], said[start + k]):
+            while k < len(heard) and start + k < len(said) and (
+                    _same(heard[k][0], said[start + k]) or (k == len(heard) - 1 and _same_cut(heard[k][0], said[start + k]))):
                 k += 1
+            if k == 2 and start == 0 and s in opening:
+                k = 3
             best = max(best, k)
     if best >= 3:
         if best >= len(heard):
@@ -138,10 +147,17 @@ def has_words(text):
     return any(w not in _FILLER for w, _, _ in _words(text) if any(c.isalnum() for c in w))
 
 
+def _words_start(heard, s):
+    """True when the heard words (the last may be cut off) are the first words of the reading `s`."""
+    said = [w for w, _, _ in _words(s)]
+    return len(said) >= len(heard) and all(
+        _same(h, said[i]) or (i == len(heard) - 1 and _same_cut(h, said[i])) for i, h in enumerate(heard))
+
+
 _ANSWERS = {"no", "not", "nor", "yes", "yep", "yeah", "nah", "but"}
 
 
-def is_own_voice(text, spoken):
+def is_own_voice(text, spoken, opening=()):
     """True when all of `text` is the service's own reading heard back, even if a word was misheard.
 
     Needs three or more heard words. Each heard word must be found, in order, in one of the `spoken`
@@ -149,15 +165,18 @@ def is_own_voice(text, spoken):
     when it is the first word, three letters or fewer, and not an answer word (a mishearing such as "hey" for "hi").
     """
     heard = [w for w, _, _ in _words(text)]
+    if len(heard) == 2 and any(_words_start(heard, s) for s in opening):
+        return True
     if len(heard) < 3:
         return False
     for s in spoken:
         said = [w for w, _, _ in _words(s)]
         pos = matched = 0
         missed = []
-        for h in heard:
+        for n, h in enumerate(heard):
+            last = n == len(heard) - 1
             for i in range(pos, min(len(said), pos + 2) if matched else len(said)):
-                if _same(h, said[i]):
+                if _same(h, said[i]) or (last and _same_cut(h, said[i])):
                     pos, matched = i + 1, matched + 1
                     break
             else:
