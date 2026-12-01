@@ -54,6 +54,8 @@ def _speed():
 SPEED = _speed()
 ENGINE = os.environ.get("VOICE_ENGINE", "kokoro").strip().lower()
 MING_PORT = int(os.environ.get("MING_PORT", "0") or 0)
+MING_CPS = float(os.environ.get("MING_CPS", "16"))  # speech rate used to guess a sentence length
+MING_MARGIN = float(os.environ.get("MING_MARGIN", "1.15"))
 HOSTS = [h.strip() for h in os.environ.get("VOICE_HOSTS", "127.0.0.1").split(",") if h.strip()]
 GPU_MATCH = os.environ.get("VOICE_GPU_MATCH", "5060")
 SPEECH_HINT = os.environ.get("VOICE_HINT", "Herdr, Shepherdr, Claude, Bellwethr.")
@@ -84,7 +86,7 @@ import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
 from speech import speakable, typing  # noqa: E402
 from tidy import tidy  # noqa: E402
-from ming_client import MingClient, MingDown  # noqa: E402
+from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
 
 stt = None
 tts = None
@@ -423,19 +425,30 @@ class Call:
 
         loop.run_in_executor(ming_pool, pump)
         sent = False
+        held, held_s, t0 = [], 0.0, time.monotonic()
         try:
             while True:
                 b = await q.get()
-                if b is None:
-                    return sent
-                if isinstance(b, Exception):
-                    if not sent:
-                        log("ming voice unavailable, using Kokoro:", str(b)[:120])
-                        return False
-                    log("ming voice stopped part way:", str(b)[:120])
-                    return True
-                await self.audio(b, metric=False)
-                sent = True
+                if b is None or isinstance(b, Exception):
+                    if isinstance(b, Exception):
+                        if not sent:
+                            log("ming voice unavailable, using Kokoro:", str(b)[:120])
+                            return False
+                        log("ming voice stopped part way:", str(b)[:120])
+                        return True
+                    for h in held:
+                        await self.audio(h, metric=False)
+                    return sent or bool(held)
+                if sent:
+                    await self.audio(b, metric=False)
+                    continue
+                held.append(b)
+                held_s += len(b) / 2 / 16000
+                lead = max(0.0, self.play_end - time.monotonic())
+                if ready_to_play(held_s, time.monotonic() - t0, lead, len(piece), MING_CPS, MING_MARGIN):
+                    for h in held:
+                        await self.audio(h, metric=False)
+                    held, sent = [], True
         finally:
             stop.set()
 

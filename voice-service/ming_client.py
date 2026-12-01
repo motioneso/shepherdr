@@ -50,3 +50,20 @@ class MingClient:
             raise
         finally:
             conn.close()
+
+
+def ready_to_play(got_s, gen_s, lead_s, chars, cps=16.0, margin=1.15):
+    """True once playback can start without stalling before the sentence ends.
+
+    got_s   seconds of audio made so far
+    gen_s   seconds spent making it
+    lead_s  seconds of earlier audio still queued ahead of this sentence
+    chars   length of the sentence, used to guess its total length
+    """
+    if got_s < 0.8:
+        return False
+    r = gen_s / got_s  # seconds of work per second of audio
+    if r <= 1.0:
+        return True
+    total = chars / cps
+    return got_s + lead_s / r >= total * (1.0 - 1.0 / r) * margin

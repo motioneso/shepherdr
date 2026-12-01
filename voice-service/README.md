@@ -57,6 +57,6 @@ service as the fallback.
 - Unit: copy `herdr-ming-voice.service` to `~/.config/systemd/user/`, put `MING_PORT=<port>` in `~/.config/herdr-voice/ming.env` (add `MING_STEPS`, `MING_CFG`, `MING_FIRST`, `MING_CHUNK` to tune), then `systemctl --user enable --now herdr-ming-voice`.
 - Switch on: add `VOICE_ENGINE=ming` and the same `MING_PORT` to `~/.config/herdr-voice/env`, restart `herdr-voice` (this drops live calls).
 - Switch back to George: remove `VOICE_ENGINE` (or set it to `kokoro`), restart `herdr-voice`, and stop `herdr-ming-voice` to free about 3.3 GB.
-- Speed: Ming makes 80 ms of audio per step. With 4 flow-matching steps (the default of 10 is too slow) a step takes about 63 ms, so it runs at about 0.8 of real time, and the first audio comes about 0.5 s after the sentence arrives. 3 steps is faster but garbled words in a test.
+- Speed: `MING_STEPS` sets the flow-matching steps (default 8). 8 or more sounds clean but runs slower than real time on the 5060 Ti (about 1.9x), so the call service holds each sentence until the rest will arrive before playback catches up (`MING_CPS` and `MING_MARGIN` tune the length guess). 4 steps runs at about 0.8 to 1.1 of real time with first audio in about 0.6 s, but sounds ringy. 3 steps garbled words.
 - Memory: about 3.3 GB on the card beside the call service's 1.8 GB. VoiceStudio idle fits too (about 7.4 of 8.15 GB); VoiceStudio after a long clone run (4.3 GB) does not.
 - `/health` on the call service shows `voice_engine`.

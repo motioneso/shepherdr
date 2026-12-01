@@ -8,7 +8,7 @@ The call service posts one sentence and reads back 16 kHz mono PCM16 while it is
   GET  /health                  ->  JSON
 
 Environment: MING_PORT (required), MING_HOST (127.0.0.1), MING_SRC, MING_MODEL, MING_REF (wav), MING_REF_TEXT (txt),
-MING_STEPS (4), MING_CFG (2.0), MING_FIRST (4 patches before the first audio), MING_CHUNK (5), MING_GPU_MATCH (5060).
+MING_STEPS (8), MING_CFG (2.0), MING_FIRST (4 patches before the first audio), MING_CHUNK (5), MING_GPU_MATCH (5060).
 """
 import json
 import os
@@ -27,7 +27,7 @@ SRC = os.environ.get("MING_SRC", HOME + "/src")
 MODEL = os.environ.get("MING_MODEL", HOME + "/model")
 REF = os.environ.get("MING_REF", HOME + "/ref.wav")
 REF_TEXT = os.environ.get("MING_REF_TEXT", HOME + "/ref.txt")
-STEPS = int(os.environ.get("MING_STEPS", "4"))
+STEPS = int(os.environ.get("MING_STEPS", "8"))
 CFG = float(os.environ.get("MING_CFG", "2.0"))
 FIRST = int(os.environ.get("MING_FIRST", "4"))
 CHUNK = int(os.environ.get("MING_CHUNK", "5"))
