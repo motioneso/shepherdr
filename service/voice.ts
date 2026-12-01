@@ -74,7 +74,12 @@ export function voiceCall(hub: Hub, addr: string, who: string, view: ChatView, p
 
   async function sendToAgent(text: string) {
     // the person's own message, not tagged as from another terminal (Hub.send), on any machine
-    const r = await hub.send(addr, text);
+    // The app runs at most 16 commands at once; when it is full, wait a moment and try again.
+    let r = await hub.send(addr, text);
+    for (let i = 0; i < 4 && r.code !== 0 && /execs are running already/.test(refusal(r).message); i++) {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      r = await hub.send(addr, text);
+    }
     if (r.code !== 0) throw new Error(refusal(r).message);
     return "Sent to the coding agent.";
   }
