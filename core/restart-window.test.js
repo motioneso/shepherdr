@@ -43,14 +43,16 @@ const chain = () => new Proxy({}, { get: (_target, key) => key === "then" ? unde
 function chromeHarness(space = "xbmx/spranger") {
   const state = new Map(), calls = [], overlays = [];
   let last = {}, fail = false;
+  const titles = [];
   const deps = {
     View: class {}, focused: () => ({ space }), shared: (k) => state.get(k), setShared: (k, v) => state.set(k, v),
     machineOfSpace: (id) => String(id).includes("/") ? id.split("/")[0] : "local",
     exec: async (...args) => { calls.push(args); if (fail) throw Error("offline"); return { code: 0, stdout: JSON.stringify(last) }; },
     openOverlay: (o) => overlays.push(o), props: () => ({}),
+    setWindowTitle: (t) => { titles.push(t); },
   };
   const api = load("mods/workspace-chrome-shepherdr/main.js", "restartOpen, WorkspaceChrome", deps);
-  return { ...api, state, calls, overlays, focus: (v) => { space = v; }, last: (v) => { last = v; }, fail: () => { fail = true; } };
+  return { ...api, state, calls, overlays, titles, focus: (v) => { space = v; }, last: (v) => { last = v; }, fail: () => { fail = true; } };
 }
 
 for (const [space, machine] of [["xbmx/spranger", "xbmx"], ["spranger", ""]]) {
@@ -75,6 +77,7 @@ test("header keeps the run's machine through focus changes and offline reads", a
   await assert.rejects(poll, /end poll/);
   assert.deepEqual(h.calls.at(-1)[2], { on: "xbmx" });
   assert.equal(h.state.get("restart.machine"), "xbmx");
+  assert.deepEqual(h.titles, ["Bellwethr"]);
 });
 
 function dialogHarness({ machine = "xbmx", available = true, view = "restart-confirm", startResult = JSON.stringify({ id: "run-1" }) } = {}) {
