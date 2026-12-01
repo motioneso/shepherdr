@@ -353,10 +353,12 @@ class Call:
             if kind == "user":
                 self.sends += 1
                 t0 = time.time()
+                raw_text = text
                 text, ok = await tidy(text)
-                log("tidy", "ok" if ok else "raw", "%d ms" % ((time.time() - t0) * 1000))
-                _, err = await self.client_tool({"id": "direct%d" % self.sends, "name": "send_to_agent", "input": {"text": text}})
+                log("tidy", "ok" if ok else "raw", "%d ms" % ((time.time() - t0) * 1000), "changed" if ok and text != raw_text else "same")
+                result, err = await self.client_tool({"id": "direct%d" % self.sends, "name": "send_to_agent", "input": {"text": text}})
                 if err:
+                    log("send failed:", str(result)[:200])
                     self.waiting = False
                     await self.speak_text("I couldn't send that.")
                 else:
