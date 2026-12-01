@@ -183,11 +183,12 @@ export function DiffIcon({ className }: { className?: string }) {
   )
 }
 
-/** Shepherdr's mark: a shepherd's crook at a slight lean, its staff running off the bottom (public/icon.svg too) */
+/** Bellwethr's mark: a bell (Lucide's, public/icon.svg too) */
 export function CrookIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" aria-hidden="true" className={clsx('shrink-0 fill-none stroke-current', className)} strokeWidth={4.5} strokeLinecap="round">
-      <path transform="rotate(12 16 16)" d="M21 40V12a7 7 0 0 0-14 0v2.5" />
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={clsx('shrink-0 fill-none stroke-current', className)} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+      <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
     </svg>
   )
 }
