@@ -17,7 +17,7 @@ Wire format (caller <-> service)
            {"type":"agent_response","text"} {"type":"metric",...} {"type":"error","message"}
     binary 16 kHz mono PCM16 (the voice)
 
-Environment (see /home/ben/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
+Environment (see ~/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
 VOICE_STT_COMPUTE, VOICE_LLM_MODEL, VOICE_END_MS, VOICE_VOICE, VOICE_GPU_MATCH.
 """
 import asyncio

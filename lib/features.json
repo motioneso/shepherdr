@@ -1010,7 +1010,7 @@
         ]
       },
       "forms": {
-        "herdr": "Call a Coordinator (ElevenLabs), mute, call bar",
+        "herdr": "Call a Coordinator (local voice service), mute, call bar",
         "desktop": "Same, through the service",
         "tablet": "Same",
         "phone": "Full-width call bar"
