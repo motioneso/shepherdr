@@ -122,18 +122,18 @@ class GreetingUsesReplyPath(unittest.TestCase):
 
 class HoldRule(unittest.TestCase):
     def test_waits_for_about_half_when_slow(self):
-        # 64 chars is about 4 s; at 1.9x work per second of audio the rule needs roughly half
-        self.assertFalse(ready_to_play(1.2, 2.3, 0, 64))
-        self.assertTrue(ready_to_play(2.4, 4.6, 0, 64))
+        # 64 chars is about 4 s. After a 1 s startup the work runs at 1.9 s per second of audio.
+        self.assertFalse(ready_to_play(1.0, 2.1, 0, 64, first_s=0.4, first_t=1.0))
+        self.assertTrue(ready_to_play(2.3, 4.5, 0, 64, first_s=0.4, first_t=1.0))
 
     def test_starts_at_once_when_fast(self):
-        self.assertTrue(ready_to_play(0.8, 0.6, 0, 200))
+        self.assertTrue(ready_to_play(1.2, 1.7, 0, 200, first_s=0.4, first_t=1.0))
 
-    def test_waits_for_first_chunk(self):
-        self.assertFalse(ready_to_play(0.4, 0.2, 0, 10))
+    def test_waits_for_a_rate(self):
+        self.assertFalse(ready_to_play(0.4, 1.0, 0, 10, first_s=0.4, first_t=1.0))
 
     def test_queued_audio_shortens_the_wait(self):
-        self.assertTrue(ready_to_play(1.2, 2.3, 4.0, 64))
+        self.assertTrue(ready_to_play(1.0, 2.1, 4.0, 64, first_s=0.4, first_t=1.0))
 
 
 if __name__ == "__main__":

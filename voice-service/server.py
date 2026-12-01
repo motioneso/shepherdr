@@ -425,7 +425,7 @@ class Call:
 
         loop.run_in_executor(ming_pool, pump)
         sent = False
-        held, held_s, t0 = [], 0.0, time.monotonic()
+        held, held_s, t0, first_s, first_t = [], 0.0, time.monotonic(), 0.0, 0.0
         try:
             while True:
                 b = await q.get()
@@ -444,8 +444,10 @@ class Call:
                     continue
                 held.append(b)
                 held_s += len(b) / 2 / 16000
+                if len(held) == 1:
+                    first_s, first_t = held_s, time.monotonic() - t0
                 lead = max(0.0, self.play_end - time.monotonic())
-                if ready_to_play(held_s, time.monotonic() - t0, lead, len(piece), MING_CPS, MING_MARGIN):
+                if ready_to_play(held_s, time.monotonic() - t0, lead, len(piece), MING_CPS, MING_MARGIN, first_s, first_t):
                     for h in held:
                         await self.audio(h, metric=False)
                     held, sent = [], True
