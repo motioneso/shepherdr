@@ -208,13 +208,6 @@
                                       "hidden": true
                                     }
                                   ]
-                                },
-                                {
-                                  "id": "tasks-thread-term",
-                                  "type": "block",
-                                  "content": {
-                                    "terminal": "t2dg"
-                                  }
                                 }
                               ],
                               "active": "tasks-thread-chat"
