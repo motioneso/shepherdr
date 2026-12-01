@@ -1,11 +1,11 @@
 // The echo gate in core/echo-gate.js: talk-over opens the mic, the agent's own echo does not.
 import { test, expect } from "bun:test";
-import { EchoGate } from "../core/echo-gate.js";
+import { EchoGate } from "./echo-gate.js";
 
 const run = (g, mics, played) => mics.map((m) => g.pass(m, played));
 
 test("with nothing playing, the mic always passes", () => {
-  expect(run(new EchoGate(), [0, 100, 5000], 0)).toEqual([true, true, true]);
+  expect(run(new EchoGate(), [0, 100, 5000], null)).toEqual([true, true, true]);
 });
 
 test("the agent's own echo never opens the mic, even for a long reply", () => {
@@ -33,4 +33,15 @@ test("the mic closes again once the person stops and the echo returns", () => {
 test("a single click does not open the mic", () => {
   const g = new EchoGate();
   expect(run(g, [900, 9000, 900, 900], 3000).some(Boolean)).toBe(false);
+});
+
+test("a quiet tail of the agent's voice does not teach a huge echo share", () => {
+  const g = new EchoGate();
+  run(g, Array(5).fill(900), 40);
+  expect(g.ratio).toBeLessThan(1);
+  expect(run(g, [5000, 5000], 3000)).toEqual([false, true]);
+});
+
+test("a silent piece inside a reply still counts as playing", () => {
+  expect(new EchoGate().pass(1500, 0)).toBe(false);
 });

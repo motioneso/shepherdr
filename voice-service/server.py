@@ -93,7 +93,7 @@ def load_models():
     global stt, tts, vad_session
     t = time.time()
     stt = WhisperModel(STT_MODEL, device="cuda", compute_type=STT_COMPUTE)
-    tts = KPipeline(lang_code=VOICE[:1] if VOICE[:1] in "ab" else "a", repo_id="hexgrad/Kokoro-82M", device="cuda")
+    tts = KPipeline(lang_code=VOICE[:1] if VOICE[:1] in ("a", "b") else "a", repo_id="hexgrad/Kokoro-82M", device="cuda")
     o = ort.SessionOptions()
     o.intra_op_num_threads = 1
     o.inter_op_num_threads = 1

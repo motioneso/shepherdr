@@ -208,7 +208,7 @@ async function startMic() {
       // over it). Muted sends silence too.
       const now = Date.now();
       const playing = now < playEnd + 350;
-      const pass = gate.pass(rmsOf(pcm), playing ? playedRms(now) : 0);
+      const pass = gate.pass(rmsOf(pcm), playing ? playedRms(now) : null);
       if (muted || (playing && !pass)) piece = new Uint8Array(chunk);
       if (ws?.readyState === WebSocket.OPEN) ws.send(local ? piece : JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
     }
