@@ -40,7 +40,7 @@ os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 PORT = int(os.environ.get("VOICE_PORT", "0") or 0)
 STT_MODEL = os.environ.get("VOICE_STT_MODEL", "mobiuslabsgmbh/faster-whisper-large-v3-turbo")
 STT_COMPUTE = os.environ.get("VOICE_STT_COMPUTE", "int8_float16")
-END_MS = int(os.environ.get("VOICE_END_MS", "600"))
+END_MS = int(os.environ.get("VOICE_END_MS", "1300"))
 VOICE = os.environ.get("VOICE_VOICE", "af_heart")
 
 
@@ -66,6 +66,7 @@ START_FRAMES = 3
 VAD_START = float(os.environ.get("VOICE_VAD_START", "0.6"))  # speech chance that opens an utterance (breaths stay below it)
 # After this much quiet, Smart Turn judges whether the person has finished; END_MS is the cap when it says not yet.
 TURN_MIN_MS = int(os.environ.get("VOICE_TURN_MIN_MS", "500"))
+TURN_RECHECK_FRAMES = 6  # ask again every ~200 ms of quiet until END_MS
 TURN_DONE = float(os.environ.get("VOICE_TURN_DONE", "0.5"))
 TURN_MODEL_PATH = os.environ.get("VOICE_TURN_MODEL", os.path.expanduser("~/.local/share/herdr-voice/smart-turn/smart-turn-v3.2-cpu.onnx"))
 BARGE_MS = 450          # speech over the voice this long is checked for being the person
@@ -127,6 +128,8 @@ def load_models():
         os.path.join(os.path.dirname(faster_whisper.__file__), "assets", "silero_vad_v6.onnx"),
         sess_options=o, providers=["CPUExecutionProvider"])
     turn_model = listen.load_turn_model(TURN_MODEL_PATH, log) if TURN_MIN_MS < END_MS else None
+    if TURN_MIN_MS >= END_MS:
+        log("turn check off: VOICE_TURN_MIN_MS must be below VOICE_END_MS")
     # warm both GPU models so the first call is not slow
     list(stt.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
     for v in ALLOWED:
@@ -168,7 +171,7 @@ def hear(audio):
     keep = []
     for s in segs:
         if listen.drop_segment(s.no_speech_prob, s.avg_logprob, s.compression_ratio):
-            log("dropped a segment as noise: %r (no_speech %.2f, logprob %.2f)" % (s.text[:40], s.no_speech_prob, s.avg_logprob))
+            log("dropped a segment as noise (no_speech %.2f, logprob %.2f)" % (s.no_speech_prob, s.avg_logprob))
             continue
         keep.append(s.text)
     return " ".join(keep).strip()
@@ -228,7 +231,7 @@ class Call:
         self.in_speech = False
         self.voiced = 0
         self.utt_voiced = 0
-        self.turn_checked = False
+        self.turn_checked = 0
         self.silence = 0
         self.utt = []
         self.utt_frames = 0
@@ -314,7 +317,7 @@ class Call:
                 self.utt = list(self.preroll)
                 self.utt_frames = len(self.utt)
                 self.utt_voiced = self.voiced
-                self.turn_checked = False
+                self.turn_checked = 0
                 self.preroll = []
                 self.barged = False
             return
@@ -324,15 +327,15 @@ class Call:
         if p >= VAD_START:
             self.utt_voiced += 1
         if self.silence == 0:
-            self.turn_checked = False
+            self.turn_checked = 0
         # talking over the voice
         if (self.speaking() or self.reply_running()) and not self.barged and not self.checking \
                 and now - self.speech_started >= BARGE_MS / 1000 and now >= self.next_check and self.silence == 0:
             self.checking = True
             self.spawn(self.barge_check(np.concatenate(self.utt)[-16000 * 5:], self.speech_started))
         over = self.silence * FRAME_MS >= END_MS or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000
-        if not over and turn_model and not self.turn_checked and self.silence * FRAME_MS >= TURN_MIN_MS:
-            self.turn_checked = True
+        if not over and turn_model and self.silence * FRAME_MS >= TURN_MIN_MS and self.silence - self.turn_checked >= TURN_RECHECK_FRAMES:
+            self.turn_checked = self.silence
             over = await self.turn_over()
         if over:
             audio = np.concatenate(self.utt)
@@ -355,7 +358,7 @@ class Call:
         audio = np.concatenate(self.utt)
         t = time.monotonic()
         try:
-            prob = await asyncio.get_running_loop().run_in_executor(turn_pool, turn_model.predict, audio)
+            prob = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(turn_pool, turn_model.predict, audio), 0.3)
         except Exception as e:  # noqa: BLE001
             log("turn check failed:", repr(e)[:200])
             return False

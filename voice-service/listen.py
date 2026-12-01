@@ -12,7 +12,7 @@ import numpy as np
 NO_SPEECH_SURE = float(os.environ.get("VOICE_NO_SPEECH_SURE", "0.85"))  # the model alone is this sure it is not speech
 LOGPROB_FLOOR = float(os.environ.get("VOICE_LOGPROB_FLOOR", "-1.6"))    # average word confidence this low is a guess
 COMPRESSION_MAX = 2.4                                                   # repeated text is a loop, not speech
-MIN_SPEECH_MS = int(os.environ.get("VOICE_MIN_SPEECH_MS", "250"))       # less voiced audio than this never reaches Whisper
+MIN_SPEECH_MS = int(os.environ.get("VOICE_MIN_SPEECH_MS", "160"))       # less voiced audio than this never reaches Whisper
 
 
 def drop_segment(no_speech_prob, avg_logprob, compression_ratio=0.0):

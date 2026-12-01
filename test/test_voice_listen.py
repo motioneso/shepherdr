@@ -29,6 +29,7 @@ class DropSegment(unittest.TestCase):
 class EnoughSpeech(unittest.TestCase):
     def test_a_breath_is_too_short(self):
         self.assertFalse(listen.enough_speech(4, 32))
+        self.assertTrue(listen.enough_speech(5, 32))  # a short "yes" is kept
 
     def test_a_word_is_enough(self):
         self.assertTrue(listen.enough_speech(10, 32))
