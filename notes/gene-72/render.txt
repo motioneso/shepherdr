@@ -1,0 +1,34 @@
+BEFORE SEND
+[broadcast]
+  Broadcast to every coordinator
+  Goes to 2 coordinators, marked as a broadcast so each knows the others got it.
+  [broadcast-rows]
+    [broadcast-row-gen]
+      General
+      Will get it
+    [broadcast-row-rng]
+      Ranger
+      Will get it
+    [broadcast-row-off/x]
+      Moss (off)
+      Will not get it - Machine not reachable
+
+    [dialog-cancel] Cancel
+    [broadcast-send] Send to all
+
+AFTER SEND
+[broadcast]
+  Broadcast to every coordinator
+  1 of 3 delivered
+  [broadcast-rows]
+    [broadcast-row-gen]
+      General
+      Delivered
+    [broadcast-row-rng]
+      Ranger
+      Not delivered - Waiting on a question or prompt
+    [broadcast-row-off/x]
+      Moss (off)
+      Not delivered - Machine not reachable
+
+    [dialog-cancel] Done
