@@ -8,6 +8,8 @@ function makeEl() {
     {
       get(_target, prop) {
         if (prop === "then") return undefined;
+        if (prop === "on_click") return (fn) => { clicked = fn; return proxy; };
+        if (prop === "child") return (c) => { if (typeof c === "string") chipText = c; return proxy; };
         if (prop === "when") {
           return (cond, fn) => {
             if (cond && typeof fn === "function") fn(proxy);
@@ -38,6 +40,8 @@ let mockLayout = { id: "root", children: [{ id: "tasks-thread" }, { content: { m
 let sharedState = {};
 let lastOpenedThread = null;
 let terminalsReadCount = 0;
+let clicked = null;
+let chipText = null;
 
 mock.module("gpui-kit", () => ({
   View: FakeView,
@@ -307,5 +311,27 @@ describe("Tasks panel render budget with many queued tasks", () => {
     // Bounded rendering in All mode: 12 running + 12 queued + 12 todo = 36 rows max
     expect(rowCalls).toBeLessThanOrEqual(40);
     expect(bestOf(5, () => panel.render(fakeCx))).toBeLessThan(50);
+  });
+});
+
+describe("All mode grouping switch", () => {
+  test("flips between status and space through the kept setting", async () => {
+    const { default: Tasks } = await import("../mods/tasks/main.js");
+    const panel = new Tasks();
+    const t = { background: "#111", hover: "#222", muted: "#999", foreground: "#eee" };
+
+    panel.groupChip("space", t);
+    expect(chipText).toBe("By space");
+    clicked({}, { notify() {} });
+    expect(sharedState["tasks.groupby"]).toBe("status");
+
+    panel.groupChip("status", t);
+    expect(chipText).toBe("By status");
+    clicked({}, { notify() {} });
+    expect(sharedState["tasks.groupby"]).toBe("space");
+
+    panel.groupChip("machine-space", t);
+    clicked({}, { notify() {} });
+    expect(sharedState["tasks.groupby"]).toBe("status");
   });
 });
