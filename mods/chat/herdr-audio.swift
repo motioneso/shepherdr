@@ -33,6 +33,13 @@ if args[1] == "call" {
   }
   // One engine holds both the microphone and the speaker, so Apple's voice processing can subtract
   // what the speaker plays from what the microphone hears.
+  // The speaker side joins the mixer before voice processing is switched on; the other order makes
+  // engine.start() fail with -10875.
+  let node = AVAudioPlayerNode()
+  engine.attach(node)
+  let outFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+  engine.connect(node, to: engine.mainMixerNode, format: outFormat)
+  signal(SIGUSR1, SIG_IGN)  // from the first line, so an early signal cannot kill the helper
   let input = engine.inputNode
   var aec = false
   // HERDR_AUDIO_NOAEC=1 leaves voice processing off, to compare echo with and without it
@@ -46,14 +53,6 @@ if args[1] == "call" {
     input.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
   }
   FileHandle.standardError.write(Data((aec ? "aec on\n" : "aec off\n").utf8))
-
-  let node = AVAudioPlayerNode()
-  engine.attach(node)
-  let outFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
-  engine.connect(node, to: engine.mainMixerNode, format: outFormat)
-  // With voice processing on, the mixer must be joined to the speaker explicitly in the speaker's own
-  // format, or the engine fails to start (error -10875).
-  engine.connect(engine.mainMixerNode, to: engine.outputNode, format: engine.outputNode.inputFormat(forBus: 0))
 
   // voice processing can make the input several channels wide: only the first is sent
   let inFormat = input.outputFormat(forBus: 0)
@@ -84,7 +83,6 @@ if args[1] == "call" {
   }
   node.play()
   // SIGUSR1: the caller talked over the voice, so what is queued is dropped
-  signal(SIGUSR1, SIG_IGN)
   let flush = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
   flush.setEventHandler { node.stop(); node.play() }
   flush.resume()
