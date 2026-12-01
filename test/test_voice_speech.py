@@ -91,19 +91,19 @@ if __name__ == "__main__":
 
 
 class OwnVoice(unittest.TestCase):
-    GREETING = "Hi, you have reached Claude Code. Go ahead."
+    GREETING = "Hi, this is the Ranger coordinator."
 
     def test_greeting_in_front_of_the_real_message_is_dropped(self):
         from speech import without_own_voice
-        self.assertEqual(without_own_voice("Hi, you have reached Claude Code. Go ahead. Check the build please.", [self.GREETING]), "Check the build please.")
+        self.assertEqual(without_own_voice("Hi, this is the Ranger coordinator. Check the build please.", [self.GREETING]), "Check the build please.")
 
     def test_only_the_greeting_leaves_nothing(self):
         from speech import without_own_voice
-        self.assertEqual(without_own_voice("You have reached Claude Code. Go ahead.", [self.GREETING]), "")
+        self.assertEqual(without_own_voice("This is the Ranger coordinator.", [self.GREETING]), "")
 
     def test_a_slightly_misheard_echo_still_matches(self):
         from speech import without_own_voice
-        self.assertEqual(without_own_voice("Hi, you have reach Claude Code go ahead. Run the tests", [self.GREETING]), "Run the tests")
+        self.assertEqual(without_own_voice("Hi this is the ranger coordinater. Run the tests", [self.GREETING]), "Run the tests")
 
     def test_the_person_saying_go_ahead_alone_in_the_middle_is_kept(self):
         from speech import without_own_voice

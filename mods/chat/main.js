@@ -2299,7 +2299,12 @@ export default class Chat extends View {
       return;
     }
     this.callHelp = false;
-    const name = `${agent.NAMES[this.kind] ?? "the agent"}`;
+    // Who answers the call: a space's Coordinator by the space, any other agent by its tab name (else its kind).
+    const kindName = `${agent.NAMES[this.kind] ?? "the agent"}`;
+    const spaceId = this.assistant();
+    const mySpace = spaceId ? spaces().find((s) => s.id === spaceId || String(s.id).split("/").pop() === spaceId) : null;
+    const myTab = spaces().flatMap((s) => s.tabs).find((t) => t.id === panes().find((p) => p.pane === this.myPane())?.tab);
+    const name = mySpace?.name ? `the ${mySpace.name} Coordinator` : (myTab?.name ?? myTab?.title ?? myTab?.label ?? kindName);
     await exec("sh", ["-c", 'rm -rf "$1" "$1.level" && mkdir -p "$1/in" && touch "$1/alive"', "x", dir]);
     this.callRecent();
     // The helper runs beside the app (setsid: not tied to this mod's exec); it ends itself when

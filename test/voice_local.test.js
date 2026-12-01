@@ -33,3 +33,11 @@ test("the agent's reply goes to the service as written, and only a blocked statu
   expect(localStatus("Ada", "blocked", "which file?").raw).toContain("which file?");
   expect(localStatus("Ada", "blocked").speak).toBe(true);
 });
+
+import { greetingFor } from "../core/voice.js";
+test("the greeting names who answers", () => {
+  expect(greetingFor("the Ranger Coordinator")).toBe("Hi, this is the Ranger coordinator.");
+  expect(greetingFor("the General Coordinator")).toBe("Hi, this is the General coordinator.");
+  expect(greetingFor("Claude Code")).toBe("Hi, this is Claude Code.");
+  expect(greetingFor("GENE-70")).toBe("Hi, this is GENE-70.");
+});
