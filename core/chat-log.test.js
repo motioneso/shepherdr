@@ -96,3 +96,9 @@ test("warm-context keepwarm ping and no-reply show nothing in chat", async () =>
   ]);
   expect(c.items).toEqual([]);
 });
+
+test("a broadcast to every coordinator shows as the person's words after \"Broadcast: \"", async () => {
+  const body = '<hc broadcast from="person" to="all coordinators"/>\nBroadcast from the person, sent to 2 coordinators (A, B). The others were sent the same message, so do not relay it.\n\nRouter update at noon';
+  const c = await read([{ ...person, message: { role: "user", content: body }, uuid: "u-b" }]);
+  expect(c.items.map((x) => x.text)).toEqual(["Broadcast: Router update at noon"]);
+});

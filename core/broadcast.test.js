@@ -21,7 +21,7 @@ test("targets: one row per space with its state", () => {
 test("body names every space and says the others got it", () => {
   const b = broadcastBody("  router update  ", ["General", "Ranger"]);
   assert.match(b, /^<hc broadcast from="person"/);
-  assert.match(b, /all 2 coordinators \(General, Ranger\)/);
+  assert.match(b, /sent to 2 coordinators \(General, Ranger\)/);
   assert.match(b, /do not relay/);
   assert.ok(b.endsWith("router update"));
 });

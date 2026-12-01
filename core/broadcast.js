@@ -24,8 +24,8 @@ export function broadcastTargets(spaces, terminals, machines = []) {
 export function broadcastBody(text, names) {
   const n = names.length;
   return `<hc broadcast from="person" to="all coordinators"/>\n`
-    + `Broadcast from the person to all ${n} ${n === 1 ? "coordinator" : "coordinators"} (${names.join(", ")}). `
-    + `Every coordinator got this same message, so do not relay it to the others.\n\n${String(text).trim()}`;
+    + `Broadcast from the person, sent to ${n} ${n === 1 ? "coordinator" : "coordinators"} (${names.join(", ")}). `
+    + `The others were sent the same message, so do not relay it.\n\n${String(text).trim()}`;
 }
 
 // A refused send, in a few words. r: { code, stdout, stderr } from hc send.

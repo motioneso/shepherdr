@@ -19,6 +19,7 @@ BEFORE SEND
 AFTER SEND
 [broadcast]
   Broadcast to every coordinator
+  Router firmware update, network drops for a few minutes
   1 of 3 delivered
   [broadcast-rows]
     [broadcast-row-gen]

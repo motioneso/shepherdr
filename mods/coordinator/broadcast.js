@@ -32,6 +32,7 @@ export function broadcastInit(view, cx) {
 }
 
 export function broadcastRelease(view) {
+  view.gone = true;
   view.box?.release();
   view.box = null;
 }
@@ -41,15 +42,17 @@ const text = (view) => String(view.box?.value() ?? "").trim();
 // Sends to every row that will get it; each row updates as its result lands.
 export async function broadcastSend(view, cx) {
   const body = text(view);
-  if (!body || view.busy || view.sent) return;
+  if (!body || view.busy || view.sent || view.gone) return;
   view.busy = true;
   view.rows = view.rows.map((r) => (r.state === "ready" ? { ...r, state: "pending" } : r));
   cx.notify();
   const live = view.rows.map((r) => (r.state === "pending" ? { ...r, state: "ready" } : r));
   const done = await sendBroadcast(live, body, (addr, msg) => sendAsPerson(exec, addr, msg), (row) => {
+    if (view.gone) return;
     view.rows = view.rows.map((r) => (r.id === row.id ? { ...row } : r));
     cx.notify();
   });
+  if (view.gone) return;
   view.rows = done;
   view.busy = false;
   view.sent = true;
@@ -67,6 +70,7 @@ function rowLine(t, r, sent) {
 export function broadcastDraw(view, cx) {
   const t = theme();
   const p = props();
+  if (!view.box) return div();
   const n = view.rows.filter((r) => r.state === "ready" || r.state === "pending" || r.state === "delivered").length;
   const can = Boolean(text(view)) && !view.busy && !view.sent && n > 0;
   const go = (cx) => broadcastSend(view, cx);
@@ -78,7 +82,8 @@ export function broadcastDraw(view, cx) {
       cx.stop_propagation();
     })
     .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child(BROADCAST.title))
-    .child(Textarea.new(view.box).w_full().px(10).py(8).rounded(RADIUS.control).border_1()
+    .child(view.sent ? div().w_full().px(10).py(8).rounded(RADIUS.control).border_1().border_color(t.input).text_size(TEXT.body).text_color(t.muted).child(text(view))
+      : Textarea.new(view.box).w_full().px(10).py(8).rounded(RADIUS.control).border_1()
       .border_color(t.input).bg(t.background).text_size(TEXT.body).text_color(t.foreground))
     .child(div().text_size(TEXT.label).text_color(t.dim).child(view.sent ? broadcastSummary(view.rows) : BROADCAST.hint(n)))
     .child(v_flex().id("broadcast-rows").flex_1().min_h(0).overflow_y_scroll().gap(6).children(view.rows.map((r) => rowLine(t, r, view.sent))))

@@ -394,7 +394,9 @@ function cleanWords(t) {
     .replace(/<hc task="[^"]*"[^>]*>[\s\S]*?<\/hc>\n?/g, "")
     // Herdr's own tags for the agent (<herdr-news>, <herdr-github>, ...), wherever they are in a
     // message: never shown, the words typed around them are.
-    .replace(/<(herdr-[\w-]+)\b[^>]*>[\s\S]*?<\/\1\s*>\n?/g, "").replace(/<herdr-[\w-]+\b[^>]*\/>\n?/g, "").trim();
+    .replace(/<(herdr-[\w-]+)\b[^>]*>[\s\S]*?<\/\1\s*>\n?/g, "").replace(/<herdr-[\w-]+\b[^>]*\/>\n?/g, "")
+    // A broadcast to every coordinator (core/broadcast.js): its tag and header line become "Broadcast: ".
+    .replace(/^<hc broadcast\b[^>]*\/>\n[^\n]*\n\n/, "Broadcast: ").trim();
   if (!t) return null;
   // Herdr's own wrapper (other attributes may follow from=, e.g. reach="…").
   const hc = /^<hc\b([^>]*)>([\s\S]*?)<\/hc>$/.exec(t);
