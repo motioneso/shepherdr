@@ -414,14 +414,6 @@ function tell(text, onlyIfWorking) {
     if (!ws || (onlyIfWorking && !ws.working)) return false;
     const r = await sendAsPerson(worker, text);
     if (r.code !== 0) return false;
-    // Mid-turn, Claude Code's "send now" so it takes the words at once.
-    if (ws.claude && ws.working) {
-      for (let i = 0; i < 4; i++) {
-        const s = await run("hc", ["read", worker, "--lines", "40"]);
-        if (/ctrl\+enter to send now/i.test(s.stdout)) { await run("hc", ["keys", worker, "ctrl+enter"]); break; }
-        await sleep(150);
-      }
-    }
     return true;
   }).catch(() => false);
   return telling;

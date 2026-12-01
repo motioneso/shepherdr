@@ -1673,12 +1673,28 @@ class TypedInput(unittest.TestCase):
         self.assertEqual(typed_input(draft_with_gt), "checking a diff\n>foo")
 
 
-
 class NoSendNow(unittest.TestCase):
     """Delivery never presses Ctrl+Enter: it cancels a tool call that is issued but not yet running (GENE-71)."""
 
+    def test_no_delivery_code_presses_ctrl_enter(self):
+        pressed = []
+        for top in ("mods", "bin", "core", "service", "web"):
+            for dirpath, dirs, files in os.walk(os.path.join(ROOT, top)):
+                dirs[:] = [d for d in dirs if d not in ("node_modules", "generated", "__pycache__")]
+                for f in files:
+                    if f.endswith((".test.js", ".md")) or f.startswith("test_"):
+                        continue
+                    try:
+                        text = Path(dirpath, f).read_text()
+                    except (OSError, UnicodeDecodeError):
+                        continue
+                    for n, line in enumerate(text.splitlines(), 1):
+                        if "ctrl+enter" in line and ('"keys"' in line or "'keys'" in line):
+                            pressed.append(f"{os.path.relpath(os.path.join(dirpath, f), ROOT)}:{n}")
+        self.assertEqual(pressed, [])
+
     def test_news_send_only_sends(self):
-        sys.path.insert(0, os.path.join(BIN))
+        sys.path.insert(0, BIN)
         from herdr_task import news
         calls = []
         screen = "  Queued - ctrl+enter to send now"
