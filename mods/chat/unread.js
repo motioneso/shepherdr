@@ -62,7 +62,7 @@ export function markRead(k) {
 // not behind another pane's zoom nor showing a worker's thread, and the window is in front.
 export function onScreen(k, ps = panes()) {
   if (!k || !window()?.active) return false;
-  const chat = paneOf(k.labels?.["herdr.chat"]);
+  const chat = paneOf(k.labels?.["herdr.chat"], k.address);
   const p = ps.find((x) => x.terminal === k.address) ?? ps.find((x) => x.pane === chat && x.mod === "chat");
   if (!p || p.tab !== focused()?.tab) return false;
   if (p.mod === "chat" && shared("chat.threads")?.[p.pane]) return false;
@@ -87,7 +87,7 @@ export function readShown(ts = terminals()) {
   }
   for (const k of ts) {
     if (!unread(k, seen)) continue;
-    const chat = paneOf(k.labels?.["herdr.chat"]);
+    const chat = paneOf(k.labels?.["herdr.chat"], k.address);
     const p = byTerm.get(k.address) ?? (chat ? chatByPane.get(chat) : null);
     if (!p || p.tab !== focusTab) continue;
     if (p.mod === "chat" && threads[p.pane]) continue;

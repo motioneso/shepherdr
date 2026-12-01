@@ -51,7 +51,7 @@ const claudeHere = (k) => k.state === "live" && !String(k.address).includes("/")
 
 // The chat pane showing a terminal, if one is open.
 export function chatOf(address) {
-  const c = paneOf(terminals().find((k) => k.address === address)?.labels?.["herdr.chat"]);
+  const c = paneOf(terminals().find((k) => k.address === address)?.labels?.["herdr.chat"], address);
   return c && panes().some((p) => p.pane === c && p.mod === "chat") ? c : null;
 }
 
@@ -349,7 +349,7 @@ export function tabOf(item, depth = 0, ctx = null) {
   const k = ctx ? ctx.termByAddr.get(item.terminal) : terminals().find((x) => x.address === item.terminal);
   let pane;
   if (ctx) {
-    const c = paneOf(k?.labels?.["herdr.chat"]);
+    const c = paneOf(k?.labels?.["herdr.chat"], k?.address);
     pane = (c && ctx.chatPanes.has(c) ? c : null) ?? ctx.paneByTerm.get(item.terminal)?.pane;
   } else {
     pane = chatOf(item.terminal) ?? panes().find((p) => p.terminal === item.terminal)?.pane;

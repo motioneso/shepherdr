@@ -30,8 +30,11 @@ export function learnSelf(name) {
   if (name && !name.includes("/") && !learned.includes(name)) learned = [...learned, name];
 }
 
-// The label as a pane id here.
-export function paneOf(label) {
-  if (typeof label !== "string" || !label.includes("/")) return label;
+// The label as a pane id here. `address` is the terminal that carries it: a plain label on a terminal of
+// another machine was written by that machine's window, so it names that machine's pane ("xbmx-1/p1").
+export function paneOf(label, address = null) {
+  if (typeof label !== "string") return label;
+  const at = typeof address === "string" ? address.indexOf("/") : -1;
+  if (!label.includes("/")) return at > 0 ? `${address.slice(0, at)}/${label}` : label;
   return localPane(label, selfNow(), machines().map((m) => m.name).filter(Boolean));
 }

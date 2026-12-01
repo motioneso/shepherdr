@@ -21,7 +21,7 @@ export function chatAgents() {
   const now = focused()?.pane;
   const out = [];
   for (const k of terminals()) {
-    const pane = paneOf(k.labels?.["herdr.chat"]);
+    const pane = paneOf(k.labels?.["herdr.chat"], k.address);
     const p = pane && chats.get(pane);
     if (!p || k.state !== "live" || own.has(k.address)) continue;
     const e = { terminal: k.address };

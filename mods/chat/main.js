@@ -1584,7 +1584,7 @@ export default class Chat extends View {
   slotPane() {
     const rec = this.slotRec();
     if (rec?.pane && panes().some((p) => p.pane === rec.pane)) return rec.pane;
-    const taken = new Set(terminals().filter((k) => k.state === "live").map((k) => paneOf(k.labels?.["herdr.chat"])).filter(Boolean));
+    const taken = new Set(terminals().filter((k) => k.state === "live").map((k) => paneOf(k.labels?.["herdr.chat"], k.address)).filter(Boolean));
     const tab = rec?.tab ?? focused()?.tab;
     const free = panes().filter((p) => p.mod === "chat" && p.tab === tab && !taken.has(p.pane));
     return free.length === 1 ? free[0].pane : null;
@@ -4057,7 +4057,7 @@ export default class Chat extends View {
     if (!this.addr && this.role) return this.slotPane();
     // A thread's pane is the one its opener recorded for this worker (openThread()).
     if (this.thread) return threadOf(this.addr);
-    const c = paneOf(this.termOf(this.addr)?.labels?.["herdr.chat"] ?? null);
+    const c = paneOf(this.termOf(this.addr)?.labels?.["herdr.chat"] ?? null, this.addr);
     if (c && this.paneMaps().chatIds.has(c)) this.lastPane = c;
     return c || (this.swapping ? this.lastPane : null);
   }
@@ -4137,7 +4137,7 @@ export default class Chat extends View {
       // A worker runs as its coordinator's hc child, with no space of its own: its parent's chat
       // takes it; one whose parent shows no chat goes to the coordinator of the space asked.
       const parent = this.termOf(tq.terminal)?.parent ?? null;
-      const pc = parent && paneOf(this.termOf(parent)?.labels?.["herdr.chat"]);
+      const pc = parent && paneOf(this.termOf(parent)?.labels?.["herdr.chat"], parent);
       const parentChat = Boolean(pc) && pm.chatIds.has(pc);
       if (parent === this.addr || (!parentChat && (!tq.space || tq.space === space))) {
         this.threadReqAt = tq.at;

@@ -68,6 +68,15 @@ describe("the loader", () => {
     await o.loadSelf();
     expect(o.paneOf("xbmx-1/pecc")).toBe("xbmx-1/pecc");
   });
+  test("a plain label on another machine's terminal names that machine's pane", async () => {
+    const o = ownPane({ hold: null, remotes: ["xbmx-1"] });
+    await o.loadSelf();
+    expect(o.paneOf("pecc", "xbmx-1/t29h")).toBe("xbmx-1/pecc");
+    expect(o.paneOf("pecc", "t14")).toBe("pecc");
+    expect(o.paneOf("pecc")).toBe("pecc");
+    expect(o.paneOf("abl10/pecc", "xbmx-1/t29h")).toBe("abl10/pecc");
+    expect(o.paneOf(null, "xbmx-1/t29h")).toBe(null);
+  });
 });
 
 // One window's state for the readers: the Coordinator chat pane "pecc" in tab "ttab" of space "sgen".

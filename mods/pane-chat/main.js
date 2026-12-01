@@ -46,7 +46,7 @@ const chatty = (p) => Boolean(p?.terminal) && (["claude-code", "codex", "antigra
 const chatPanes = () => new Set(panes().filter((p) => p.mod === CHAT).map((p) => p.pane));
 // The chat pane showing a terminal, if one is open.
 function chatOf(terminal) {
-  const c = paneOf(terminals().find((x) => x.address === terminal)?.labels?.[LABEL]);
+  const c = paneOf(terminals().find((x) => x.address === terminal)?.labels?.[LABEL], terminal);
   return c && chatPanes().has(c) ? c : null;
 }
 // A Coordinator tab's chat with no agent yet (mods/coordinator records it in shared
@@ -54,7 +54,7 @@ function chatOf(terminal) {
 const lazySlot = (pane) => Object.values(shared("coordinator.slots") ?? {}).find((r) => r?.pane === pane) ?? null;
 
 // The agent a chat pane shows.
-const agentOf = (chat) => terminals().find((x) => paneOf(x.labels?.[LABEL]) === chat && x.state === "live")?.address ?? null;
+const agentOf = (chat) => terminals().find((x) => paneOf(x.labels?.[LABEL], x.address) === chat && x.state === "live")?.address ?? null;
 
 // One app command, waited for (the swap's steps must go in order).
 async function app(name, args) {
