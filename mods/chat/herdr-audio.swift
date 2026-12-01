@@ -1,7 +1,7 @@
 // Raw microphone and speaker for the call on macOS (the Linux call uses pw-record and pw-play).
 //   herdr-audio rec  [rate]   writes 16-bit mono PCM from the default microphone to stdout
 //   herdr-audio play [rate]   plays 16-bit mono PCM read from stdin
-//   herdr-audio call [rate]   both in one process with Apple's echo cancelling (voice processing) on:
+//   herdr-audio call [inRate] [outRate]   both in one process with Apple's echo cancelling (voice processing) on:
 //                             the microphone goes to stdout, the speaker plays stdin. SIGUSR1 drops what is queued
 //                             to play. The first line on stderr is "aec on" or "aec off".
 // Built on first use by mods/chat/voice.ts: swiftc -O herdr-audio.swift -o herdr-audio
@@ -11,7 +11,7 @@ import Foundation
 
 let args = CommandLine.arguments
 guard args.count >= 2, args[1] == "rec" || args[1] == "play" || args[1] == "call" else {
-  FileHandle.standardError.write(Data("usage: herdr-audio rec|play|call [rate]\n".utf8))
+  FileHandle.standardError.write(Data("usage: herdr-audio rec|play|call [rate] [outRate]\n".utf8))
   exit(2)
 }
 let rate = args.count > 2 ? Double(args[2]) ?? 16000 : 16000
@@ -20,6 +20,8 @@ let engine = AVAudioEngine()
 setvbuf(stdout, nil, _IONBF, 0)
 
 if args[1] == "call" {
+  signal(SIGUSR1, SIG_IGN)  // before anything slow, so an early signal cannot kill the helper
+  let outRate = args.count > 3 ? Double(args[3]) ?? rate : rate
   switch AVCaptureDevice.authorizationStatus(for: .audio) {
   case .notDetermined:
     let sem = DispatchSemaphore(value: 0)
@@ -37,9 +39,8 @@ if args[1] == "call" {
   // engine.start() fail with -10875.
   let node = AVAudioPlayerNode()
   engine.attach(node)
-  let outFormat = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+  let outFormat = AVAudioFormat(standardFormatWithSampleRate: outRate, channels: 1)!
   engine.connect(node, to: engine.mainMixerNode, format: outFormat)
-  signal(SIGUSR1, SIG_IGN)  // from the first line, so an early signal cannot kill the helper
   let input = engine.inputNode
   var aec = false
   // HERDR_AUDIO_NOAEC=1 leaves voice processing off, to compare echo with and without it

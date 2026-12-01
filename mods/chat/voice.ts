@@ -140,8 +140,9 @@ let callProc: ReturnType<typeof Bun.spawn> | null = null;
 let aecOn = false;
 function startCallProc() {
   if (callProc) return callProc;
-  const p = Bun.spawn([macBin, "call", String(inRate)], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([macBin, "call", String(inRate), String(outRate)], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   callProc = p;
+  p.exited.then(() => { if (callProc === p) { callProc = null; aecOn = false; } });
   (async () => {
     try {
       for await (const part of p.stderr as ReadableStream<Uint8Array>) if (new TextDecoder().decode(part).includes("aec on")) aecOn = true;
