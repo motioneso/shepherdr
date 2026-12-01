@@ -302,7 +302,7 @@ class Call:
         if (self.speaking() or self.reply_running()) and not self.barged and not self.checking \
                 and now - self.speech_started >= BARGE_MS / 1000 and now >= self.next_check and self.silence == 0:
             self.checking = True
-            self.spawn(self.barge_check(np.concatenate(self.utt), self.speech_started))
+            self.spawn(self.barge_check(np.concatenate(self.utt)[-16000 * 5:], self.speech_started))
         if self.silence * FRAME_MS >= END_MS or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000:
             audio = np.concatenate(self.utt)
             keep = max(0, len(audio) - max(0, self.silence - 3) * FRAME)
@@ -333,6 +333,7 @@ class Call:
                 return
             if not has_words(text) or text.lower() in NOISE:
                 return
+            # own_voice returns what is left once the reading's echo is taken out: the person's words
             if self.own_voice(text, began):
                 self.barged = True
                 log("talk-over heard: %r" % text[:60])

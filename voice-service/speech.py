@@ -129,10 +129,9 @@ def without_own_voice(text, spoken, opening=()):
             while k < len(heard) and start + k < len(said) and (
                     _same(heard[k][0], said[start + k]) or (k == len(heard) - 1 and _same_cut(heard[k][0], said[start + k]))):
                 k += 1
-            if k == 2 and start == 0 and s in opening:
-                k = 3
-            best = max(best, k)
-    if best >= 3:
+            if k >= 3 or (k == 2 and start == 0 and s in opening):
+                best = max(best, k)
+    if best >= 2:
         if best >= len(heard):
             return ""
         return text[heard[best][1]:].strip()

@@ -175,3 +175,8 @@ class StrayText(unittest.TestCase):
         from speech import without_own_voice
         self.assertEqual(without_own_voice("Go ahead. It's replaying. Stop, wait.", [self.REPLY2]), "Stop, wait.")
         self.assertEqual(without_own_voice("Stop, wait.", [self.REPLY2], opening=[self.REPLY2]), "Stop, wait.")
+
+    def test_person_talking_over_the_opening_echo_keeps_their_words(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Go ahead. Stop, wait.", [self.REPLY2], opening=[self.REPLY2]), "Stop, wait.")
+        self.assertEqual(without_own_voice("Go ahead. Stop it now please", [self.REPLY2], opening=[self.REPLY2]), "Stop it now please")
