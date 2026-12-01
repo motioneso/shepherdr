@@ -232,6 +232,7 @@ class Call:
         self.voiced = 0
         self.utt_voiced = 0
         self.turn_checked = 0
+        self.turn_prob = None
         self.silence = 0
         self.utt = []
         self.utt_frames = 0
@@ -328,12 +329,13 @@ class Call:
             self.utt_voiced += 1
         if self.silence == 0:
             self.turn_checked = 0
+            self.turn_prob = None
         # talking over the voice
         if (self.speaking() or self.reply_running()) and not self.barged and not self.checking \
                 and now - self.speech_started >= BARGE_MS / 1000 and now >= self.next_check and self.silence == 0:
             self.checking = True
             self.spawn(self.barge_check(np.concatenate(self.utt)[-16000 * 5:], self.speech_started))
-        over = self.silence * FRAME_MS >= END_MS or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000
+        over = self.silence * FRAME_MS >= listen.end_cap(self.turn_prob, END_MS) or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000
         if not over and turn_model and self.silence * FRAME_MS >= TURN_MIN_MS and self.silence - self.turn_checked >= TURN_RECHECK_FRAMES:
             self.turn_checked = self.silence
             over = await self.turn_over()
@@ -362,6 +364,7 @@ class Call:
         except Exception as e:  # noqa: BLE001
             log("turn check failed:", repr(e)[:200])
             return False
+        self.turn_prob = prob
         done = prob >= TURN_DONE
         log("turn check: %.2f after %d ms of quiet (%s) in %d ms" % (prob, self.silence * FRAME_MS, "finished" if done else "waiting", (time.monotonic() - t) * 1000))
         return done

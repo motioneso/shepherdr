@@ -37,6 +37,7 @@ The unit is `~/.config/systemd/user/herdr-voice.service`. It pins CUDA_VISIBLE_D
 | MING_PORT | the Ming service's port on 127.0.0.1 (from `devports claim`); needed with `VOICE_ENGINE=ming` |
 | VOICE_TURN_MODEL | path to `smart-turn-v3.2-cpu.onnx` (default `~/.local/share/herdr-voice/smart-turn/`), from https://huggingface.co/pipecat-ai/smart-turn-v3. Missing file means Smart Turn is off. |
 | VOICE_TURN_MIN_MS, VOICE_TURN_DONE | quiet before Smart Turn is asked (500) and the finished chance that ends the turn (0.5) |
+| VOICE_LONG_END_MS, VOICE_TURN_SURE_NOT | the longer wait (3000 ms) used when Smart Turn scores the pause below 0.1, meaning the person is clearly mid-thought |
 | VOICE_VAD_START, VOICE_MIN_SPEECH_MS | speech chance that opens an utterance (0.6) and the least speech heard before Whisper is run (160 ms); both keep breaths out |
 | VOICE_NO_SPEECH_SURE, VOICE_LOGPROB_FLOOR | Whisper segments are dropped above this no-speech chance (0.85) or below this average word confidence (-1.6) |
 | VOICE_STT_MODEL, VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS | tuning |

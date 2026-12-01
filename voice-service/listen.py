@@ -77,3 +77,14 @@ def load_turn_model(path, log=print):
     except Exception as e:  # noqa: BLE001
         log("turn model failed to load (%s): using the fixed wait only" % repr(e)[:200])
         return None
+
+
+LONG_END_MS = int(os.environ.get("VOICE_LONG_END_MS", "3000"))  # wait this long when the turn model is sure the person is not done
+TURN_SURE_NOT = float(os.environ.get("VOICE_TURN_SURE_NOT", "0.1"))
+
+
+def end_cap(turn_prob, end_ms):
+    """Quiet needed to end the turn: the long wait if the model is very sure the person is mid-thought."""
+    if turn_prob is not None and turn_prob < TURN_SURE_NOT:
+        return max(end_ms, LONG_END_MS)
+    return end_ms

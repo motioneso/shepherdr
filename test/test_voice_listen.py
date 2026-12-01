@@ -40,6 +40,12 @@ class MissingTurnModel(unittest.TestCase):
         self.assertIsNone(listen.load_turn_model("", lambda *a: None))
         self.assertIsNone(listen.load_turn_model("/nonexistent/model.onnx", lambda *a: None))
 
+    def test_long_wait_only_when_model_is_sure(self):
+        self.assertEqual(listen.end_cap(None, 1300), 1300)
+        self.assertEqual(listen.end_cap(0.5, 1300), 1300)
+        self.assertEqual(listen.end_cap(0.01, 1300), 3000)
+        self.assertEqual(listen.end_cap(0.01, 5000), 5000)
+
 
 if __name__ == "__main__":
     unittest.main()
