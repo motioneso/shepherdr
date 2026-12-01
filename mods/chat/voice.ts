@@ -134,8 +134,24 @@ async function macAudio(): Promise<string> {
 }
 let macBin = "";
 
+// macOS: one helper process records and plays, so the system's echo cancelling can subtract the speaker from the mic.
+// It reports "aec on" on stderr once that is working, and the volume gate is then switched off.
+let callProc: ReturnType<typeof Bun.spawn> | null = null;
+let aecOn = false;
+function startCallProc() {
+  if (callProc) return callProc;
+  const p = Bun.spawn([macBin, "call", String(inRate)], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  callProc = p;
+  (async () => {
+    try {
+      for await (const part of p.stderr as ReadableStream<Uint8Array>) if (new TextDecoder().decode(part).includes("aec on")) aecOn = true;
+    } catch {}
+  })();
+  return p;
+}
+
 function startPlayer() {
-  if (MAC) { player = Bun.spawn([macBin, "play", String(outRate)], { stdin: "pipe", stdout: "ignore", stderr: "ignore" }); return; }
+  if (MAC) { player = startCallProc(); return; }
   player = Bun.spawn(["pw-play", "--rate", String(outRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
 }
 // Loudness of 16-bit samples, scaled so speech fills most of 0..1.
@@ -181,8 +197,8 @@ function play(pcm: Uint8Array) {
 }
 // Talked over: what it was going to say is dropped.
 function hush() {
-  player?.kill();
-  player = null;
+  if (MAC) callProc?.kill("SIGUSR1");
+  else { player?.kill(); player = null; }
   playEnd = 0;
   heard = [];
   playedRmsAt = [];
@@ -190,7 +206,7 @@ function hush() {
 }
 
 async function startMic() {
-  mic = MAC ? Bun.spawn([macBin, "rec", String(inRate)], { stdout: "pipe", stderr: "ignore" }) : Bun.spawn(["pw-record", "--rate", String(inRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdout: "pipe", stderr: "ignore" });
+  mic = MAC ? startCallProc() : Bun.spawn(["pw-record", "--rate", String(inRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdout: "pipe", stderr: "ignore" });
   const chunk = Math.round(inRate * 2 * 0.1); // 100 ms
   let buf = new Uint8Array(0);
   for await (const part of mic.stdout as ReadableStream<Uint8Array>) {
@@ -214,7 +230,7 @@ async function startMic() {
       const playing = now < playEnd + 350;
       if (greetingHold && ((playEnd > 0 && now > playEnd + 800) || now > readyAt + 8000)) greetingHold = false;
       const pass = gate.pass(rmsOf(pcm), playing ? playedRms(now) : null);
-      if (muted || greetingHold || (playing && !pass)) piece = new Uint8Array(chunk);
+      if (muted || greetingHold || (playing && !pass && !aecOn)) piece = new Uint8Array(chunk);
       if (ws?.readyState === WebSocket.OPEN) ws.send(local ? piece : JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
     }
   }  if (!ended) end(MAC ? "The microphone stopped. Allow Herdr in System Settings > Privacy & Security > Microphone." : "The microphone stopped.");
