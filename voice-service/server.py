@@ -63,6 +63,11 @@ SPEECH_HINT = os.environ.get("VOICE_HINT", "Herdr, Shepherdr, Claude, Bellwethr.
 FRAME = 512  # Silero frame at 16 kHz: 32 ms
 FRAME_MS = 32
 START_FRAMES = 3
+VAD_START = float(os.environ.get("VOICE_VAD_START", "0.6"))  # speech chance that opens an utterance (breaths stay below it)
+# After this much quiet, Smart Turn judges whether the person has finished; END_MS is the cap when it says not yet.
+TURN_MIN_MS = int(os.environ.get("VOICE_TURN_MIN_MS", "500"))
+TURN_DONE = float(os.environ.get("VOICE_TURN_DONE", "0.5"))
+TURN_MODEL_PATH = os.environ.get("VOICE_TURN_MODEL", os.path.expanduser("~/.local/share/herdr-voice/smart-turn/smart-turn-v3.2-cpu.onnx"))
 BARGE_MS = 450          # speech over the voice this long is checked for being the person
 BARGE_RECHECK_MS = 500  # an echo is checked again this often while it goes on
 ECHO_TAIL_S = 2.0       # the room still rings this long after a reading is cut off
@@ -88,6 +93,7 @@ import onnxruntime as ort  # noqa: E402
 import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
 from voices import ALLOWED, choose, lang  # noqa: E402
+import listen  # noqa: E402
 from speech import has_words, is_own_voice, speakable, typing, without_own_voice  # noqa: E402
 from tidy import tidy  # noqa: E402
 from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
@@ -95,6 +101,8 @@ from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
 stt = None
 tts = {}
 vad_session = None
+turn_model = None
+turn_pool = ThreadPoolExecutor(1, "turn")
 stt_pool = ThreadPoolExecutor(1, "stt")
 tts_pool = ThreadPoolExecutor(1, "tts")
 stats = {"calls": 0, "turns": 0}
@@ -103,7 +111,7 @@ ming_pool = ThreadPoolExecutor(2, "ming")
 
 
 def load_models():
-    global stt, tts, vad_session
+    global stt, tts, vad_session, turn_model
     t = time.time()
     stt = WhisperModel(STT_MODEL, device="cuda", compute_type=STT_COMPUTE)
     # one model shared by a British and an American pipeline (only the text-to-sound rules differ)
@@ -118,6 +126,7 @@ def load_models():
     vad_session = ort.InferenceSession(
         os.path.join(os.path.dirname(faster_whisper.__file__), "assets", "silero_vad_v6.onnx"),
         sess_options=o, providers=["CPUExecutionProvider"])
+    turn_model = listen.load_turn_model(TURN_MODEL_PATH, log) if TURN_MIN_MS < END_MS else None
     # warm both GPU models so the first call is not slow
     list(stt.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
     for v in ALLOWED:
@@ -158,7 +167,8 @@ def hear(audio):
                              initial_prompt=SPEECH_HINT, vad_filter=False, temperature=0.0)
     keep = []
     for s in segs:
-        if s.no_speech_prob > 0.6 and s.avg_logprob < -1.0:
+        if listen.drop_segment(s.no_speech_prob, s.avg_logprob, s.compression_ratio):
+            log("dropped a segment as noise: %r (no_speech %.2f, logprob %.2f)" % (s.text[:40], s.no_speech_prob, s.avg_logprob))
             continue
         keep.append(s.text)
     return " ".join(keep).strip()
@@ -217,6 +227,8 @@ class Call:
         self.preroll = []
         self.in_speech = False
         self.voiced = 0
+        self.utt_voiced = 0
+        self.turn_checked = False
         self.silence = 0
         self.utt = []
         self.utt_frames = 0
@@ -294,25 +306,35 @@ class Call:
         if not self.in_speech:
             self.preroll.append(f)
             self.preroll = self.preroll[-10:]
-            self.voiced = self.voiced + 1 if p >= 0.5 else 0
+            self.voiced = self.voiced + 1 if p >= VAD_START else 0
             if self.voiced >= START_FRAMES:
                 self.in_speech = True
                 self.silence = 0
                 self.speech_started = now
                 self.utt = list(self.preroll)
                 self.utt_frames = len(self.utt)
+                self.utt_voiced = self.voiced
+                self.turn_checked = False
                 self.preroll = []
                 self.barged = False
             return
         self.utt.append(f)
         self.utt_frames += 1
         self.silence = 0 if p >= 0.35 else self.silence + 1
+        if p >= VAD_START:
+            self.utt_voiced += 1
+        if self.silence == 0:
+            self.turn_checked = False
         # talking over the voice
         if (self.speaking() or self.reply_running()) and not self.barged and not self.checking \
                 and now - self.speech_started >= BARGE_MS / 1000 and now >= self.next_check and self.silence == 0:
             self.checking = True
             self.spawn(self.barge_check(np.concatenate(self.utt)[-16000 * 5:], self.speech_started))
-        if self.silence * FRAME_MS >= END_MS or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000:
+        over = self.silence * FRAME_MS >= END_MS or self.utt_frames * FRAME_MS >= MAX_UTT_S * 1000
+        if not over and turn_model and not self.turn_checked and self.silence * FRAME_MS >= TURN_MIN_MS:
+            self.turn_checked = True
+            over = await self.turn_over()
+        if over:
             audio = np.concatenate(self.utt)
             keep = max(0, len(audio) - max(0, self.silence - 3) * FRAME)
             audio = audio[:keep]
@@ -320,10 +342,26 @@ class Call:
             self.voiced = 0
             self.utt = []
             self.vad = Vad()
-            if len(audio) >= 16000 * 0.3:
+            voiced, self.utt_voiced = self.utt_voiced, 0
+            if len(audio) >= 16000 * 0.3 and not listen.enough_speech(voiced, FRAME_MS):
+                log("dropped %.1f s of sound with only %d ms of speech" % (len(audio) / 16000, voiced * FRAME_MS))
+            elif len(audio) >= 16000 * 0.3:
                 self.eos_at = now
                 self.eos_voiced = self.last_voiced
                 self.spawn(self.utterance(audio, self.speech_started))
+
+    async def turn_over(self):
+        """After a pause, asks the end-of-turn model whether the person has finished. A failure means not yet."""
+        audio = np.concatenate(self.utt)
+        t = time.monotonic()
+        try:
+            prob = await asyncio.get_running_loop().run_in_executor(turn_pool, turn_model.predict, audio)
+        except Exception as e:  # noqa: BLE001
+            log("turn check failed:", repr(e)[:200])
+            return False
+        done = prob >= TURN_DONE
+        log("turn check: %.2f after %d ms of quiet (%s) in %d ms" % (prob, self.silence * FRAME_MS, "finished" if done else "waiting", (time.monotonic() - t) * 1000))
+        return done
 
     def reply_running(self):
         return bool(self.cur and not self.cur.done() and self.cur_kind in ("reply", "update"))
