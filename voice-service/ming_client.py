@@ -32,7 +32,7 @@ class MingClient:
             if resp.status != 200:
                 raise OSError("status %d" % resp.status)
             while not (stop and stop.is_set()):
-                b = resp.read(self.BLOCK)
+                b = resp.read1(self.BLOCK)
                 if not b:
                     break
                 got = True
@@ -43,7 +43,7 @@ class MingClient:
                     yield b
             if not got:
                 raise OSError("no audio")
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             if not got:
                 self.down_until = time.monotonic() + self.COOLDOWN
                 raise MingDown(str(e)) from e

@@ -58,6 +58,34 @@ class Client(unittest.TestCase):
         srv.server_close()
         self.assertFalse(c.usable())
 
+    def test_passes_bytes_on_as_they_arrive(self):
+        import time
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ab" * 500)
+                self.wfile.flush()
+                time.sleep(1.5)
+                self.wfile.write(b"cd" * 500)
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        t0 = time.time()
+        first = None
+        for b in MingClient("127.0.0.1", srv.server_port).stream("hi"):
+            first = first or time.time() - t0
+        srv.shutdown()
+        srv.server_close()
+        self.assertLess(first, 1.0)
+
     def test_stop_event_ends_the_stream(self):
         srv = serve(b"ab" * 100000)
         c = MingClient("127.0.0.1", srv.server_port)
