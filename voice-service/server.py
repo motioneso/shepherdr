@@ -271,9 +271,12 @@ class Call:
         if self.first_audio_at is None:
             self.first_audio_at = now
             if self.eos_voiced:
-                await self.say({"type": "metric", "end_of_speech_wait_ms": round((self.eos_at - self.eos_voiced) * 1000),
-                                "last_voice_to_first_audio_ms": round((now - self.eos_voiced) * 1000),
-                                "decision_to_first_audio_ms": round((now - self.eos_at) * 1000)})
+                met = {"type": "metric", "end_of_speech_wait_ms": round((self.eos_at - self.eos_voiced) * 1000),
+                       "last_voice_to_first_audio_ms": round((now - self.eos_voiced) * 1000),
+                       "decision_to_first_audio_ms": round((now - self.eos_at) * 1000)}
+                log("delay: wait %d ms, then %d ms to first audio (%d ms from last voice)" % (
+                    met["end_of_speech_wait_ms"], met["decision_to_first_audio_ms"], met["last_voice_to_first_audio_ms"]))
+                await self.say(met)
                 self.eos_voiced = 0.0
 
     def speaking(self):
