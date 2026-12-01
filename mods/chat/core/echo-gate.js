@@ -8,7 +8,8 @@
 const FLOOR = 1200;   // never open below this level (RMS of 16-bit samples)
 const MARGIN = 2.5;   // open when the mic is this many times the expected echo
 const CLOSE_AFTER = 8; // pieces (100 ms each) of quiet before the mic closes again
-const MAX_RATIO = 1.5; // cap on the learned echo share
+const MAX_RATIO = 3;   // cap on the learned echo share (a laptop mic can hear its speaker louder than the file played)
+const WARM = 4;        // pieces at the start of each playback that only teach the echo share and never open
 const OPEN_AFTER = 2;  // consecutive loud pieces before the mic opens
 
 export class EchoGate {
@@ -17,6 +18,7 @@ export class EchoGate {
     this.loud = 0;
     this.quiet = 0;
     this.open = false;
+    this.warm = 0;     // pieces of the current playback heard so far
   }
 
   // mic: RMS of this piece. played: RMS of the agent's voice playing now, or 0 when silent.
@@ -28,7 +30,20 @@ export class EchoGate {
       this.loud = 0;
       this.open = false;
       this.quiet = 0;
+      this.warm = 0;
       return true;
+    }
+    // The start of a playback: whatever the mic hears is taken to be the echo, so the share is learned
+    // before the gate can open. A person talking over the first 400 ms is heard from the next pieces on.
+    if (this.warm < WARM) {
+      this.warm += 1;
+      if (played >= FLOOR) {
+        const r = Math.min(MAX_RATIO, mic / played);
+        this.ratio += (r - this.ratio) * (this.warm === 1 ? 0.7 : 0.4);
+      }
+      this.loud = 0;
+      this.open = false;
+      return false;
     }
     const need = Math.max(FLOOR, MARGIN * this.ratio * played);
     if (mic > need) {

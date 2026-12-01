@@ -24,6 +24,7 @@ test("a person talking over the voice opens the mic within about 300 ms and keep
 
 test("the mic closes again once the person stops and the echo returns", () => {
   const g = new EchoGate();
+  run(g, Array(4).fill(800), 3000); // start of the playback
   run(g, [5000, 5000, 5000], 3000);
   expect(g.open).toBe(true);
   run(g, Array(10).fill(800), 3000);
@@ -44,4 +45,18 @@ test("a quiet tail of the agent's voice does not teach a huge echo share", () =>
 
 test("a silent piece inside a reply still counts as playing", () => {
   expect(new EchoGate().pass(1500, 0)).toBe(false);
+});
+
+test("a laptop whose mic hears the speaker louder than the file never opens the gate on the greeting", () => {
+  const g = new EchoGate();
+  // speaker level 3000, mic hears 2.2x of it (more than the starting guess allows)
+  const echo = Array.from({ length: 40 }, (_, i) => 6600 + (i % 5) * 150);
+  expect(run(g, echo, 3000).some(Boolean)).toBe(false);
+});
+
+test("talking over still opens the mic after the start of a playback has been learned", () => {
+  const g = new EchoGate();
+  run(g, Array(20).fill(6600), 3000);
+  const talk = run(g, [30000, 32000, 31000, 30000], 3000);
+  expect(talk.slice(1).every(Boolean)).toBe(true);
 });

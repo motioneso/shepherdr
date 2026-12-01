@@ -84,7 +84,7 @@ from kokoro import KPipeline  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
-from speech import speakable, typing  # noqa: E402
+from speech import speakable, typing, without_own_voice  # noqa: E402
 from tidy import tidy  # noqa: E402
 from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
 
@@ -228,6 +228,7 @@ class Call:
         self.waiting = False
         self.typing_task = None
         self.sends = 0
+        self.said = []  # [text, started, ended] of what this call read out, newest last
 
     # --- output
     async def say(self, obj):
@@ -308,7 +309,7 @@ class Call:
             if len(audio) >= 16000 * 0.3:
                 self.eos_at = now
                 self.eos_voiced = self.last_voiced
-                self.spawn(self.utterance(audio))
+                self.spawn(self.utterance(audio, self.speech_started))
 
     def reply_running(self):
         return bool(self.cur and not self.cur.done() and self.cur_kind in ("reply", "update"))
@@ -327,21 +328,35 @@ class Call:
             await self.say({"type": "interrupt"})
         self.play_end = 0.0
 
-    async def utterance(self, audio):
+    async def utterance(self, audio, began=0.0):
         try:
-            await self.utterance_inner(audio)
+            await self.utterance_inner(audio, began)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             log("hearing failed:", repr(e)[:300])
             await self.say({"type": "error", "message": "The voice service could not hear that (%s)." % type(e).__name__})
 
-    async def utterance_inner(self, audio):
+    def own_voice(self, text, began):
+        """Takes out the start of `text` when the mic heard the service's own voice (no echo cancelling on the caller)."""
+        now = time.monotonic()
+        self.said = [e for e in self.said if now - e[2] < 60]
+        # only speech that began while a reading was playing, or just after it
+        near = [e[0] for e in self.said if e[1] <= began <= max(e[2], self.play_end) + 1.5]
+        return without_own_voice(text, near) if near else text
+
+    async def utterance_inner(self, audio, began=0.0):
         t = time.monotonic()
         text = await asyncio.get_running_loop().run_in_executor(stt_pool, hear, audio)
         log(f"heard {len(audio) / 16000:.1f}s in {(time.monotonic() - t) * 1000:.0f} ms, {len(text)} chars")
         if not text or text.lower() in NOISE:
             return
+        rest = self.own_voice(text, began)
+        if rest != text:
+            log("dropped its own voice from what was heard: %d of %d chars" % (len(text) - len(rest), len(text)))
+            text = rest
+            if not text:
+                return
         self.first_audio_at = None
         await self.say({"type": "user_transcript", "text": text})
         await self.say({"type": "state", "state": "thinking"})
@@ -402,6 +417,14 @@ class Call:
             stats["turns"] += 1
 
     async def speak_text(self, words):
+        entry = [words, time.monotonic(), float("inf")]
+        self.said.append(entry)
+        try:
+            await self.speak_pieces(words)
+        finally:
+            entry[2] = max(time.monotonic(), self.play_end)
+
+    async def speak_pieces(self, words):
         sp = Splitter()
         for piece in sp.feed(words) + sp.rest():
             if ming and ming.usable() and await self.speak_ming(piece):

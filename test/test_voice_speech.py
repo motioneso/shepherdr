@@ -88,3 +88,27 @@ class Tidy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnVoice(unittest.TestCase):
+    GREETING = "Hi, you have reached Claude Code. Go ahead."
+
+    def test_greeting_in_front_of_the_real_message_is_dropped(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Hi, you have reached Claude Code. Go ahead. Check the build please.", [self.GREETING]), "Check the build please.")
+
+    def test_only_the_greeting_leaves_nothing(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("You have reached Claude Code. Go ahead.", [self.GREETING]), "")
+
+    def test_a_slightly_misheard_echo_still_matches(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Hi, you have reach Claude Code go ahead. Run the tests", [self.GREETING]), "Run the tests")
+
+    def test_the_person_saying_go_ahead_alone_in_the_middle_is_kept(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Go ahead and run the tests.", [self.GREETING]), "Go ahead and run the tests.")
+
+    def test_unrelated_words_are_kept(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Check the build please.", [self.GREETING, "The build passed."]), "Check the build please.")

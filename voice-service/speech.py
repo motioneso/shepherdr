@@ -1,5 +1,6 @@
 """Plain-text and sound helpers for the voice service (no GPU or model imports, so tests can load it)."""
 
+import difflib
 import math
 import random
 import re
@@ -88,3 +89,41 @@ def _key(buf, start, rate, rng):
         last = noise
         thock = 0.5 * math.sin(2 * math.pi * f * t) * math.exp(-t * 90)
         buf[start + i] += amp * (click * 0.6 + thock)
+
+
+# ---- the service hearing its own voice -----------------------------------------------------
+
+_WORD = re.compile(r"[\w']+")
+
+
+def _words(text):
+    return [(m.group(0).lower().strip("'"), m.start(), m.end()) for m in _WORD.finditer(text)]
+
+
+def _same(a, b):
+    if a == b:
+        return True
+    return len(a) >= 4 and len(b) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
+def without_own_voice(text, spoken):
+    """Drops the start of `text` that repeats words the service itself just said.
+
+    `spoken` is a list of strings it read out. The longest run of leading words that
+    also appears, in order, in one of them (three or more words, or the whole text
+    when it has two or more) is removed. Returns the rest, which is "" when all of it was echo.
+    """
+    heard = _words(text)
+    best = 0
+    for s in spoken:
+        said = [w for w, _, _ in _words(s)]
+        for start in range(len(said)):
+            k = 0
+            while k < len(heard) and start + k < len(said) and _same(heard[k][0], said[start + k]):
+                k += 1
+            best = max(best, k)
+    if best >= 3 or (best >= 2 and best == len(heard)):
+        if best >= len(heard):
+            return ""
+        return text[heard[best][1]:].strip()
+    return text

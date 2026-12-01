@@ -112,6 +112,9 @@ let outRate = 16000;
 let inRate = 16000;
 let playEnd = 0;
 const gate = new EchoGate();
+// The greeting is never talked over, so the mic sends silence until it has played (or 8 s after the call opened without one).
+let greetingHold = false;
+let readyAt = 0;
 
 // macOS has no PipeWire: a small Swift helper (herdr-audio.swift, beside this file) records and plays instead,
 // built once with swiftc and rebuilt when its source changes.
@@ -154,10 +157,11 @@ function rmsOf(s: Int16Array) {
   return Math.sqrt(sum / Math.max(1, (s.length + 1) >> 1));
 }
 // How loud the agent's voice is at the speaker now (the last piece's loudness while its echo fades).
+// A pause inside a sentence still rings in the room, so the loudest of the last 300 ms counts.
 function playedRms(now: number) {
-  let r = 0;
-  for (let i = playedRmsAt.length - 1; i >= 0; i--) {
-    if (playedRmsAt[i].at <= now) { r = playedRmsAt[i].rms; break; }
+  let r = 0, seen = 0;
+  for (let i = playedRmsAt.length - 1; i >= 0 && seen < 3; i--) {
+    if (playedRmsAt[i].at <= now) { r = Math.max(r, playedRmsAt[i].rms); seen++; }
   }
   return r;
 }
@@ -208,8 +212,9 @@ async function startMic() {
       // over it). Muted sends silence too.
       const now = Date.now();
       const playing = now < playEnd + 350;
+      if (greetingHold && ((playEnd > 0 && now > playEnd + 800) || now > readyAt + 8000)) greetingHold = false;
       const pass = gate.pass(rmsOf(pcm), playing ? playedRms(now) : null);
-      if (muted || (playing && !pass)) piece = new Uint8Array(chunk);
+      if (muted || greetingHold || (playing && !pass)) piece = new Uint8Array(chunk);
       if (ws?.readyState === WebSocket.OPEN) ws.send(local ? piece : JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
     }
   }  if (!ended) end(MAC ? "The microphone stopped. Allow Herdr in System Settings > Privacy & Security > Microphone." : "The microphone stopped.");
@@ -285,6 +290,7 @@ function localCall(url: string) {
     try { m = JSON.parse(e.data); } catch { return; }
     if (m.type === "ready") {
       phase = "listening"; state();
+      greetingHold = true; readyAt = Date.now();
       startMic().catch((err) => end(`The microphone didn't start: ${err?.message ?? err}`));
     }
     else if (m.type === "user_transcript") { phase = "thinking"; thinkingAt = Date.now(); state(); }
