@@ -101,7 +101,10 @@ export default class TasksMenu extends View {
     const secs = sections(this.selectedSpaces);
     const n = flat(this.selectedSpaces).length;
     let i = 0;
-    return v_flex().id("tasks-menu").track_focus(this.handle).w_full().min_h(0).overflow_y_scrollbar().p(4).bg(t.popover).text_size(TEXT.body)
+    return v_flex().id("tasks-menu").track_focus(this.handle).w_full().min_h(0).p(4).bg(t.popover).text_size(TEXT.body)
+      // A long list (many spaces) scrolls inside the popup height the opener passes as props().h.
+      // A scrollbar on a box with no fixed height collapses it to one line, so it is set only with a height.
+      .when(Number(props()?.h) > 0, (el) => el.h(Number(props().h)).overflow_y_scrollbar())
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % n;
         else if (e.key === "up") this.at = (this.at + n - 1) % n;

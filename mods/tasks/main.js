@@ -794,7 +794,7 @@ export default class Tasks extends View {
         const x = b ? Math.max(8, Math.round(b.x + b.width - w)) : undefined;
         openOverlay({ mod: "tasks-menu", kind: "popup", width: w, height: h,
           at: b ? { x, y: b.y + b.height + 4 } : "pointer",
-          props: { menu: "spaces", items: spacePicker.items, selected: spacePicker.selected } });
+          props: { menu: "spaces", items: spacePicker.items, selected: spacePicker.selected, h } });
       })
       .child(div().min_w(0).truncate().child(text))
       .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none().text_color(open ? t.muted : t.dim));
