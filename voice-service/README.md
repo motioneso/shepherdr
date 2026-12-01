@@ -6,7 +6,7 @@ It replaces ElevenLabs for the Call button. Every call is direct. The person's w
 | Step | What |
 |---|---|
 | Hearing | faster-whisper large-v3-turbo, int8_float16, on the 5060 Ti |
-| End of speech | Silero VAD on the CPU, 600 ms of silence |
+| End of speech | Silero VAD on the CPU. After `VOICE_TURN_MIN_MS` (500) of quiet, Pipecat Smart Turn v3 (CPU, 8 MB) judges whether the person has finished; if not, the wait goes on up to `VOICE_END_MS`. Without the model file it is the fixed `VOICE_END_MS` wait. |
 | Tidy | Claude Haiku 5.5 fixes transcription slips, filler words and punctuation in what was said, nothing else. If it fails or takes over 3 s, the raw words go. Replies never pass through it. |
 | Waiting | a synthesised keyboard typing sound plays while the agent works; talking over it stops it |
 | Voice | Kokoro-82M on the 5060 Ti, or the Ming clone voice (see below) |
@@ -35,6 +35,10 @@ The unit is `~/.config/systemd/user/herdr-voice.service`. It pins CUDA_VISIBLE_D
 | VOICE_SPEED | how fast the voice talks, default `1.15` (1.0 is Kokoro's natural pace, allowed 0.7 to 1.6). Restart the service after changing it. |
 | VOICE_ENGINE | `kokoro` (default) or `ming`. With `ming`, each sentence is spoken by the Ming service; if it is down or fails before any audio, that sentence is spoken by Kokoro. Restart the service after changing it. |
 | MING_PORT | the Ming service's port on 127.0.0.1 (from `devports claim`); needed with `VOICE_ENGINE=ming` |
+| VOICE_TURN_MODEL | path to `smart-turn-v3.2-cpu.onnx` (default `~/.local/share/herdr-voice/smart-turn/`), from https://huggingface.co/pipecat-ai/smart-turn-v3. Missing file means Smart Turn is off. |
+| VOICE_TURN_MIN_MS, VOICE_TURN_DONE | quiet before Smart Turn is asked (500) and the finished chance that ends the turn (0.5) |
+| VOICE_VAD_START, VOICE_MIN_SPEECH_MS | speech chance that opens an utterance (0.6) and the least speech heard before Whisper is run (250 ms); both keep breaths out |
+| VOICE_NO_SPEECH_SURE, VOICE_LOGPROB_FLOOR | Whisper segments are dropped above this no-speech chance (0.85) or below this average word confidence (-1.6) |
 | VOICE_STT_MODEL, VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS | tuning |
 
 ## Protocol
