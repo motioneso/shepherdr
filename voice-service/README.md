@@ -32,6 +32,7 @@ The unit is `~/.config/systemd/user/herdr-voice.service`. It pins CUDA_VISIBLE_D
 | VOICE_URL | on another machine (a Mac), the server's `ws://<host>:5191` |
 | VOICE_HOSTS | addresses the service listens on (the unit adds the tailnet address) |
 | VOICE_VOICE | the Kokoro voice, default `af_heart`. Others: af_bella, am_adam, am_michael, bf_emma, bm_george. `a*` is American, `b*` is British; new ones download once from the Kokoro-82M repo. Restart the service after changing it. |
+| VOICE_SPEED | how fast the voice talks, default `1.15` (1.0 is Kokoro's natural pace, allowed 0.7 to 1.6). Restart the service after changing it. |
 | VOICE_STT_MODEL, VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS | tuning |
 
 ## Protocol

@@ -19,7 +19,7 @@ Wire format (caller <-> service)
 Haiku only tidies the person's words (tidy.py) before they are sent; replies are read out as written.
 
 Environment (see ~/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
-VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_GPU_MATCH.
+VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_SPEED, VOICE_GPU_MATCH.
 """
 import asyncio
 import json
@@ -40,6 +40,16 @@ STT_MODEL = os.environ.get("VOICE_STT_MODEL", "mobiuslabsgmbh/faster-whisper-lar
 STT_COMPUTE = os.environ.get("VOICE_STT_COMPUTE", "int8_float16")
 END_MS = int(os.environ.get("VOICE_END_MS", "600"))
 VOICE = os.environ.get("VOICE_VOICE", "af_heart")
+
+
+def _speed():
+    try:
+        return min(1.6, max(0.7, float(os.environ.get("VOICE_SPEED", "1.15"))))
+    except ValueError:
+        return 1.15
+
+
+SPEED = _speed()
 HOSTS = [h.strip() for h in os.environ.get("VOICE_HOSTS", "127.0.0.1").split(",") if h.strip()]
 GPU_MATCH = os.environ.get("VOICE_GPU_MATCH", "5060")
 SPEECH_HINT = os.environ.get("VOICE_HINT", "Herdr, Shepherdr, Claude, Bellwethr.")
@@ -112,10 +122,10 @@ class Vad:
         return float(np.asarray(out).reshape(-1)[0])
 
 
-def synth(text):
+def synth(text, speed=None):
     """Kokoro: text -> 16 kHz PCM16 bytes."""
     parts = []
-    for r in tts(text, voice=VOICE, speed=1.0):
+    for r in tts(text, voice=VOICE, speed=speed or SPEED):
         a = r.audio.cpu().numpy() if hasattr(r.audio, "cpu") else np.asarray(r.audio)
         parts.append(a)
     if not parts:

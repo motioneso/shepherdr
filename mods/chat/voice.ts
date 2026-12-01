@@ -21,6 +21,7 @@ import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, mkdirSync, 
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { API, agentSpec, opening, replyLine, statusLine, envLines, apiError, backendOf, localUrl, localStart, localReply, localStatus } from "./core/voice.js";
+import { EchoGate } from "./core/echo-gate.js";
 import { sendAsPerson } from "./core/person-send.js";
 import { refusal } from "./core/send.js";
 
@@ -110,6 +111,7 @@ let player: ReturnType<typeof Bun.spawn> | null = null;
 let outRate = 16000;
 let inRate = 16000;
 let playEnd = 0;
+const gate = new EchoGate();
 
 // macOS has no PipeWire: a small Swift helper (herdr-audio.swift, beside this file) records and plays instead,
 // built once with swiftc and rebuilt when its source changes.
@@ -142,7 +144,23 @@ function loud(pcm: Uint8Array) {
 }
 // The agent's voice as it will be heard: 100 ms pieces with when they play and how loud.
 let heard: { at: number; level: number }[] = [];
+// The same pieces with the plain loudness (RMS), kept for the echo gate.
+let playedRmsAt: { at: number; rms: number }[] = [];
 let micLevel = 0;
+
+function rmsOf(s: Int16Array) {
+  let sum = 0;
+  for (let i = 0; i < s.length; i += 2) sum += s[i] * s[i];
+  return Math.sqrt(sum / Math.max(1, (s.length + 1) >> 1));
+}
+// How loud the agent's voice is at the speaker now (the last piece's loudness while its echo fades).
+function playedRms(now: number) {
+  let r = 0;
+  for (let i = playedRmsAt.length - 1; i >= 0; i--) {
+    if (playedRmsAt[i].at <= now) { r = playedRmsAt[i].rms; break; }
+  }
+  return r;
+}
 
 function play(pcm: Uint8Array) {
   if (!player) startPlayer();
@@ -150,7 +168,9 @@ function play(pcm: Uint8Array) {
   const from = Math.max(playEnd, now + 120);
   const piece = Math.round(outRate * 2 * 0.1);
   for (let i = 0; i < pcm.length; i += piece) heard.push({ at: from + (i / 2 / outRate) * 1000, level: loud(pcm.subarray(i, i + piece)) });
+  for (let i = 0; i < pcm.length; i += piece) playedRmsAt.push({ at: from + (i / 2 / outRate) * 1000, rms: rmsOf(new Int16Array(pcm.slice(i, Math.min(i + piece, pcm.length) & ~1).buffer)) });
   if (heard.length > 3000) heard = heard.slice(-3000);
+  if (playedRmsAt.length > 3000) playedRmsAt = playedRmsAt.slice(-3000);
   playEnd = from + (pcm.length / 2 / outRate) * 1000;
   try { (player!.stdin as any).write(pcm); (player!.stdin as any).flush?.(); } catch {}
   state();
@@ -161,6 +181,7 @@ function hush() {
   player = null;
   playEnd = 0;
   heard = [];
+  playedRmsAt = [];
   state();
 }
 
@@ -182,9 +203,13 @@ async function startMic() {
       for (let i = 0; i < pcm.length; i += 4) sum += pcm[i] * pcm[i];
       if (Math.sqrt(sum / Math.max(1, pcm.length >> 2)) > 650 && Date.now() >= playEnd + 350) heardAt = Date.now();
       micLevel = loud(piece);
-      // No echo cancellation here: while its own voice plays (and a moment after), the voice
-      // agent hears silence instead of hearing itself. Muted sends silence too.
-      if (muted || Date.now() < playEnd + 350) piece = new Uint8Array(chunk);
+      // No echo cancellation here: while its own voice plays (and a moment after), the service hears
+      // silence instead of itself, unless the mic is clearly louder than that echo (the person talking
+      // over it). Muted sends silence too.
+      const now = Date.now();
+      const playing = now < playEnd + 350;
+      const pass = gate.pass(rmsOf(pcm), playing ? playedRms(now) : 0);
+      if (muted || (playing && !pass)) piece = new Uint8Array(chunk);
       if (ws?.readyState === WebSocket.OPEN) ws.send(local ? piece : JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
     }
   }  if (!ended) end(MAC ? "The microphone stopped. Allow Herdr in System Settings > Privacy & Security > Microphone." : "The microphone stopped.");
