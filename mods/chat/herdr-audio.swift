@@ -35,8 +35,11 @@ if args[1] == "call" {
   // what the speaker plays from what the microphone hears.
   let input = engine.inputNode
   var aec = false
-  do { try input.setVoiceProcessingEnabled(true); aec = true } catch {
-    FileHandle.standardError.write(Data("voice processing failed: \(error)\n".utf8))
+  // HERDR_AUDIO_NOAEC=1 leaves voice processing off, to compare echo with and without it
+  if ProcessInfo.processInfo.environment["HERDR_AUDIO_NOAEC"] == nil {
+    do { try input.setVoiceProcessingEnabled(true); aec = true } catch {
+      FileHandle.standardError.write(Data("voice processing failed: \(error)\n".utf8))
+    }
   }
   if aec, #available(macOS 14.0, *) {
     // keep the person's other audio (music, calls) at its own volume
