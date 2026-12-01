@@ -84,7 +84,7 @@ from kokoro import KPipeline  # noqa: E402
 import onnxruntime as ort  # noqa: E402
 import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
-from speech import speakable, typing, without_own_voice  # noqa: E402
+from speech import has_words, is_own_voice, speakable, typing, without_own_voice  # noqa: E402
 from tidy import tidy  # noqa: E402
 from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
 
@@ -343,13 +343,17 @@ class Call:
         self.said = [e for e in self.said if now - e[2] < 60]
         # only speech that began while a reading was playing: a short answer after it is the person's
         near = [e[0] for e in self.said if e[1] <= began <= max(e[2], self.play_end)]
-        return without_own_voice(text, near) if near else text
+        if not near:
+            return text
+        if is_own_voice(text, near):
+            return ""
+        return without_own_voice(text, near)
 
     async def utterance_inner(self, audio, began=0.0):
         t = time.monotonic()
         text = await asyncio.get_running_loop().run_in_executor(stt_pool, hear, audio)
         log(f"heard {len(audio) / 16000:.1f}s in {(time.monotonic() - t) * 1000:.0f} ms, {len(text)} chars")
-        if not text or text.lower() in NOISE:
+        if not text or text.lower() in NOISE or not has_words(text):
             return
         rest = self.own_voice(text, began)
         if rest != text:

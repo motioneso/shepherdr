@@ -116,3 +116,32 @@ class OwnVoice(unittest.TestCase):
     def test_a_short_answer_that_repeats_the_question_is_kept(self):
         from speech import without_own_voice
         self.assertEqual(without_own_voice("Deploy now.", ["Should I deploy now?"]), "Deploy now.")
+
+
+class StrayText(unittest.TestCase):
+    REPLY = "Hi Ben. You're right, the dots came from the call."
+    CURLY = "Yes, I\u2019ve confirmed it from the call log."
+
+    def test_dots_and_filler_have_no_words(self):
+        from speech import has_words
+        for t in ("...", " . ", "Um.", "uh, hmm...", "?!"):
+            self.assertFalse(has_words(t), t)
+
+    def test_real_words_count(self):
+        from speech import has_words
+        self.assertTrue(has_words("Check the build."))
+        self.assertTrue(has_words("Stop."))
+
+    def test_reply_heard_back_with_a_misheard_word_is_own_voice(self):
+        from speech import is_own_voice
+        self.assertTrue(is_own_voice("Hey Ben. Right.", [self.REPLY]))
+
+    def test_curly_apostrophe_in_the_reply_still_matches(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("I've confirmed it.", [self.CURLY]), "")
+
+    def test_interrupting_words_are_not_own_voice(self):
+        from speech import is_own_voice
+        self.assertFalse(is_own_voice("Stop, wait a second.", [self.REPLY]))
+        self.assertFalse(is_own_voice("Stop.", [self.REPLY]))
+        self.assertFalse(is_own_voice("Ben, run the tests.", [self.REPLY]))

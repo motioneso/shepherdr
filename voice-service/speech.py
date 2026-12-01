@@ -97,6 +97,8 @@ _WORD = re.compile(r"[\w']+")
 
 
 def _words(text):
+    # curly apostrophes (from the model's text) must match the plain ones the hearing produces
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
     return [(m.group(0).lower().strip("'"), m.start(), m.end()) for m in _WORD.finditer(text)]
 
 
@@ -126,3 +128,33 @@ def without_own_voice(text, spoken):
             return ""
         return text[heard[best][1]:].strip()
     return text
+
+
+_FILLER = {"um", "uh", "er", "erm", "ah", "oh", "hm", "hmm", "mm", "mmm", "mhm", "huh", "eh"}
+
+
+def has_words(text):
+    """False when `text` holds no real word, only punctuation, dots or filler sounds."""
+    return any(w not in _FILLER for w, _, _ in _words(text) if any(c.isalnum() for c in w))
+
+
+def is_own_voice(text, spoken):
+    """True when all of `text` is the service's own reading heard back, even if a word was misheard.
+
+    Each heard word must be found, in order, in one of the `spoken` strings. One heard word in three may
+    be missing (a mishearing such as "hey" for "hi"). At least two words must match.
+    """
+    heard = [w for w, _, _ in _words(text)]
+    if len(heard) < 2:
+        return False
+    for s in spoken:
+        said = [w for w, _, _ in _words(s)]
+        pos = matched = 0
+        for h in heard:
+            for i in range(pos, len(said)):
+                if _same(h, said[i]):
+                    pos, matched = i + 1, matched + 1
+                    break
+        if matched >= 2 and len(heard) - matched <= len(heard) // 3:
+            return True
+    return False
