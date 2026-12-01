@@ -38,7 +38,12 @@ export class Hub {
     if (!this.client) return fail("unavailable", "herdr-core isn't answering here.");
     // it waits for a person to pause typing there (~3 s), so longer than a plain call
     try { return { code: 0, stdout: JSON.stringify(await this.call("terminal.send", { terminal, text }, 120_000)), stderr: "" }; }
-    catch (e: any) { return fail(e?.kind ?? null, e?.message ?? String(e)); }
+    catch (e: any) {
+      // The link dropped after the text was written and before the core answered: the core has it (a send that never
+      // went out fails at once with "Core connection is closed"), so it counts as sent and a retry would send it twice.
+      if (e?.kind === "disconnected" && /^Core disconnected/.test(e?.message ?? "")) return { code: 0, stdout: JSON.stringify({ unconfirmed: true }), stderr: "" };
+      return fail(e?.kind ?? null, e?.message ?? String(e));
+    }
   }
 
   private async connect(): Promise<CoreClient> {
