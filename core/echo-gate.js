@@ -37,8 +37,9 @@ export class EchoGate {
     // before the gate can open. A person talking over the first 400 ms is heard from the next pieces on.
     if (this.warm < WARM) {
       this.warm += 1;
-      if (played >= FLOOR) {
-        const r = Math.min(MAX_RATIO, mic / played);
+      // a piece over 2.6x the played level is a person, not an echo, and teaches nothing
+      if (played >= FLOOR && mic <= 2.6 * played) {
+        const r = mic / played;
         this.ratio += (r - this.ratio) * (this.warm === 1 ? 0.7 : 0.4);
       }
       this.loud = 0;

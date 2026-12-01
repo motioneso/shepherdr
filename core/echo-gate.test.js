@@ -60,3 +60,10 @@ test("talking over still opens the mic after the start of a playback has been le
   const talk = run(g, [30000, 32000, 31000, 30000], 3000);
   expect(talk.slice(1).every(Boolean)).toBe(true);
 });
+
+test("a person already talking when a sentence starts is heard right after the start-up pieces", () => {
+  const g = new EchoGate();
+  const talk = run(g, Array(10).fill(9000), 3000);
+  expect(talk.slice(0, 4).some(Boolean)).toBe(false);
+  expect(talk.slice(5).every(Boolean)).toBe(true);
+});

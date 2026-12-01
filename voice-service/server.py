@@ -341,8 +341,8 @@ class Call:
         """Takes out the start of `text` when the mic heard the service's own voice (no echo cancelling on the caller)."""
         now = time.monotonic()
         self.said = [e for e in self.said if now - e[2] < 60]
-        # only speech that began while a reading was playing, or just after it
-        near = [e[0] for e in self.said if e[1] <= began <= max(e[2], self.play_end) + 1.5]
+        # only speech that began while a reading was playing: a short answer after it is the person's
+        near = [e[0] for e in self.said if e[1] <= began <= max(e[2], self.play_end)]
         return without_own_voice(text, near) if near else text
 
     async def utterance_inner(self, audio, began=0.0):

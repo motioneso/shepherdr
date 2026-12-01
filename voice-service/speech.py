@@ -110,8 +110,7 @@ def without_own_voice(text, spoken):
     """Drops the start of `text` that repeats words the service itself just said.
 
     `spoken` is a list of strings it read out. The longest run of leading words that
-    also appears, in order, in one of them (three or more words, or the whole text
-    when it has two or more) is removed. Returns the rest, which is "" when all of it was echo.
+    also appears, in order, in one of them (three or more words) is removed. Returns the rest, which is "" when all of it was echo.
     """
     heard = _words(text)
     best = 0
@@ -122,7 +121,7 @@ def without_own_voice(text, spoken):
             while k < len(heard) and start + k < len(said) and _same(heard[k][0], said[start + k]):
                 k += 1
             best = max(best, k)
-    if best >= 3 or (best >= 2 and best == len(heard)):
+    if best >= 3:
         if best >= len(heard):
             return ""
         return text[heard[best][1]:].strip()

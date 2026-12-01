@@ -112,3 +112,7 @@ class OwnVoice(unittest.TestCase):
     def test_unrelated_words_are_kept(self):
         from speech import without_own_voice
         self.assertEqual(without_own_voice("Check the build please.", [self.GREETING, "The build passed."]), "Check the build please.")
+
+    def test_a_short_answer_that_repeats_the_question_is_kept(self):
+        from speech import without_own_voice
+        self.assertEqual(without_own_voice("Deploy now.", ["Should I deploy now?"]), "Deploy now.")
