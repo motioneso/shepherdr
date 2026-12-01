@@ -31,6 +31,7 @@ const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 const SEPARATOR = "#9db0d0"; // the To do / Done lines: a light bluish white
 const DONE_SHOWN = 5; // Done rows a group shows before "Show N more"
 const ROWS_SHOWN = 30; // Rows a group builds before "Show N more" (a long list drew too slowly)
+const GROUP_SWITCH_W = 78;
 const ALL_ROWS_SHOWN = 12; // Status/flat group cap in All mode before "Show N more" (keeps QuickJS under 50ms)
 const ALL_SPACE_ROWS = 6; // Space group cap in All mode before "Show N more"
 const PAGE_STEP = 20; // Incremental rows added per "Show more" click (non-persisted so huge lists never wedge)
@@ -705,6 +706,7 @@ export default class Tasks extends View {
       .when(showFilterRow, (el) => el.child(this.filterRow(chips, count, filter, t, {
         statusOn: filters,
         spacePicker: showSpacePicker ? { items: spaceItems, selected: activeSpaceKeys, names: selectedSpaceNames } : null,
+        groupSwitch: showSpacePicker ? by : null,
       })))
       // A press in the list gives it the keyboard: F then goes to the search field.
       .child(v_flex().id("task-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(6)
@@ -728,14 +730,14 @@ export default class Tasks extends View {
   // The filter row: All statuses (not the header's All, which is spaces), a chip for each status that wants a look (Needs you, Working, Ready) as
   // far as the panel's width allows, the rest behind More, and (in All mode) a Spaces picker at the right.
   // It never wraps and never scrolls. Widths are estimated: about 7px a character at 12px.
-  filterRow(chips, count, filter, t, { statusOn = true, spacePicker = null } = {}) {
+  filterRow(chips, count, filter, t, { statusOn = true, spacePicker = null, groupSwitch = null } = {}) {
     const label = (k) => (k === "automations" ? "Automations" : STATUS[k]);
     const est = (text, n) => 16 + text.length * 7 + (n > 0 ? 5 + String(n).length * 7 : 0) + 2;
     const MORE = 62;
     const spaceLabel = spacePicker
       ? (!spacePicker.selected.length ? "Spaces" : spacePicker.names.length === 1 ? spacePicker.names[0] : `${spacePicker.selected.length} spaces`)
       : null;
-    const spaceWidth = spaceLabel ? Math.min(128, 30 + spaceLabel.length * 7) + 6 : 0;
+    const spaceWidth = (spaceLabel ? Math.min(128, 30 + spaceLabel.length * 7) + 6 : 0) + (groupSwitch ? GROUP_SWITCH_W + 2 : 0);
     let room = (this.width ?? 360) - 12 - (statusOn ? est("All statuses", 0) : 0) - spaceWidth;
     const shown = [];
     const primary = statusOn ? ["needs", "working", "ready"].filter((k) => chips.includes(k)) : [];
@@ -757,7 +759,20 @@ export default class Tasks extends View {
         .when(inMore.length > 0, (el) => el.child(this.moreChip(picked, picked ? label(picked) : "More", picked ? count(picked) : 0, items, filter, t))))
       .when(Boolean(spacePicker), (el) => el
         .child(div().flex_1().min_w(2))
+        .when(Boolean(groupSwitch), (r) => r.child(this.groupChip(groupSwitch, t)))
         .child(this.spaceChip(spaceLabel, spacePicker, t)));
+  }
+
+  // All mode's grouping switch: flips the list between By status and By space (shared "tasks.groupby",
+  // the same setting as the header menu's Group by, so it is kept).
+  groupChip(by, t) {
+    const text = by === "status" ? "By status" : by === "machine" ? "By machine" : "By space";
+    return h_flex().id("chip-groupby").h(H.sm).w(GROUP_SWITCH_W).flex_none().items_center().justify_center().rounded(RADIUS.control).cursor_pointer().text_size(TEXT.label)
+      .bg(t.background).text_color(t.muted)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(by === "status" ? "Group by space instead" : "Group by status instead")
+      .on_click((_e, cx) => { setShared("tasks.groupby", by === "status" ? "space" : "status"); cx.notify(); })
+      .child(text);
   }
 
   // The Spaces filter chip (All mode): opens a multi-select popup menu of spaces to narrow the list.
