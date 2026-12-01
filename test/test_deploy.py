@@ -531,6 +531,21 @@ class Card(unittest.TestCase):
             deploy.card({}, "x", "Title", "body")
 
 
+class ScreenlessCheck(unittest.TestCase):
+    """`herdr-app check` opens a window when it inherits a display, so every caller must strip it."""
+
+    def test_the_deploy_mod_check_runs_without_a_display(self):
+        src = open(os.path.join(ROOT, "ben", "deploy", "shepherdr-deploy")).read()
+        call = src[src.index('["herdr-app", "check"'):]
+        call = call[:call.index(")\n", call.index("timeout=120"))]
+        self.assertIn("env=check_env", call)
+        self.assertRegex(src, r'check_env = \{[^}]*not in \("DISPLAY", "WAYLAND_DISPLAY"\)')
+
+    def test_the_artifact_check_runs_without_a_display(self):
+        src = open(os.path.join(ROOT, "mods", "artifacts", "bin", "herdr-artifact")).read()
+        self.assertIn('["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check"', src)
+
+
 class Drift(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="shepherdr-deploy-home-")

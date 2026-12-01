@@ -531,7 +531,8 @@ def check(src, files, art):
             write_helper(stage, art, f"art-{art['id']}", None)
             if look == "light":
                 stage_theme(stage, True)
-            r = run(["herdr-app", "check", stage, "--print-spec"])
+            # No display variables, so the check cannot open a window on the desktop.
+            r = run(["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check", stage, "--print-spec"])
             if r.returncode != 0:
                 text = r.stderr.strip() or r.stdout.strip() or "herdr-app check failed"
                 text = "\n".join(l for l in text.replace(stage + "/", "").replace(SHIM_NAME, "herdr").splitlines()
@@ -1424,7 +1425,8 @@ def cmd_convert(o):
                 stage = os.path.join(d, f"art-{a['id']}")
                 copy_files(src, files, stage)
                 write_helper(stage, a, f"art-{a['id']}", None)
-                r = run(["herdr-app", "check", stage, "--print-spec"])
+                # No display variables, so the check cannot open a window on the desktop.
+            r = run(["env", "-u", "DISPLAY", "-u", "WAYLAND_DISPLAY", "herdr-app", "check", stage, "--print-spec"])
             if r.returncode != 0:
                 failed.append((a["id"], "it doesn't draw"))
                 continue

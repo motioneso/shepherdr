@@ -760,9 +760,11 @@ def prepare(c, commit):
         mods = sorted({rel.split("/")[3] for rel in want if rel.startswith(f"{APP}/mods/")})
         changed = [m for m in mods if m not in NO_CHECK and any(
             live_mark(rel) != want[rel] for rel in want if rel.startswith(f"{APP}/mods/{m}/"))]
+        # The check needs no screen. Without a display it cannot open a window on the server's desktop.
+        check_env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         for m in changed:
             p = subprocess.run(["herdr-app", "check", os.path.join(root, APP, "mods", m)], capture_output=True, text=True,
-                               stdin=subprocess.DEVNULL, timeout=120)
+                               stdin=subprocess.DEVNULL, timeout=120, env=check_env)
             if p.returncode != 0:
                 raise Fail(f"mod {m} at {commit[:8]} fails `herdr-app check`:\n" + "\n".join((p.stdout + p.stderr).strip().splitlines()[-8:]))
         return d, want
