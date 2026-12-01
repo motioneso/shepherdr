@@ -102,6 +102,17 @@ if x["op"] == "install":
     p = subprocess.run([sys.executable, os.path.join(d, "bin", "ben-install"), "--replace-changed", "--no-build", "--helpers"],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL)
     out["install"] = {"code": p.returncode, "tail": tail(p)}
+    if p.returncode == 0 and x.get("voice_url"):
+        vdir = os.path.join(H, ".config", "herdr-voice")
+        vfile = os.path.join(vdir, "env")
+        try:
+            have = open(vfile).read()
+        except OSError:
+            have = ""
+        if not re.search(r"^VOICE_URL=", have, re.M):
+            os.makedirs(vdir, exist_ok=True)
+            with open(vfile, "w") as f:
+                f.write(have + ("" if not have or have.endswith("\n") else "\n") + "VOICE_URL=" + x["voice_url"] + "\n")
     if p.returncode == 0:
         p = subprocess.run([sys.executable, os.path.join(APP, "bin", "shepherdr"), "doctor"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
@@ -836,6 +847,10 @@ def layout_diffs(repo, head, src, look, me=None):
 
 def install_on(name, ssh, commit, d, want, st, blob):
     payload = {"op": "install", "commit": commit, "keep": KEEP, "paths": sorted(want), "here": ssh is None}
+    # a device's own voice service address (devices.json "voice_url"), for its Call button
+    url = next((v.get("voice_url") for v in config().get("devices", []) if v.get("name") == name), None)
+    if ssh and isinstance(url, str) and re.fullmatch(r"wss?://[\w.\-]+(:\d+)?", url):
+        payload["voice_url"] = url
     res = call(ssh, payload, blob if ssh else b"")
     me = st["machines"].setdefault(name, {})
     if res["install"]["code"] != 0:

@@ -111,7 +111,26 @@ let outRate = 16000;
 let inRate = 16000;
 let playEnd = 0;
 
+// macOS has no PipeWire: a small Swift helper (herdr-audio.swift, beside this file) records and plays instead,
+// built once with swiftc and rebuilt when its source changes.
+const MAC = process.platform === "darwin";
+async function macAudio(): Promise<string> {
+  const src = join(import.meta.dir, "herdr-audio.swift");
+  const bin = join(HOME, "bin", "herdr-audio");
+  let fresh = false;
+  try { fresh = statSync(bin).mtimeMs >= statSync(src).mtimeMs; } catch {}
+  if (!fresh) {
+    mkdirSync(join(HOME, "bin"), { recursive: true });
+    const p = Bun.spawn(["swiftc", "-O", src, "-o", bin], { stdout: "ignore", stderr: "pipe" });
+    const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()]);
+    if (code !== 0) throw new Error(`The audio helper didn't build (needs the Xcode command line tools): ${err.slice(-200)}`);
+  }
+  return bin;
+}
+let macBin = "";
+
 function startPlayer() {
+  if (MAC) { player = Bun.spawn([macBin, "play", String(outRate)], { stdin: "pipe", stdout: "ignore", stderr: "ignore" }); return; }
   player = Bun.spawn(["pw-play", "--rate", String(outRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
 }
 // Loudness of 16-bit samples, scaled so speech fills most of 0..1.
@@ -146,7 +165,7 @@ function hush() {
 }
 
 async function startMic() {
-  mic = Bun.spawn(["pw-record", "--rate", String(inRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdout: "pipe", stderr: "ignore" });
+  mic = MAC ? Bun.spawn([macBin, "rec", String(inRate)], { stdout: "pipe", stderr: "ignore" }) : Bun.spawn(["pw-record", "--rate", String(inRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdout: "pipe", stderr: "ignore" });
   const chunk = Math.round(inRate * 2 * 0.1); // 100 ms
   let buf = new Uint8Array(0);
   for await (const part of mic.stdout as ReadableStream<Uint8Array>) {
@@ -168,7 +187,7 @@ async function startMic() {
       if (muted || Date.now() < playEnd + 350) piece = new Uint8Array(chunk);
       if (ws?.readyState === WebSocket.OPEN) ws.send(local ? piece : JSON.stringify({ user_audio_chunk: Buffer.from(piece).toString("base64") }));
     }
-  }
+  }  if (!ended) end(MAC ? "The microphone stopped. Allow Herdr in System Settings > Privacy & Security > Microphone." : "The microphone stopped.");
 }
 
 // ---- the chat -----------------------------------------------------------------------------
@@ -268,6 +287,7 @@ function localCall(url: string) {
 async function main() {
   mkdirSync(join(dir, "in"), { recursive: true });
   state();
+  if (MAC) macBin = await macAudio();
   let svc = "";
   try { svc = readFileSync(join(process.env.HOME ?? "", ".config/herdr-voice/env"), "utf8"); } catch {}
   if (backendOf(svc) === "local") return localCall(localUrl(svc));
