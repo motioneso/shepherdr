@@ -8,6 +8,7 @@
 const FLOOR = 1200;   // never open below this level (RMS of 16-bit samples)
 const MARGIN = 2.5;   // open when the mic is this many times the expected echo
 const CLOSE_AFTER = 8; // pieces (100 ms each) of quiet before the mic closes again
+const MAX_RATIO = 1.5; // cap on the learned echo share
 const OPEN_AFTER = 2;  // consecutive loud pieces before the mic opens
 
 export class EchoGate {
@@ -19,9 +20,11 @@ export class EchoGate {
   }
 
   // mic: RMS of this piece. played: RMS of the agent's voice playing now, or 0 when silent.
+  // played is null when nothing is playing. A pause inside a reply is 0, which counts as playing.
   // Returns true when the piece should be sent as heard, false when it should be sent as silence.
+  // The first loud piece is sent as silence, so talk-over starts about 100 ms late.
   pass(mic, played) {
-    if (played <= 0) {
+    if (played == null) {
       this.loud = 0;
       this.open = false;
       this.quiet = 0;
@@ -37,8 +40,8 @@ export class EchoGate {
       this.quiet += 1;
       if (this.quiet >= CLOSE_AFTER) this.open = false;
       // quiet pieces teach how much echo to expect (rising slowly, falling faster)
-      if (!this.open) {
-        const r = mic / played;
+      if (!this.open && played >= FLOOR) {
+        const r = Math.min(MAX_RATIO, mic / played);
         this.ratio += (r - this.ratio) * (r > this.ratio ? 0.05 : 0.2);
       }
     }
