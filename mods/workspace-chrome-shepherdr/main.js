@@ -1,6 +1,8 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay, focused, setWindowTitle } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, exec, openOverlay, focused } from "herdr";
+// Namespace import: setWindowTitle only exists from Herdr 0.1.16, and a missing named import would fail the mod.
+import * as herdrApi from "herdr";
 import { openSettings } from "./ui.js";
 import { machineOfSpace } from "./core/notify.js";
 
@@ -63,7 +65,7 @@ export default class WorkspaceChrome extends View {
   // After a restart, once per finished run, the "Back up" screen opens by itself.
   init(_props, cx) {
     // The OS window's title (taskbar, window switchers).
-    setWindowTitle("Bellwethr");
+    herdrApi.setWindowTitle?.("Bellwethr");
     if (props()?.footer) return;
     cx.spawn(async (cx) => {
       for (;;) {

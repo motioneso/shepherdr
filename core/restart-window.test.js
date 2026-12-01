@@ -49,7 +49,7 @@ function chromeHarness(space = "xbmx/spranger") {
     machineOfSpace: (id) => String(id).includes("/") ? id.split("/")[0] : "local",
     exec: async (...args) => { calls.push(args); if (fail) throw Error("offline"); return { code: 0, stdout: JSON.stringify(last) }; },
     openOverlay: (o) => overlays.push(o), props: () => ({}),
-    setWindowTitle: (t) => { titles.push(t); },
+    herdrApi: { setWindowTitle: (t) => { titles.push(t); } },
   };
   const api = load("mods/workspace-chrome-shepherdr/main.js", "restartOpen, WorkspaceChrome", deps);
   return { ...api, state, calls, overlays, titles, focus: (v) => { space = v; }, last: (v) => { last = v; }, fail: () => { fail = true; } };
