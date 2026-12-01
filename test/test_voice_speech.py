@@ -145,3 +145,9 @@ class StrayText(unittest.TestCase):
         self.assertFalse(is_own_voice("Stop, wait a second.", [self.REPLY]))
         self.assertFalse(is_own_voice("Stop.", [self.REPLY]))
         self.assertFalse(is_own_voice("Ben, run the tests.", [self.REPLY]))
+
+    def test_real_words_sharing_wording_with_the_reply_are_kept(self):
+        from speech import is_own_voice
+        reply = "Done. I deployed it to the staging server and the tests passed."
+        for t in ("Deploy it to production", "Tests passed.", "Okay, deployed to staging", "You're right.", "Hi Ben"):
+            self.assertFalse(is_own_voice(t, [reply, self.REPLY]), t)

@@ -346,6 +346,7 @@ class Call:
         if not near:
             return text
         if is_own_voice(text, near):
+            log("dropped what was heard, it is the service's own voice: %r" % text[:80])
             return ""
         return without_own_voice(text, near)
 

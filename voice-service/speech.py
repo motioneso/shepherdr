@@ -141,20 +141,25 @@ def has_words(text):
 def is_own_voice(text, spoken):
     """True when all of `text` is the service's own reading heard back, even if a word was misheard.
 
-    Each heard word must be found, in order, in one of the `spoken` strings. One heard word in three may
-    be missing (a mishearing such as "hey" for "hi"). At least two words must match.
+    Needs three or more heard words. Each heard word must be found, in order, in one of the `spoken`
+    strings, with at most one reading word skipped between matches. One heard word may be missing only
+    when it is short (a mishearing such as "hey" for "hi") or the text is six words or more.
     """
     heard = [w for w, _, _ in _words(text)]
-    if len(heard) < 2:
+    if len(heard) < 3:
         return False
     for s in spoken:
         said = [w for w, _, _ in _words(s)]
         pos = matched = 0
+        missed = []
         for h in heard:
-            for i in range(pos, len(said)):
+            for i in range(pos, min(len(said), pos + 2) if matched else len(said)):
                 if _same(h, said[i]):
                     pos, matched = i + 1, matched + 1
                     break
-        if matched >= 2 and len(heard) - matched <= len(heard) // 3:
+            else:
+                missed.append(h)
+        if matched >= 2 and len(missed) <= len(heard) // 3 and all(len(m) <= 3 or len(heard) >= 6 for m in missed) \
+                and (matched >= 3 or len(heard) == 3):
             return True
     return False
