@@ -58,3 +58,8 @@ test("the start message carries a voice only for a space that has one", () => {
   expect("voice" in localStart("the General Coordinator", false)).toBe(false);
   expect("voice" in localStart("Claude Code", false)).toBe(false);
 });
+
+test("odd space names never pick a voice", () => {
+  expect(voiceFor("the constructor Coordinator")).toBeNull();
+  expect(voiceFor("the __proto__ Coordinator")).toBeNull();
+});

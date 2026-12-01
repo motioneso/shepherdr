@@ -94,7 +94,8 @@ export const greetingFor = (who) => `Hi, this is ${String(who).replace(/^(the .+
 export const SPACE_VOICES = { ranger: "am_michael", moss: "af_heart" };
 export const voiceFor = (who) => {
   const m = /^the (.+) coordinator$/i.exec(String(who).trim());
-  return (m && SPACE_VOICES[m[1].trim().toLowerCase()]) || null;
+  const k = m && m[1].trim().toLowerCase();
+  return k && Object.hasOwn(SPACE_VOICES, k) ? SPACE_VOICES[k] : null;
 };
 
 // The start message carries the voice only when the space has its own. The service checks it against its list and falls back to its default.

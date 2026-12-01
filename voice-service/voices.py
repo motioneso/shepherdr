@@ -1,7 +1,7 @@
 """Which Kokoro voice a call speaks in. A call may ask for one in its start message; anything else gets the service default."""
 
 # Voices a caller may pick. am_adam is left out on purpose.
-ALLOWED = ("bm_george", "am_michael", "af_heart", "af_bella", "bf_emma")
+ALLOWED = ("bm_george", "am_michael", "af_heart")
 
 
 def lang(voice):

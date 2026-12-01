@@ -229,6 +229,7 @@ class Call:
         self.tasks = set()
         self.typing_s = 2.5
         self.voice, self.speed = VOICE, SPEED
+        self.own_voice_pick = False  # the caller asked for a voice, so the Ming clone voice is skipped
         self.waiters = {}
         self.started = asyncio.Event()
         self.closed = False
@@ -469,7 +470,7 @@ class Call:
     async def speak_pieces(self, words):
         sp = Splitter()
         for piece in sp.feed(words) + sp.rest():
-            if ming and ming.usable() and await self.speak_ming(piece):
+            if ming and not self.own_voice_pick and ming.usable() and await self.speak_ming(piece):
                 continue
             pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece, self.speed, self.voice)
             await self.audio(pcm, metric=False)
@@ -548,6 +549,7 @@ class Call:
             greet = clean_for_speech(str(m.get("greeting", "")))
             # a caller without echo cancellation mutes its mic while sound plays, so it asks for short clips
             self.typing_s = 2.5 if m.get("echo", True) else 0.8
+            self.own_voice_pick = m.get("voice") in ALLOWED
             self.voice, self.speed = choose(m.get("voice"), m.get("speed"), VOICE, SPEED)
             log("call voice %s at speed %.2f" % (self.voice, self.speed))
             log("call start, caller echo cancelling:", bool(m.get("echo", True)))

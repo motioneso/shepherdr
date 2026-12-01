@@ -18,7 +18,7 @@ class Choose(unittest.TestCase):
         for bad in ("nope", "", 5, ["af_heart"], "../am_michael"):
             self.assertEqual(choose(bad, None, "bm_george", 1.3)[0], "bm_george")
 
-    def test_adam_is_never_allowed(self):
+    def test_only_the_three_chosen_voices(self):
         self.assertNotIn("am_adam", ALLOWED)
         self.assertEqual(choose("am_adam", None, "bm_george", 1.3)[0], "bm_george")
 
