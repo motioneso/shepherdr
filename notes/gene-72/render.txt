@@ -31,5 +31,5 @@ AFTER SEND
     [broadcast-row-off/x]
       Moss (off)
       Not delivered - Machine not reachable
-
-    [dialog-cancel] Done
+    Sent
+    [dialog-cancel] Close

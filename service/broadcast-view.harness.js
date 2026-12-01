@@ -53,5 +53,22 @@ test("box lists who will get it, sends, and shows delivered / not delivered", as
   expect(sends.sort()).toEqual(["t1", "t2"]);
   expect(view.rows.map((r) => r.state)).toEqual(["delivered", "blocked", "offline"]);
   expect(after.join("\n")).toContain("1 of 3 delivered");
+  expect(after.join("\n")).toContain("Close");
   if (process.env.BROADCAST_DUMP) writeFileSync(process.env.BROADCAST_DUMP, `BEFORE SEND\n${before.join("\n")}\n\nAFTER SEND\n${after.join("\n")}\n`);
+});
+
+// Ben's first real broadcast: every line had a result, the button stayed on "Sending...".
+test("the box finishes once every line has a result, even if a redraw call fails", async () => {
+  sends.length = 0;
+  let calls = 0;
+  const cx = { notify() { if (++calls > 2) throw new Error("window gone"); }, focus_handle: () => ({ focus() {} }) };
+  const view = {};
+  B.broadcastInit(view, cx);
+  view.box.set_value("Router update");
+  await B.broadcastSend(view, cx).catch(() => {});
+  const out = dump(B.broadcastDraw(view, cx).n).join("\n");
+  expect(out).not.toContain("Sending...");
+  expect(out).toContain("Sent");
+  expect(out).toContain("Close");
+  expect(out).not.toContain("broadcast-send");
 });

@@ -13,7 +13,7 @@ export const BROADCAST = {
   title: "Broadcast to every coordinator",
   placeholder: "Type a message for every space's coordinator",
   hint: (n) => `Goes to ${n} ${n === 1 ? "coordinator" : "coordinators"}, marked as a broadcast so each knows the others got it.`,
-  send: "Send to all", sending: "Sending...", done: "Done", cancel: "Cancel",
+  send: "Send to all", sending: "Sending...", sent: "Sent", close: "Close", cancel: "Cancel",
   states: { ready: "Will get it", delivered: "Delivered", offline: "Not delivered", none: "Not delivered", blocked: "Not delivered", failed: "Not delivered", pending: "Sending..." },
 };
 
@@ -27,7 +27,7 @@ export function broadcastInit(view, cx) {
   view.box.on("change", (_e, cx) => cx.notify());
   view.box.focus();
   view.rows = broadcastTargets(spaces(), terminals(), machines());
-  view.sent = false;
+  view.started = false;
   view.busy = false;
 }
 
@@ -39,24 +39,31 @@ export function broadcastRelease(view) {
 
 const text = (view) => String(view.box?.value() ?? "").trim();
 
+// Whether the send has run and every row has its result. Read from the rows, so a failed redraw
+// call can never leave the box on "Sending...".
+const finished = (view) => view.started && view.rows.every((r) => r.state !== "ready" && r.state !== "pending");
+
+const redraw = (cx) => { try { cx.notify(); } catch { /* the window is gone */ } };
+
 // Sends to every row that will get it; each row updates as its result lands.
 export async function broadcastSend(view, cx) {
   const body = text(view);
-  if (!body || view.busy || view.sent || view.gone) return;
+  if (!body || view.busy || view.started || view.gone) return;
   view.busy = true;
-  view.rows = view.rows.map((r) => (r.state === "ready" ? { ...r, state: "pending" } : r));
-  cx.notify();
-  const live = view.rows.map((r) => (r.state === "pending" ? { ...r, state: "ready" } : r));
-  const done = await sendBroadcast(live, body, (addr, msg) => sendAsPerson(exec, addr, msg), (row) => {
-    if (view.gone) return;
-    view.rows = view.rows.map((r) => (r.id === row.id ? { ...row } : r));
-    cx.notify();
-  });
-  if (view.gone) return;
-  view.rows = done;
-  view.busy = false;
-  view.sent = true;
-  cx.notify();
+  view.started = true;
+  const live = view.rows;
+  view.rows = live.map((r) => (r.state === "ready" ? { ...r, state: "pending" } : r));
+  redraw(cx);
+  try {
+    view.rows = await sendBroadcast(live, body, (addr, msg) => sendAsPerson(exec, addr, msg), (row) => {
+      if (view.gone) return;
+      view.rows = view.rows.map((r) => (r.id === row.id ? { ...row } : r));
+      redraw(cx);
+    });
+  } finally {
+    view.busy = false;
+    redraw(cx);
+  }
 }
 
 function rowLine(t, r, sent) {
@@ -72,7 +79,8 @@ export function broadcastDraw(view, cx) {
   const p = props();
   if (!view.box) return div();
   const n = view.rows.filter((r) => r.state === "ready" || r.state === "pending" || r.state === "delivered").length;
-  const can = Boolean(text(view)) && !view.busy && !view.sent && n > 0;
+  const sent = finished(view);
+  const can = Boolean(text(view)) && !view.busy && !view.started && n > 0;
   const go = (cx) => broadcastSend(view, cx);
   return v_flex().id("broadcast").track_focus(view.handle).size_full().min_h(0).p(18).gap(12).bg(t.popover).text_size(TEXT.body)
     .on_key_down((e, cx) => {
@@ -82,13 +90,13 @@ export function broadcastDraw(view, cx) {
       cx.stop_propagation();
     })
     .child(div().text_size(TEXT.title).font_semibold().text_color(t.foreground).child(BROADCAST.title))
-    .child(view.sent ? div().w_full().px(10).py(8).rounded(RADIUS.control).border_1().border_color(t.input).text_size(TEXT.body).text_color(t.muted).child(text(view))
+    .child(sent ? div().w_full().px(10).py(8).rounded(RADIUS.control).border_1().border_color(t.input).text_size(TEXT.body).text_color(t.muted).child(text(view))
       : Textarea.new(view.box).w_full().px(10).py(8).rounded(RADIUS.control).border_1()
       .border_color(t.input).bg(t.background).text_size(TEXT.body).text_color(t.foreground))
-    .child(div().text_size(TEXT.label).text_color(t.dim).child(view.sent ? broadcastSummary(view.rows) : BROADCAST.hint(n)))
-    .child(v_flex().id("broadcast-rows").flex_1().min_h(0).overflow_y_scroll().gap(6).children(view.rows.map((r) => rowLine(t, r, view.sent))))
-    .child(view.sent
-      ? dialogFooter({ cancelLabel: BROADCAST.done, onCancel: () => closeOverlay(p.overlay) })
+    .child(div().text_size(TEXT.label).text_color(t.dim).child(sent ? broadcastSummary(view.rows) : BROADCAST.hint(n)))
+    .child(v_flex().id("broadcast-rows").flex_1().min_h(0).overflow_y_scroll().gap(6).children(view.rows.map((r) => rowLine(t, r, sent))))
+    .child(sent
+      ? dialogFooter({ note: BROADCAST.sent, cancelLabel: BROADCAST.close, onCancel: () => closeOverlay(p.overlay) })
       : dialogFooter({ cancelLabel: BROADCAST.cancel, onCancel: () => closeOverlay(p.overlay),
         primary: { id: "broadcast-send", label: view.busy ? BROADCAST.sending : BROADCAST.send, disabled: !can, onClick: (_e, cx) => go(cx) } }));
 }
