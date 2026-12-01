@@ -151,3 +151,10 @@ class StrayText(unittest.TestCase):
         reply = "Done. I deployed it to the staging server and the tests passed."
         for t in ("Deploy it to production", "Tests passed.", "Okay, deployed to staging", "You're right.", "Hi Ben"):
             self.assertFalse(is_own_voice(t, [reply, self.REPLY]), t)
+
+    def test_corrections_over_a_long_reading_are_kept(self):
+        from speech import is_own_voice
+        reply = "I deployed it to the staging server and the tests all passed."
+        for t in ("You deployed it to the staging server and the tests failed", "I deployed it to the production server and the tests all passed",
+                  "No, the dots came from the call", "Yes, you're right"):
+            self.assertFalse(is_own_voice(t, [reply, self.REPLY]), t)

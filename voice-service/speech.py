@@ -138,12 +138,15 @@ def has_words(text):
     return any(w not in _FILLER for w, _, _ in _words(text) if any(c.isalnum() for c in w))
 
 
+_ANSWERS = {"no", "not", "nor", "yes", "yep", "yeah", "nah", "but"}
+
+
 def is_own_voice(text, spoken):
     """True when all of `text` is the service's own reading heard back, even if a word was misheard.
 
     Needs three or more heard words. Each heard word must be found, in order, in one of the `spoken`
     strings, with at most one reading word skipped between matches. One heard word may be missing only
-    when it is short (a mishearing such as "hey" for "hi") or the text is six words or more.
+    when it is the first word, three letters or fewer, and not an answer word (a mishearing such as "hey" for "hi").
     """
     heard = [w for w, _, _ in _words(text)]
     if len(heard) < 3:
@@ -159,7 +162,7 @@ def is_own_voice(text, spoken):
                     break
             else:
                 missed.append(h)
-        if matched >= 2 and len(missed) <= len(heard) // 3 and all(len(m) <= 3 or len(heard) >= 6 for m in missed) \
+        if matched >= 2 and len(missed) <= len(heard) // 3 and all(m == heard[0] and len(m) <= 3 and m not in _ANSWERS for m in missed) \
                 and (matched >= 3 or len(heard) == 3):
             return True
     return False
