@@ -257,6 +257,20 @@ class Repo(unittest.TestCase):
             if n.endswith(".tsx"):
                 self.assertIn(f"src/screens/{n}", named, f"web/src/screens/{n} belongs to no feature")
 
+    def test_megaphone_is_wired(self):
+        main = open(J("mods", "coordinator", "main.js")).read()
+        self.assertIn('"broadcast"', main)
+        view = open(J("mods", "coordinator", "broadcast.js")).read()
+        for words in ("Send to all", "Delivered", "Not delivered"):
+            self.assertIn(words, view)
+        # Never forces a blocked program and never presses keys: a coordinator's open question stays open.
+        core = open(J("core", "broadcast.js")).read() + view
+        for banned in ("--force", "replyInstead", '"keys"', "sendBody"):
+            self.assertNotIn(banned, core)
+        chrome = open(J("mods", "workspace-chrome-shepherdr", "main.js")).read()
+        self.assertIn('view: "broadcast"', chrome)
+        self.assertTrue(os.path.isfile(J("mods", "workspace-chrome-shepherdr", "megaphone.svg")))
+
     def test_restart_screens_are_wired(self):
         main = open(J("mods", "coordinator", "main.js")).read()
         for view in ("restart-confirm", "restart-wait", "restart-force", "restart-after"):

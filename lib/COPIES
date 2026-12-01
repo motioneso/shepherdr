@@ -25,8 +25,8 @@ core/chat-log.js: chat
 core/chat-view.js: chat
 core/screens.js: chat
 core/send.js: chat
-core/person-send.js: artifacts chat shepherdr-settings tabs-tasks
-core/spaces.js: chat spaces-chat shepherdr-settings jump
+core/person-send.js: artifacts chat coordinator shepherdr-settings tabs-tasks
+core/spaces.js: chat coordinator spaces-chat shepherdr-settings jump
 core/autopilot.js: pane-chat shepherdr-settings
 core/chat-reader.js: chat
 core/worktree.js: task-changes task-pr
@@ -68,3 +68,4 @@ core/logos/qwen.svg: tasks
 core/logos/zai.svg: tasks
 own-pane.js: chat pane-chat coordinator menu-tasks new-menu-tasks newspace shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
 core/chat-label.js: chat pane-chat coordinator menu-tasks new-menu-tasks newspace shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
+core/broadcast.js: coordinator

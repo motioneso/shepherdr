@@ -1,0 +1,6 @@
+Alpha (blocked on a question)      blocked    t2mk  Waiting on a question or prompt
+Bravo                              delivered  t2mm
+Charlie                            delivered  t2mn
+Delta (no coordinator)             none       -  No coordinator running
+Echo                               offline    -  Machine not reachable
+2 of 5 delivered

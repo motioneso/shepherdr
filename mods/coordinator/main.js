@@ -17,6 +17,7 @@ import { TEXT, H, RADIUS, button as uiButton, heading, dialogFooter, plainError 
 import { SWITCH_AGENT } from "./core/menus.js";
 // The instructions view's words (its note per role, Saved., Done): core/settings.js (the web app's editor reads the same).
 import { INSTRUCTIONS } from "./core/settings.js";
+import { broadcastInit, broadcastRelease, broadcastDraw } from "./broadcast.js";
 
 // The instructions view edits props.file (default: the coordinator template); props.role picks its note.
 // Panes saved before the roles became templates name the old files: they open the templates.
@@ -57,7 +58,9 @@ export default class Coordinator extends View {
   init(_props, cx) {
     const view = props()?.view;
     if (view?.startsWith("restart-")) this.machine = props()?.machine ?? "";
-    if (view === "close") {
+    if (view === "broadcast") {
+      broadcastInit(this, cx);
+    } else if (view === "close") {
       this.stop = true;
       this.handle = cx.focus_handle();
       this.handle.focus();
@@ -158,6 +161,7 @@ export default class Coordinator extends View {
 
   async close(cx) {
     this.gone = true;
+    broadcastRelease(this);
     if (this.pending && this.code && this.code.value() !== this.saved) await writeTextFile(FILE(), this.code.value(), this.raw === null ? null : this.saved).catch(() => {});
   }
 
@@ -168,6 +172,7 @@ export default class Coordinator extends View {
 
   draw(cx) {
     const view = props()?.view;
+    if (view === "broadcast") return broadcastDraw(this, cx);
     if (view === "close") return this.closeDialog();
     if (view === "agents") return this.agentMenu();
     if (view === "restart-confirm") return this.restartConfirm();

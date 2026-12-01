@@ -27,6 +27,9 @@ function toggleSidebar() {
   run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
+// The megaphone's box (one message to every coordinator) lives in mods/coordinator.
+const broadcastOpen = () => openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height: 460, props: { view: "broadcast" } });
+
 // The restart screens live in mods/coordinator. A run in progress opens the waiting screen, none the confirm.
 // Empty string pins this computer; null means no run is pinned.
 const restartMachine = () => {
@@ -109,6 +112,7 @@ export default class WorkspaceChrome extends View {
       .when(window()?.platform === "macos" && !window()?.fullscreen && !collapsed, el => el.pl(76))
       .when(!collapsed, el => el.child(h_flex().flex_1().gap(8).items_center().child(image("frame/welcome/herdr.png").size(20).rounded(5)).child(div().font_semibold().text_color(t.foreground).child("Herdr"))))
       .when(!collapsed, el => el.child(this.button("search", svg("mods/workspace-chrome-shepherdr/search.svg").size(15), () => run("mod.open", { name: "jump" }))))
+      .when(!collapsed, el => el.child(this.button("broadcast", svg("mods/workspace-chrome-shepherdr/megaphone.svg").size(15), broadcastOpen)))
       .when(!collapsed, el => el.child(this.button("restart", svg("mods/workspace-chrome-shepherdr/power.svg").size(15), restartOpen)))
       // On the macOS rail the traffic lights fill the row; the agents list's » unfolds it.
       .when(!(collapsed && window()?.platform === "macos"), el => el.child(this.button("sidebar-toggle", svg("mods/workspace-chrome-shepherdr/sidebar.svg").size(15), toggleSidebar)));
