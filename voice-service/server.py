@@ -338,6 +338,7 @@ class Call:
         log(f"heard {len(audio) / 16000:.1f}s in {(time.monotonic() - t) * 1000:.0f} ms: {text!r}")
         if not text or text.lower() in NOISE:
             return
+        self.first_audio_at = None
         await self.say({"type": "user_transcript", "text": text})
         await self.say({"type": "state", "state": "thinking"})
         # a new person's turn replaces a reply still being made
@@ -389,6 +390,8 @@ class Call:
 
     async def run_llm(self, spoken):
         msgs = self.history
+        if middle is None:
+            raise RuntimeError("no Anthropic key is set for the voice service")
         for _ in range(5):
             sp = Splitter()
             q = asyncio.Queue()
@@ -518,7 +521,10 @@ async def main():
     global middle
     import websockets
     load_models()
-    middle = ApiMiddle()
+    try:
+        middle = ApiMiddle()
+    except RuntimeError as e:
+        log("no middle model:", e)
     async with websockets.serve(handle, "127.0.0.1", PORT, process_request=health, max_size=1 << 20, ping_interval=20):
         log("listening on 127.0.0.1:%d" % PORT)
         await asyncio.Future()
