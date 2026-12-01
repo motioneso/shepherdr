@@ -160,6 +160,7 @@ export class Model {
     this.soon();
   }
 
+  /** This machine's lists come from disk; another machine's through the core. One read per machine at a time. */
   private readLists = singleFlight<string | null>(async (m) => {
     try {
       const r = m === null ? { code: 0, stdout: await localListsOutput(join(HOME, ".herdr", "tasks")) } : await sh(this.hub, READ_LISTS, [], m);

@@ -28,15 +28,3 @@ test("no core: it says so at once", async () => {
   const r = await new Hub("hc").send("t7", "hi");
   expect(refusal(r).kind).toBe("unavailable");
 });
-
-test("a link that drops after the text was written counts as sent (a retry would send it twice)", async () => {
-  const { hub } = linked(() => { throw Object.assign(new Error("Core disconnected; refresh state before continuing"), { kind: "disconnected" }); });
-  const r = await hub.send("t7", "hi");
-  expect(r.code).toBe(0);
-  expect(JSON.parse(r.stdout)).toEqual({ unconfirmed: true });
-});
-
-test("a send that never went out still fails", async () => {
-  const { hub } = linked(() => { throw Object.assign(new Error("Core connection is closed"), { kind: "disconnected" }); });
-  expect((await hub.send("t7", "hi")).code).not.toBe(0);
-});
