@@ -91,8 +91,10 @@ function AutopilotHeader({ place }: { place: Place }) {
 
 function DeafenHeader({ place }: { place: Place }) {
   const other = useUI((u) => !!u.term?.startsWith('t:'))
-  if (other || !place.assistantTab?.live) return null
-  return <DeafenControl deafened={!!place.deafened} change={async (on) => {
+  if (other) return null
+  return <DeafenControl key={place.chat} deafened={!!place.deafened} held={place.deafenHeld ?? 0}
+    unavailable={!place.assistantTab?.live ? "Start the coordinator first" : !place.deafenGuard ? "Restart to use Deafen" : undefined}
+    change={async (on) => {
     const r = await act({ type: 'deafen', chat: place.chat, on })
     if (r.error) throw new Error(r.error)
   }} />
@@ -777,7 +779,7 @@ export default definePlugin({
   setup(reg) {
     // the pane header (3.0's): Autopilot after the name and folder; then, past the gap, the status, × on hover and (the
     // terminal plugin's, order 15) Chat | Terminal
-    reg.placeHeader.push({ order: 9, View: DeafenHeader }, { order: 10, View: AutopilotHeader }, { order: 12, View: StatusMark }, { order: 13, View: PaneEnd })
+    reg.placeHeader.push({ order: 9, View: AutopilotHeader }, { order: 10, View: DeafenHeader }, { order: 12, View: StatusMark }, { order: 13, View: PaneEnd })
     reg.views.tabBar = TabBar
     reg.views.spacePanel = SpacePanel
     reg.overlays.push(CloseAssistant, TabRename, TabMenu, CloseSpace)

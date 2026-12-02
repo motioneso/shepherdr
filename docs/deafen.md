@@ -3,7 +3,10 @@
 Deafen in the coordinator's chat header holds agent messages, worker news,
 keep-warm pings and broadcasts. The coordinator can run `herdr-deafen on` or
 `herdr-deafen off` itself. The person's direct typing always passes and does not
-change the switch. Undeafen delivers one digest, oldest first; it does not replay
+change the switch. The Deafen switch sits beside Autopilot and shows the held
+message count. A coordinator without the guard keeps a disabled switch saying
+"Restart to use Deafen"; a chat without a coordinator says "Start the coordinator
+first". Undeafen delivers one digest, oldest first; it does not replay
 separate turns. A sender gets a deafened notice, and the broadcast dialog shows
 Deafened in its recipient list and final report.
 
@@ -55,8 +58,8 @@ Once that approval is given:
 2. With Ben's separate restart OK, hand off/restart each existing coordinator in
    its existing chat slot through the updated coordinator restart path. New
    coordinator templates and model selections already wrap their CLI in the guard.
-   Until restarted, the toggle refuses with an explanation; it never pretends an
-   unguarded coordinator is deafened.
+   Until restarted, the switch stays disabled with a short explanation; it never
+   pretends an unguarded coordinator is deafened.
 3. Verify `herdr-deafen status <address>` and the header. Deafen a throwaway,
    send a tagged message, type directly, then undeafen and inspect its digest on
    each installed machine before using it for real work.

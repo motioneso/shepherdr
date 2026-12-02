@@ -15,7 +15,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, run, theme, home, exec, hc, notify, nextCommand, shared, setShared } from "herdr";
+import { props, run, theme, home, exec, hc, nextCommand, shared, setShared } from "herdr";
 import { panes, terminals, inRender } from "./live.js";
 import { paneOf } from "./own-pane.js";
 import { apSpace, apWatch, apPoll, apChip, apHeartbeatLink, COMPACT_BELOW } from "./autopilot.js";
@@ -24,7 +24,7 @@ import { on as addonOn } from "./addons.js";
 // "End Claude Code?" and its buttons: core/menus.js (the web app's header asks in the same words).
 import { endAgent } from "./core/menus.js";
 
-import { deafenCommand, isDeafened } from "./deafen.js";
+import { deafenChip } from "./deafen-header.js";
 
 const CHAT = "chat";
 const LABEL = "herdr.chat";
@@ -223,7 +223,6 @@ export default class Pane extends View {
     // A Coordinator reads "Coordinator · Claude Code": the role first, then what it runs.
     const isAssistant = Boolean(lazy) || terminals().find((x) => x.address === (agent ?? self.terminal))?.labels?.["herdr.role"] === "coordinator";
     const deafenTarget = terminals().find((x) => x.address === (agent ?? self.terminal));
-    const deafened = isDeafened(deafenTarget);
     const name = art ?? (lazy ? "Coordinator" : chatMode && p === self ? "Chat" : isAssistant ? `Coordinator · ${prog}` : prog);
     const pic = art !== null ? svg("mods/artifacts/artifacts.svg").size(14).flex_none().text_color(t.dim) : icon(p.program, 14, t.dim);
     const st = p.status;
@@ -252,17 +251,8 @@ export default class Pane extends View {
       .child(div().flex_shrink_1().min_w(0).truncate().text_color(t.dim).child(folder(p.cwd)))
       .when(Boolean(apFor), (el) => el.child(apChip(this, t, apFor, pane, (this.width ?? Infinity) < COMPACT_BELOW))
         .child(apHeartbeatLink(this, apFor, pane) ?? div()))
-      .when(isAssistant && Boolean(deafenTarget), (el) => el.child(uiButton(`ph-deafen-${pane}`, this.deafenBusy ? "Saving…" : deafened ? "Deafened · Undeafen" : "Deafen", {
-        kind: deafened ? "primary" : "plain", disabled: this.deafenBusy,
-        onClick: async () => {
-          this.deafenBusy = true;
-          try {
-            const r = await deafenCommand(exec, deafenTarget.address, deafened ? "off" : "on");
-            if (r.code !== 0) toast({ title: "Could not change deafen", body: (r.stderr || r.stdout).trim() });
-          } catch (e) { toast({ title: "Could not change deafen", body: String(e) }); }
-          finally { this.deafenBusy = false; notify(); }
-        },
-      })))
+      .when(isAssistant, (el) => el.child(deafenChip(this, t, deafenTarget, pane,
+        (this.width ?? Infinity) < COMPACT_BELOW)))
       .child(div().flex_1())
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(RADIUS.control).bg(t.blocked + "26").text_size(TEXT.id).font_semibold().text_color(t.blocked).child("Needs you")))

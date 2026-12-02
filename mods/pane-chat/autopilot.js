@@ -106,7 +106,7 @@ export function apWatch(view, target, cx) {
 const detail = (a) => headerDetail(a);
 
 // The switch as Shepherdr settings draws its toggles, header-sized; the knob slides.
-function knob(t, on, pane) {
+export function headerKnob(t, on, pane) {
   return div().relative().w(28).h(16).flex_none().rounded(8).bg(on ? t.accent : t.hover)
     .child(div().id(`ap-knob-${pane}`).absolute().top(2).left(on ? 14 : 2).size(12).rounded(6)
       .bg(on ? t.accent_foreground : t.muted).transition("left", 120));
@@ -120,7 +120,7 @@ export function apChip(view, t, target, pane, compact) {
     .on_click((_e, cx) => { cx.stop_propagation(); apToggle(view, target, cx); })
     // Tooltips are a name at most (DECISIONS.md): only the compact switch, which hides its word.
     .when(compact, (el) => el.tooltip("Autopilot"))
-    .child(knob(t, on, pane))
+    .child(headerKnob(t, on, pane))
     .when(!compact, (el) => el
       .child(div().flex_none().font_medium().text_color(on ? t.foreground : t.muted).child("Autopilot"))
       .when(on, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim)

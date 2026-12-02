@@ -79,6 +79,8 @@ export interface PlaceTab {
 export interface Place {
   /** Automatic messages wait for one digest while this coordinator is deafened. */
   deafened?: boolean
+  deafenGuard?: boolean
+  deafenHeld?: number
   id: string
   /** nobody named it: Herdr names it after its folder (its Rename field starts empty, this name its placeholder) */
   unnamed?: boolean
