@@ -124,6 +124,15 @@ export function segmented(id, options, value, onPick, { size = "sm", disabled = 
     }));
 }
 
+// Chat | Terminal -------------------------------------------------------------
+// The switch the coordinator's pane header and the task view's header both wear. mode: "chat" or
+// "terminal". terminalOff (a string) dims Terminal and shows the string as its tip.
+// onPick(value, event, cx) gets "chat" or "terminal".
+export function chatTerminal(id, mode, onPick, { terminalOff = null } = {}) {
+  return segmented(id, [["chat", "Chat"], ["terminal", "Terminal", terminalOff ? { disabled: true, tip: terminalOff } : undefined]],
+    mode === "terminal" ? "terminal" : "chat", onPick);
+}
+
 // Menu row -------------------------------------------------------------------
 // A popup menu's row, 32 tall (Shepherdr's MenuItem): a 16 icon (or its empty slot, so labels
 // line up), the label, a dim hint, and a check at the right when `check` is true (a choice

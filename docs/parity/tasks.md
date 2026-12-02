@@ -120,7 +120,7 @@ State: ✓ matches, ◇ web-only form (why), ✗ still differs (why).
 
 | Element | Window | Web | State |
 |---|---|---|---|
-| Tabs | P:340-348 Chat, Terminal, Files, Changes, Pull request (once it has one), Browser (add-on on) | N TaskTabs (registry order 10-50, itemsFor) | ✓ |
+| Tabs | P:340-348 Chat (Chat | Terminal switch top right), Files, Changes, Pull request (once it has one), Browser (add-on on) | N TaskTabs (registry order 10-50, itemsFor) | ✓ |
 | Tabs without an agent | P:340-348 always | A TaskTabs always | ✓ fixed (hidden until an agent started) |
 | Switch in place | P:336 body stack | N TabBody | ✓ |
 | Terminal dead | P:342 dim, disabled, tooltip "Not running" | N `termRunning`, aria-disabled, title "Not running" | ✓ fixed (opened onto nothing) |

@@ -39,6 +39,8 @@ dark, the same as the task dots (`dot.js` uses them). `onStatus()` is text on on
 - `toggleSwitch(id, on, onToggle(next), { disabled })`: the on/off switch, accent when on.
 - `segmented(id, [[value, label]...], value, onPick, { size, disabled, fill })`: segments sized to
   their words, never cut; `fill` stretches them over the row.
+- `chatTerminal(id, mode, onPick(value), { terminalOff })`: the Chat | Terminal switch of the coordinator's
+  pane header and the task view's header. `terminalOff` is the reason Terminal is dim (its tip).
 - `menuRow(id, label, { icon, hint, check, danger, disabled, onClick })`: a popup menu's 32 row:
   16 icon slot, label, dim hint, a check at the right when `check` is true (`false` keeps the slot
   so a choice list lines up).

@@ -19,7 +19,7 @@ import { props, run, theme, home, exec, hc, notify, nextCommand, shared, setShar
 import { panes, terminals, inRender } from "./live.js";
 import { paneOf } from "./own-pane.js";
 import { apSpace, apWatch, apPoll, apChip, apHeartbeatLink, COMPACT_BELOW } from "./autopilot.js";
-import { button as uiButton, segmented, TEXT, RADIUS, toast, plainError } from "./ui.js";
+import { button as uiButton, chatTerminal, TEXT, RADIUS, toast, plainError } from "./ui.js";
 import { on as addonOn } from "./addons.js";
 // "End Claude Code?" and its buttons: core/menus.js (the web app's header asks in the same words).
 import { endAgent } from "./core/menus.js";
@@ -197,10 +197,9 @@ export default class Pane extends View {
     run("pane.close", { pane: chat });
   }
 
-  // Chat | Terminal: the shared switch (ui.js segmented), as the task view's header has it.
+  // Chat | Terminal: the shared switch (ui.js chatTerminal), as the task view's header has it.
   switcher(t, id, chatMode, onChat, onTerminal) {
-    return segmented(id, [["chat", "Chat"], ["terminal", "Terminal"]], chatMode ? "chat" : "terminal",
-      (v, _e, cx) => (v === "chat" ? onChat(cx) : onTerminal(cx)));
+    return chatTerminal(id, chatMode ? "chat" : "terminal", (v, _e, cx) => (v === "chat" ? onChat(cx) : onTerminal(cx)));
   }
 
   // One copy of Herdr's live lists for the whole render (live.js): past ~50 ms Herdr stops it.

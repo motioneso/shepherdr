@@ -1,8 +1,8 @@
 // A task's chat inside the Tasks panel (the person's decision: drill in, never a side chat).
 // The layout's "tasks" stack holds the list ("tasks-list", mod tasks) and this view
 // ("tasks-thread", a column): a header ("tasks-thread-head", mod chat with props { panel: true,
-// head: true }: ‹ Tasks back to the list, the task, its worker's status, Accept and the main
-// chat's Chat / Terminal switch) over a stack ("tasks-thread-body") of the worker's chat
+// head: true }: ‹ Tasks back to the list, the task, its worker's status, Accept, and on the Chat
+// tab the same Chat / Terminal switch a coordinator's header has, top right) over a stack ("tasks-thread-body") of the worker's chat
 // ("tasks-thread-chat", mod chat with props { panel: true }: a nested Chat made again for each
 // worker) and its raw terminal ("tasks-thread-term", a layout terminal block). A task worker has
 // no pane or tab, and none is made: the terminal block shows it where it runs.
@@ -13,7 +13,9 @@
 // A Ready task (its worker said ready) gets Accept in the header, as its row in the list does:
 // the person's one action on tasks (herdr-task accept: merges first when there's something to
 // merge, else done). The task's record is read from its list file (its herdr.task label).
-// Beside the chat and terminal the body stack holds the task's Files, Changes (against its base)
+// The tabs are Description, Chat, Files, Changes, Pull request and Browser. Terminal is Chat's second
+// mode, remembered per worker in shared "tasks.thread.mode" ({ terminal: "terminal" }). Beside the
+// chat and terminal the body stack holds the task's Files, Changes (against its base)
 // and Pull request (mods task-files, task-changes, task-pr), and its Browser (mods/task-browser: a
 // live viewer in a terminal block of its own), picked in the header's second row, as Shepherdr's
 // task side panel. All are one switcher (only one shows at a time), the main chat's header switch
@@ -26,7 +28,8 @@ import { shared, setShared, run, theme, exec, appHome, home, readTextFile, write
 import { terminals, agents } from "./live.js";
 import { taskDot, ownProgress, estimated } from "./dot.js";
 import { busyAgain } from "./core/tasks.js";
-import { button, segmented, TEXT, RADIUS, toast, plainError } from "./ui.js";
+import { button, segmented, chatTerminal, TEXT, RADIUS, toast, plainError } from "./ui.js";
+import { taskTabs, modeOf, withMode, restoreTerminal } from "./core/task-view.js";
 import { on as addonOn } from "./addons.js";
 
 // The task header's shared left edge, and task ids in the Tasks list's monospace (mods/tasks).
@@ -214,6 +217,7 @@ export class PanelHost {
   // the keyboard goes to it (typing reaches the worker, as in the main chat's Terminal).
   toTerminal(addr, cx) {
     if (this.busy) return;
+    this.remember(addr, "terminal");
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -227,6 +231,21 @@ export class PanelHost {
       this.busy = false;
       cx.notify();
     });
+  }
+
+  // The worker's Chat / Terminal choice, kept in shared "tasks.thread.mode" (core/task-view.js).
+  remember(addr, mode) {
+    const alive = terminals().filter((k) => k.state === "live").map((k) => k.address);
+    const next = withMode(shared("tasks.thread.mode"), addr, mode, alive);
+    if (JSON.stringify(next) !== JSON.stringify(shared("tasks.thread.mode") ?? {})) setShared("tasks.thread.mode", next);
+  }
+
+  // Shows the worker's terminal again when that was its last mode (core/task-view.js restoreTerminal()).
+  restore(addr, cx) {
+    if (wantId(shared("tasks.thread")) !== addr) return;
+    const live = terminals().find((x) => x.address === addr)?.state === "live";
+    const shown = find(layout(), BODY)?.active === CHAT ? "chat" : "other";
+    if (restoreTerminal({ modes: shared("tasks.thread.mode"), terminal: addr, live, shown })) this.toTerminal(addr, cx);
   }
 
   // Pin / Unpin the task: a view choice in shared "tasks.pinned", keyed as the Tasks list keys it
@@ -249,8 +268,8 @@ export class PanelHost {
       .child(svg("mods/workspace-chrome/pin.svg").size(14).flex_none());
   }
 
-  // Chat | Terminal | Files | Changes | Pull request | Browser: the main chat's header switch
-  // (ui.js segmented, as mods/pane-chat). segs: { key, label, on, dead (can't open now), tip, fn }.
+  // Description | Chat | Files | Changes | Pull request | Browser: one switcher (ui.js segmented).
+  // segs: { key, label, on, dead (can't open now), tip, fn }.
   switcher(t, segs) {
     return segmented("thread-mode", segs.map((x) => [x.key, x.label, { disabled: x.dead, tip: x.tip }]),
       segs.find((x) => x.on)?.key ?? null, (v, _e, cx) => segs.find((x) => x.key === v)?.fn(cx));
@@ -315,6 +334,9 @@ export class PanelHost {
       this.rec = null;
       if (shared("tasks.thread.where") !== null) setShared("tasks.thread.where", null);
       cx.timer.after(0, (cx) => cx.spawn(async (cx) => this.loadTask(want?.terminal, cx)));
+      // A task whose worker was last left on its terminal opens there (once the body has settled on Chat).
+      const open = want?.terminal;
+      if (open) cx.timer.after(250, (cx) => this.restore(open, cx));
     }
     // The task's record, again every 3 s while a worker shows (12 s on another machine).
     if (!this.polling) {
@@ -341,29 +363,35 @@ export class PanelHost {
       this.termReqAt = rq.at;
       cx.timer.after(0, (cx) => this.toTerminal(addr, cx));
     }
-    // The second row, one switcher: Chat, Terminal (dim when the worker has ended), then the task's own views.
+    // The second row, one switcher: Description, Chat, Files, Changes, Pull request, Browser. Chat | Terminal is in the top row.
     const shownNow = this.busy ? TERM : find(layout(), BODY)?.active ?? CHAT;
     const pick = (child) => () => run("layout.select", { stack: BODY, child });
     const hasPr = Boolean(this.rec?.pr) || (addr && shared("tasks.thread.pr")?.terminal === addr);
     // Pull request only once the task has one; shown while it lost it, back to its chat.
     if (shownNow === PR && !hasPr && this.rec) cx.timer.after(0, () => showWorkerChat());
-    const segs = [
-      // Description only when the layout has its block (the task-description mod's layouts do).
-      ...(find(layout(), DESC) ? [{ key: "desc", label: "Description", on: shownNow === DESC, fn: pick(DESC) }] : []),
-      { key: "chat", label: "Chat", on: shownNow === CHAT, fn: () => showWorkerChat() },
-      { key: "term", label: "Terminal", on: shownNow === TERM, dead: !live, tip: live ? null : "Not running", fn: (cx) => this.toTerminal(addr, cx) },
-      { key: "files", label: "Files", on: shownNow === FILES, fn: pick(FILES) },
-      { key: "changes", label: "Changes", on: shownNow === CHANGES, fn: pick(CHANGES) },
-      ...(hasPr ? [{ key: "pr", label: "Pull request", on: shownNow === PR, fn: pick(PR) }] : []),
-      // The task's own browser, watched live (mods/task-browser), when the layout has it.
-      ...(find(layout(), BROWSER) && addonOn("browser") ? [{ key: "browser", label: "Browser", on: shownNow === BROWSER, fn: pick(BROWSER) }] : []),
-    ];
+    const defs = {
+      desc: { label: "Description", on: shownNow === DESC, fn: pick(DESC) },
+      // Chat stays lit while its terminal mode shows; a click goes back to the mode it was left in.
+      chat: { label: "Chat", on: shownNow === CHAT || shownNow === TERM, fn: (cx) => {
+        if (shownNow === TERM) return;
+        showWorkerChat();
+        if (live && modeOf(shared("tasks.thread.mode"), addr) === "terminal") this.toTerminal(addr, cx);
+      } },
+      files: { label: "Files", on: shownNow === FILES, fn: pick(FILES) },
+      changes: { label: "Changes", on: shownNow === CHANGES, fn: pick(CHANGES) },
+      pr: { label: "Pull request", on: shownNow === PR, fn: pick(PR) },
+      browser: { label: "Browser", on: shownNow === BROWSER, fn: pick(BROWSER) },
+    };
+    // Description when the layout has its block, Pull request once the task has one, Browser (mods/task-browser)
+    // when the layout has it and its add-on is on.
+    const segs = taskTabs({ desc: Boolean(find(layout(), DESC)), pr: hasPr, browser: Boolean(find(layout(), BROWSER) && addonOn("browser")) })
+      .map((key) => ({ key, ...defs[key] }));
     // Three rows on one left edge (EDGE): a slim bar (‹ Tasks; base, Pin, Accept), the task (its
     // dot, id and title, and under them what its agent is doing), then the switcher.
     // Their height is the "tasks-thread-head" block's size in layouts/shepherdr.json (127): keep them in step.
     return v_flex().id("thread-head-rows").size_full().pt(8).pb(12).gap(12).bg(t.background).border_b(1).border_color(t.border)
       .child(v_flex().flex_none().gap(8)
-        .child(this.barRow(t, st, addr))
+        .child(this.barRow(t, st, addr, { mode: shownNow === TERM ? "terminal" : "chat", show: addr && (shownNow === CHAT || shownNow === TERM), live }))
         .child(this.taskBlock(t, { want, st, addr })))
       .child(h_flex().id("thread-views").flex_none().px(EDGE).overflow_x_scroll()
         .child(this.switcher(t, segs)));
@@ -371,7 +399,7 @@ export class PanelHost {
 
   // The slim bar: ‹ Tasks back to the list on the left (its chevron on the shared edge, its hover
   // reaching past it), and on the right the task's base, Pin and Accept.
-  barRow(t, st, addr) {
+  barRow(t, st, addr, sw) {
     return h_flex().id("thread-bar").h(24).flex_none().pl(EDGE - 6).pr(EDGE).gap(4).items_center()
       .child(h_flex().id("thread-back").h(24).pl(2).pr(8).gap(2).flex_none().items_center().rounded(RADIUS.control).cursor_pointer()
         .text_size(TEXT.label).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -386,7 +414,13 @@ export class PanelHost {
       .when(Boolean(this.rec && !(this.rec.archived && this.rec.state === "done")), (el) => el.child(this.pinButton(t)))
       // Accept: the header's one primary button (merges first when there's something to merge).
       .when(this.acceptable(st, addr), (el) => el.child(button("thread-accept", this.accepting ? "Accepting…" : "Accept",
-        { kind: "primary", disabled: this.accepting, onClick: (_e, cx) => this.accept(cx) })));
+        { kind: "primary", disabled: this.accepting, onClick: (_e, cx) => this.accept(cx) })))
+      // Chat | Terminal, last so it never moves: the coordinator header's switch (ui.js chatTerminal), on the Chat tab only.
+      .when(Boolean(sw?.show), (el) => el.child(chatTerminal("thread-mode-ct", sw.mode, (v, _e, cx) => {
+        if (v === "terminal") return this.toTerminal(addr, cx);
+        this.remember(addr, "chat");
+        showWorkerChat();
+      }, { terminalOff: sw.live ? null : "Not running" })));
   }
 
   // The task: its status dot (as its Tasks row, Needs you with its halo) beside the title line,

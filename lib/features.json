@@ -383,7 +383,7 @@
         ]
       },
       "forms": {
-        "herdr": "Header (Pin, Accept, status); Chat, Terminal, Files, Changes, Pull request, Browser",
+        "herdr": "Header (Pin, Accept, status); Chat (with a Chat | Terminal switch top right), Files, Changes, Pull request, Browser",
         "desktop": "Side panel with those tabs",
         "tablet": "Slides over the list, with Back",
         "phone": "Own screen; tabs in a scrolling switcher"
