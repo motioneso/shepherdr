@@ -455,6 +455,15 @@ class Autopilot(unittest.TestCase):
         v = self.cmd("on", space="sp1")
         self.assertEqual((v["on"], v["idle_wakes"], v["stopped"]), (True, None, None))
 
+    def test_turning_it_on_right_after_it_stopped_itself_is_fresh(self):
+        self.cmd("on", space="sp1")
+        with self.ap.state() as d:
+            a = d["spaces"]["sp1"]
+            for i in (1, 2, 3):
+                self.wake(a, True, i * 10_000)
+        v = self.cmd("on", space="sp1")
+        self.assertEqual((v["on"], v["idle_wakes"], v["stopped"]), (True, None, None))
+
     def test_idle_limit_is_a_setting(self):
         self.cmd("on", space="sp1")
         self.cmd("set", everywhere=True, idle_limit=2)

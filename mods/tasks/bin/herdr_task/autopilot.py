@@ -298,7 +298,7 @@ def message(space, a, reasons):
             "on them), evaluate what the evidence shows, then save progress and your next step with "
             "herdr-task progress \"...\". When the heartbeat's stopping goal is met and proven: "
             "herdr-task complete \"evidence\" (this turns Autopilot off). Nothing useful to do: herdr-task progress --idle \"nothing to do\" "
-            "(marks the wake empty; three empty wakes in a row turn Autopilot off), and stop.\n\n"
+            "(marks the wake empty; enough empty wakes in a row turn Autopilot off), and stop.\n\n"
             f"Heartbeat ({path.replace(HOME, '~', 1)}):\n{beat or '(not written yet: tell the person Autopilot has no heartbeat yet, and do nothing else)'}\n\n"
             f"{prog}")
     body = body.replace("</herdr-autopilot", "</ herdr-autopilot")
@@ -389,6 +389,7 @@ def settle(a, limit=IDLE_LIMIT, space=None):
         text = f"Nothing to do on {n} wakes in a row: Autopilot turned itself off."
         a.update(on=False, next_run=None, stopped={"text": text, "at": now()})
         a.pop("pending", None)
+        (a.get("applied") or {})["on"] = False  # so turning it on again counts as a fresh start in sync()
         a["wakes"][-1]["outcome"] = outcome + "; Autopilot turned itself off"
         a["last_wake"] = a["wakes"][-1]
         return alert_stopped(a, space, n)
