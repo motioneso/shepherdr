@@ -387,6 +387,100 @@ class Autopilot(unittest.TestCase):
         v = json.loads(out.getvalue())
         self.assertEqual((v["on"], v["completed"]["text"]), (False, "All docs merged."))
 
+    def wake(self, a, idle, clock, limit=3):
+        """One wake in a space's record: delivered, answered with progress (marked idle or not), turn ended.
+        Returns settle()'s alert (None unless it turned Autopilot off)."""
+        from unittest import mock
+        a["inflight"] = {"at": clock, "reason": "schedule", "to": "assistant", "turn": 1}
+        a["last_wake"] = {"at": clock, "reason": "schedule", "outcome": "Delivered"}
+        a["wakes"] = (a.get("wakes") or []) + [a["last_wake"]]
+        a["progress"] = {"text": "nothing to do" if idle else "started HAT-4", "at": clock + 1, **({"idle": True} if idle else {})}
+        sent = []
+        ended = {"state": "live", "turn": 2, "status": "idle"}
+        with mock.patch.object(self.ap, "hc_json", return_value=ended), \
+                mock.patch.object(self.ap, "agent_running", return_value=True), \
+                mock.patch.object(self.ap, "run", side_effect=lambda argv: sent.append(argv) or mock.Mock(returncode=0)):
+            alert = self.ap.settle(a, limit, "sp1")
+        return alert, sent
+
+    def test_three_empty_wakes_turn_it_off_once(self):
+        a = {"on": True, "name": "tt-repo"}
+        for i in (1, 2):
+            alert, sent = self.wake(a, True, i * 10_000)
+            self.assertEqual((alert, sent, a["idle_wakes"], a["on"]), (None, [], i, True))
+        alert, sent = self.wake(a, True, 30_000)
+        self.assertEqual((a["on"], a["idle_wakes"], len(sent)), (False, 3, 1))
+        self.assertEqual(alert["title"], "Autopilot stopped in tt-repo")
+        self.assertEqual(alert["body"], "Autopilot woke tt-repo 3 times in a row and found nothing to do, so it "
+                         "turned itself off to save usage. Switch it back on in the space's header when there is work.")
+        self.assertIn("turned itself off", a["wakes"][-1]["outcome"])
+        self.assertIn("Nothing to do on 3 wakes", a["stopped"]["text"])
+
+    def test_real_work_resets_the_empty_count(self):
+        a = {"on": True, "name": "tt-repo"}
+        self.wake(a, True, 10_000)
+        self.wake(a, True, 20_000)
+        self.wake(a, False, 30_000)
+        self.assertEqual(a["idle_wakes"], 0)
+        for i in (4, 5):
+            self.assertIsNone(self.wake(a, True, i * 10_000)[0])
+        self.assertTrue(a["on"])
+        self.assertIsNotNone(self.wake(a, True, 60_000)[0])
+        self.assertFalse(a["on"])
+
+    def test_a_wake_with_no_progress_is_not_empty(self):
+        a = {"on": True, "idle_wakes": 2, "progress": {"text": "old", "at": 1, "idle": True}}
+        a["inflight"] = {"at": 5_000, "reason": "schedule", "to": "assistant", "turn": 1}
+        with self.mock_hc():
+            self.assertIsNone(self.ap.settle(a, 3, "sp1"))
+        self.assertEqual((a["idle_wakes"], a["on"]), (0, True))
+
+    def mock_hc(self):
+        from unittest import mock
+        stack = __import__("contextlib").ExitStack()
+        stack.enter_context(mock.patch.object(self.ap, "hc_json", return_value={"state": "live", "turn": 2, "status": "idle"}))
+        stack.enter_context(mock.patch.object(self.ap, "agent_running", return_value=True))
+        return stack
+
+    def test_turning_it_back_on_starts_a_fresh_count(self):
+        self.cmd("on", space="sp1")
+        with self.ap.state() as d:
+            a = d["spaces"]["sp1"]
+            for i in (1, 2, 3):
+                self.wake(a, True, i * 10_000)
+            self.assertFalse(a["on"])
+            self.ap.sync(d)
+        v = self.cmd("show", space="sp1")
+        self.assertEqual((v["on"], v["idle_wakes"]), (False, 3))
+        v = self.cmd("on", space="sp1")
+        self.assertEqual((v["on"], v["idle_wakes"], v["stopped"]), (True, None, None))
+
+    def test_idle_limit_is_a_setting(self):
+        self.cmd("on", space="sp1")
+        self.cmd("set", everywhere=True, idle_limit=2)
+        with self.ap.state(write=False) as d:
+            self.assertEqual(self.ap.idle_limit(d), 2)
+        with self.ap.state() as d:
+            a = d["spaces"]["sp1"]
+            self.wake(a, True, 10_000, 2)
+            self.assertIsNotNone(self.wake(a, True, 20_000, 2)[0])
+        with self.ap.state(write=False) as d:
+            self.ap.everywhere_default()
+            d["everywhere"].pop("idle_limit")
+            self.assertEqual(self.ap.idle_limit(d), 3)
+
+    def test_progress_idle_is_saved_marked(self):
+        import argparse
+        self.cmd("on", space="sp1")
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.ap.cmd_progress(argparse.Namespace(space="sp1", text="nothing to do", idle=True, json=True))
+        self.assertTrue(json.loads(out.getvalue())["progress"]["idle"])
+        with self.redirect(out):
+            self.ap.cmd_progress(argparse.Namespace(space="sp1", text="started HAT-4", idle=False, json=True))
+        with self.ap.state(write=False) as d:
+            self.assertNotIn("idle", d["spaces"]["sp1"]["progress"])
+
     def test_list_names_a_space_as_the_screens_do(self):
         self.cmd("on", space="sp1")
         args = __import__("argparse").Namespace(autopilot="list", json=False)

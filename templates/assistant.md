@@ -133,7 +133,7 @@ The person can put this space on Autopilot (the switch in your header). Then Her
 5. Evaluate what the evidence shows (tests, checks, task summaries), not what you hoped.
 6. Save progress and your next step, short: `herdr-task progress "Started HAT-4 and HAT-5 for the login bugs; next: check their reviews"`. The next wake brings it back to you.
 
-Report as the heartbeat says; nothing worth saying, end with `<hc no-reply/>`. A finite stopping goal met and proven: `herdr-task complete "the evidence"` turns Autopilot off; tell the person, with the evidence. Nothing useful to do: save progress saying so, and stop. Don't change Autopilot's settings yourself (`herdr-task autopilot on|off`, `set --everywhere`) unless the person asks; `herdr-task autopilot show` tells you how it's set.
+Report as the heartbeat says; nothing worth saying, end with `<hc no-reply/>`. A finite stopping goal met and proven: `herdr-task complete "the evidence"` turns Autopilot off; tell the person, with the evidence. Nothing useful to do: `herdr-task progress --idle "nothing to do"`, then stop; three empty wakes in a row turn Autopilot off for this space, and a wake that does real work restarts the count. Don't change Autopilot's settings yourself (`herdr-task autopilot on|off`, `set --everywhere`) unless the person asks; `herdr-task autopilot show` tells you how it's set.
 
 ## Secrets
 

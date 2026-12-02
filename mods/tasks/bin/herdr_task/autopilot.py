@@ -30,7 +30,10 @@ from .automations import EVENTS, events_in, HOW, next_run, parse_every, parse_on
 #      "pending" ({reasons, at}: a wake waiting for its Coordinator to be idle),
 #      "inflight" ({at, reason, to, turn}: a wake delivered, its turn not ended yet),
 #      "last_wake" ({at, reason, outcome}), "wakes" (the last 10 of those),
-#      "progress" ({text, at}), "completed" ({text, at}), "seen" (events_in's record per folder)}}}
+#      "progress" ({text, at, idle: saved with --idle}), "completed" ({text, at}),
+#      "idle_wakes" (wakes in a row that ended with an --idle progress), "stopped" ({text, at}: turned
+#      itself off after idle_limit empty wakes), "seen" (events_in's record per folder)}}}
+# Everywhere's "idle_limit" (default IDLE_LIMIT) is how many empty wakes in a row turn a space off.
 # One setting for every space, as Tasks is: every space works from Everywhere's schedule, events
 # and heartbeat; a space has only its own on/off (resolve(); the same rule as core/autopilot.js
 # pilotFor, tested on core/autopilot.cases.json). A schedule or events a space held of its own
@@ -41,6 +44,7 @@ from .automations import EVENTS, events_in, HOW, next_run, parse_every, parse_on
 STATE = os.path.join(STORE, ".autopilot.json")
 HEARTBEATS = os.environ.get("HERDR_AUTOPILOT_HOME") or os.path.join(HOME, ".config", "herdr-core", "autopilot")
 DEFAULT_EVERY = "every 60 minutes"
+IDLE_LIMIT = 3                   # empty wakes in a row after which a space's Autopilot turns off
 PENDING_MAX_MS = 6 * 3600000     # a wake that found no Coordinator this long: missed
 TURN_MAX_MS = 3 * 3600000        # a wake's turn not seen ending this long: closed anyway
 HEARTBEAT_MAX = 8000             # characters of the heartbeat in a wake (the rest: read the file)
@@ -210,6 +214,8 @@ def sync(d):
             continue
         if sig["on"] and not was.get("on"):
             a.pop("completed", None)
+            a.pop("stopped", None)
+            a.pop("idle_wakes", None)
             a.pop("seen", None)
             a["next_run"] = next_run(eff["every"], now())
         elif not sig["on"] and was.get("on"):
@@ -227,7 +233,7 @@ def view(d, space, a):
     heartbeat, and the rest of its record."""
     a = a or {}
     eff = resolve(d, a)
-    v = {k: a.get(k) for k in ("name", "folder", "next_run", "pending", "inflight", "last_wake", "wakes", "progress", "completed")}
+    v = {k: a.get(k) for k in ("name", "folder", "next_run", "pending", "inflight", "last_wake", "wakes", "progress", "completed", "stopped", "idle_wakes")}
     v.update(space=space, on=eff["on"], every=(eff["every"] or {}).get("text"), events=eff["events"],
              heartbeat=heartbeat_path(), trigger=trigger_of(eff), heartbeat_blank=heartbeat_blank(heartbeat_read(heartbeat_path())))
     return v
@@ -291,8 +297,8 @@ def message(space, a, reasons):
             "unless the heartbeat says otherwise; a task with \"on_hold\" set, status hold, is the person's: never start, nudge or report on it), choose the most useful work the heartbeat permits, act (start tasks, follow up "
             "on them), evaluate what the evidence shows, then save progress and your next step with "
             "herdr-task progress \"...\". When the heartbeat's stopping goal is met and proven: "
-            "herdr-task complete \"evidence\" (this turns Autopilot off). Nothing useful to do: save progress saying so, "
-            "and stop.\n\n"
+            "herdr-task complete \"evidence\" (this turns Autopilot off). Nothing useful to do: herdr-task progress --idle \"nothing to do\" "
+            "(marks the wake empty; three empty wakes in a row turn Autopilot off), and stop.\n\n"
             f"Heartbeat ({path.replace(HOME, '~', 1)}):\n{beat or '(not written yet: tell the person Autopilot has no heartbeat yet, and do nothing else)'}\n\n"
             f"{prog}")
     body = body.replace("</herdr-autopilot", "</ herdr-autopilot")
@@ -333,8 +339,30 @@ def deliver(space, a):
     return "delivered"
 
 
-def settle(a):
-    """A delivered wake's turn ended: its outcome."""
+def idle_limit(d):
+    try:
+        return max(1, int((d.get("everywhere") or {}).get("idle_limit") or IDLE_LIMIT))
+    except (TypeError, ValueError):
+        return IDLE_LIMIT
+
+
+def alert_stopped(a, space, n):
+    """Tells the person once, through the scheduler's alert, that this space's Autopilot stopped."""
+    from .scheduler import SCHEDULER
+    import secrets
+    name = shown_name({"name": a.get("name"), "folder": a.get("folder")})
+    alert = {"id": secrets.token_hex(4), "at": now(), "title": f"Autopilot stopped in {name}",
+             "body": f"Autopilot woke {name} {n} times in a row and found nothing to do, so it turned itself off "
+                     "to save usage. Switch it back on in the space's header when there is work.",
+             "about": True, "task": name}
+    run(["hc", "label", SCHEDULER, "herdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))])
+    return alert
+
+
+def settle(a, limit=IDLE_LIMIT, space=None):
+    """A delivered wake's turn ended: its outcome. A wake whose saved progress is marked idle counts as
+    empty; `limit` empty wakes in a row turn the space's Autopilot off (returns the alert), any other
+    wake resets the count."""
     f = a.get("inflight")
     if not f:
         return
@@ -345,8 +373,10 @@ def settle(a):
         return
     a.pop("inflight")
     saved = (a.get("progress") or {}).get("at", 0) >= f["at"]
+    empty = saved and bool(a["progress"].get("idle"))
+    a["idle_wakes"] = (a.get("idle_wakes") or 0) + 1 if empty else 0
     outcome = ("Coordinator stopped" if gone else "Turn ended" if ended else "No turn end seen") + \
-              (", progress saved" if saved else ", no progress saved")
+              (", nothing to do" if empty else ", progress saved" if saved else ", no progress saved")
     w = a.get("last_wake")
     if w and w.get("at") and w["at"] >= f["at"] - 1000 and w["outcome"] == "Delivered":
         w["outcome"] = outcome
@@ -354,6 +384,14 @@ def settle(a):
             a["wakes"][-1] = w
     else:
         log_wake(a, f["reason"], outcome, f["at"])
+    if a["idle_wakes"] >= limit:
+        n = a["idle_wakes"]
+        text = f"Nothing to do on {n} wakes in a row: Autopilot turned itself off."
+        a.update(on=False, next_run=None, stopped={"text": text, "at": now()})
+        a.pop("pending", None)
+        a["wakes"][-1]["outcome"] = outcome + "; Autopilot turned itself off"
+        a["last_wake"] = a["wakes"][-1]
+        return alert_stopped(a, space, n)
 
 
 def events_for(space, a, events):
@@ -390,7 +428,8 @@ def autopilot_pass(report):
             eff = resolve(d, a)
             if not eff["on"]:
                 continue
-            settle(a)
+            if settle(a, idle_limit(d), space):
+                continue  # turned itself off; sync() clears the rest on the next pass
             if eff["every"] and a.get("next_run") and now() >= a["next_run"]:
                 a["next_run"] = next_run(eff["every"], now())
                 queue(a, "schedule")
@@ -449,6 +488,10 @@ def cmd_autopilot(args):
             sync(d)
             msg = "Autopilot is off."
         elif sub == "set":
+            if getattr(args, "idle_limit", None) is not None:
+                if args.idle_limit < 1:
+                    raise Fail("The idle limit is at least 1.")
+                e["idle_limit"] = args.idle_limit
             if args.every is not None:
                 x = args.every.strip()
                 e["every"] = parse_every(x) if x and x.lower() not in ("off", "none", "never") else None
@@ -477,7 +520,8 @@ def cmd_autopilot(args):
 
 
 def cmd_progress(args):
-    """The Coordinator saves where Autopilot is and its next step; the next wake brings it back."""
+    """The Coordinator saves where Autopilot is and its next step; the next wake brings it back. --idle
+    marks the wake empty (nothing to do): enough empty wakes in a row turn Autopilot off."""
     space = my_space(args)
     text = " ".join(args.text.split()) if "\n" not in args.text else args.text.strip()
     if not text:
@@ -489,6 +533,8 @@ def cmd_progress(args):
         if a is None:
             raise Fail("This space has no Autopilot.")
         a["progress"] = {"text": text[:4000], "at": now()}
+        if getattr(args, "idle", False):
+            a["progress"]["idle"] = True
         v = view(d, space, a)
     say(args, v, "Progress saved." + ("" if v["on"] else " (Autopilot is off here.)"))
 
