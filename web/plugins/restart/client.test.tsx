@@ -56,6 +56,7 @@ beforeAll(async () => {
     requests.push({ verb, machine })
     if (verb === 'status') { await beforeStatus?.(); return statusError ? Response.json({ error: statusError }, { status: 400 }) : Response.json(run) }
     if (verb === 'start') { beforeStart?.(); run = { id: `started-${sequence}`, phase: 'winding-down' }; return Response.json({ ok: true }) }
+    if (verb === 'shutdown') { run = { id: `off-${sequence}`, phase: 'winding-down', power_off: true, stopped: 0, total: 1, agents: { t1: { address: 't1', where: 'Project / Agent', status: 'writing' } } }; return Response.json({ ok: true }) }
     if (verb === 'force' || verb === 'retry') return Response.json({ ok: true })
     if (verb === 'counts') return Response.json({ agents: 1, spaces: 1 })
     if (verb === 'cancel') { run = {}; return Response.json({ ok: true }) }
@@ -178,9 +179,9 @@ test('the sidebar foot button reopens the waiting sheet during a dismissed run',
   await mount()
   await act(async () => browser.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Escape' })))
   expect(dialog()).toBeNull()
-  await clickButton('Restart the box')
+  await clickButton('Restart or shut down the box')
   expect(dialog()?.textContent).toContain('Winding down (0 of 1 stopped)')
-  expect(dialog()?.textContent).not.toContain('Start wind-down')
+  expect(dialog()?.textContent).not.toContain('Not now')
   expect(verbs).not.toContain('cancel')
 })
 
@@ -213,9 +214,44 @@ test('a different run opens after the previous run was dismissed', async () => {
 test('the sidebar foot button asks for confirmation when no run exists', async () => {
   run = {}
   await mount()
-  await clickButton('Restart the box')
-  expect(dialog()?.textContent).toContain('Start wind-down')
+  await clickButton('Restart or shut down the box')
+  expect(dialog()?.textContent).toContain('Restart')
   expect(verbs).not.toContain('start')
+})
+
+test('confirm offers Restart and Shut down; Shut down needs its own confirmation before anything starts', async () => {
+  run = {}
+  await mount()
+  await clickButton('Restart or shut down the box')
+  const names = [...browser.document.querySelectorAll('button')].map((b) => b.textContent)
+  expect(names).toContain('Restart')
+  expect(names).toContain('Shut down')
+  await clickButton('Shut down')
+  expect(dialog()?.textContent).toContain('Shut down the box?')
+  expect(dialog()?.textContent).toContain('turns itself OFF')
+  expect(verbs).not.toContain('start')
+  expect(verbs).not.toContain('shutdown')
+  await clickButton('Go back')
+  expect(dialog()?.textContent).toContain('Restart or shut down the box?')
+  await clickButton('Shut down')
+  await clickButton('Shut down')
+  expect(verbs).toContain('shutdown')
+  expect(verbs).not.toContain('start')
+  expect(dialog()?.textContent).toContain('Winding down')
+  expect(dialog()?.textContent).toContain('Shut down now anyway')
+})
+
+test('a shut down run that did not happen says so in shut down words', async () => {
+  run = { ...run, power_off: true, phase: 'rebooting', reboot_failed: true }
+  await mount()
+  expect(dialog()?.textContent).toContain("Shut down didn't happen")
+  expect(dialog()?.textContent).toContain('The box did not shut down')
+})
+
+test('a restart run keeps the restart words', async () => {
+  await mount()
+  expect(dialog()?.textContent).toContain('Restart now anyway')
+  expect(dialog()?.textContent).not.toContain('Shut down now anyway')
 })
 
 const move = (place: string) => act(async () => setUI({ place }))
@@ -224,10 +260,10 @@ test('remote confirmation names the shown space machine and routes all actions t
   run = {}
   await move('vm-a/project')
   await mount()
-  await clickButton('Restart the box')
-  expect(dialog()?.textContent).toContain('Restart vm-a?')
+  await clickButton('Restart or shut down the box')
+  expect(dialog()?.textContent).toContain('Restart or shut down vm-a?')
   await move('local-space')
-  await clickButton('Start wind-down')
+  await clickButton('Restart')
   expect(dialog()?.textContent).toContain('Winding down')
   await clickButton('Restart now anyway')
   await clickButton('Restart now')
@@ -275,9 +311,9 @@ test('missing restart command refuses plainly and cannot start', async () => {
   statusError = 'vm-a does not have the restart button installed yet'
   await move('vm-a/project')
   await mount()
-  await clickButton('Restart the box')
+  await clickButton('Restart or shut down the box')
   expect(dialog()?.textContent).toContain(statusError)
-  const start = [...browser.document.querySelectorAll('button')].find((b) => b.textContent === 'Start wind-down')!
+  const start = [...browser.document.querySelectorAll('button')].find((b) => b.textContent === 'Restart')!
   expect(start.disabled).toBe(true)
   expect(verbs).not.toContain('start')
 })
@@ -285,8 +321,8 @@ test('missing restart command refuses plainly and cannot start', async () => {
 test('plain space ids confirm on the service machine', async () => {
   run = {}
   await mount()
-  await clickButton('Restart the box')
-  expect(dialog()?.textContent).toContain('Restart the box?')
+  await clickButton('Restart or shut down the box')
+  expect(dialog()?.textContent).toContain('Restart or shut down the box?')
   expect(requests.every((r) => r.machine === null)).toBe(true)
 })
 
@@ -331,8 +367,8 @@ test('a new press on another space chooses that machine after dismissing a run',
   await move('vm-b/other')
   run = {}
   requests = []
-  await clickButton('Restart the box')
-  expect(dialog()?.textContent).toContain('Restart vm-b?')
+  await clickButton('Restart or shut down the box')
+  expect(dialog()?.textContent).toContain('Restart or shut down vm-b?')
   expect(requests.every((r) => r.machine === 'vm-b')).toBe(true)
 })
 
@@ -340,9 +376,9 @@ test('the target is saved before Start is dispatched, even if its reply is lost'
   run = {}
   await move('vm-a/project')
   await mount()
-  await clickButton('Restart the box')
+  await clickButton('Restart or shut down the box')
   let savedAtDispatch: string | null = null
   beforeStart = () => { savedAtDispatch = localStorage.getItem('shepherdr.restart.machine') }
-  await clickButton('Start wind-down')
+  await clickButton('Restart')
   expect(JSON.parse(savedAtDispatch!)).toEqual({ machine: 'vm-a' })
 })

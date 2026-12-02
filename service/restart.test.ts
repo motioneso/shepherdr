@@ -127,3 +127,14 @@ test("the action uses the existing machine.exec path for remote restart work", a
 test("malformed remote status is an unreadable run rather than an ended run", async () => {
   await expect(boxRestart("status", { run: fake("not json").run }, "vm-a")).rejects.toThrow();
 });
+
+test("shutdown runs herdr-task restart start --shutdown", async () => {
+  const f = fake();
+  expect(await boxRestart("shutdown", { run: f.run, dir: empty() })).toEqual({ ok: true });
+  expect(f.calls).toEqual([["herdr-task", "restart", "start", "--shutdown"]]);
+});
+
+test("shutdown on a machine with an older herdr-task is refused plainly", async () => {
+  const f = fake("", 2, "herdr-task: error: unrecognized arguments: --shutdown");
+  await expect(boxRestart("shutdown", { run: f.run, dir: empty() }, "xbmx")).rejects.toThrow("xbmx cannot shut down from here yet");
+});

@@ -6,10 +6,15 @@ import { Dialog } from '@client/rowmenu.tsx'
 import { FootButton, Primary, RestartIcon } from '@client/ui.tsx'
 
 const WORDS = {
-  confirmTitle: 'Restart the box?',
+  confirmTitle: 'Restart or shut down the box?',
+  shutdownNote: 'Shut down does the same, then turns the box off. It stays off until someone switches it on.',
+  restart: 'Restart',
+  shutDown: 'Shut down',
+  goBack: 'Go back',
+  shutdownTitle: 'Shut down the box?',
+  shutdownConfirm: (m: number, k: number) => `This asks all ${m} agents in ${k} ${k === 1 ? 'space' : 'spaces'} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box turns itself OFF and stays off until someone switches it on by hand. Once it is back on, each agent wakes from its notes.`,
   confirm: (m: number, k: number) => `This asks all ${m} agents in ${k} ${k === 1 ? 'space' : 'spaces'} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box restarts by itself, logs back in, and wakes each agent from its notes.`,
   notNow: 'Not now',
-  start: 'Start wind-down',
   waiting: (n: number, m: number) => `Winding down (${n} of ${m} stopped)`,
   running: (runs: string, min: number) => `Waiting on ${runs}, ${min} min so far`,
   writing: 'Writing notes',
@@ -37,14 +42,26 @@ const WORDS = {
 }
 
 interface AgentRec { where?: string; address: string; status: string; runs?: string[]; since_ms?: number; blocked?: boolean }
-interface Run { id?: string; phase?: string; stopped?: number; total?: number; reboot_failed?: boolean; reboot_ms?: number; done_ms?: number; agents?: Record<string, AgentRec> }
-type View = null | 'confirm' | 'wait' | 'force' | 'after'
+interface Run { id?: string; phase?: string; power_off?: boolean; stopped?: number; total?: number; reboot_failed?: boolean; reboot_ms?: number; done_ms?: number; agents?: Record<string, AgentRec> }
+type View = null | 'confirm' | 'shutdown' | 'wait' | 'force' | 'after'
 
 /** the run closed by hand; true means it was closed before its first status read finished */
 let dismissed: string | true | undefined
 const SEEN = 'shepherdr.restart.seen'
 const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const label = (r: AgentRec) => String(r.where ?? r.address).replace(' / ', ' · ')
+/** the words that change when the run ends in a power-off */
+const OFF = {
+  rebooting: 'Shutting the box down',
+  rebootFailed: "Shut down didn't happen",
+  rebootFailedBody: 'The box did not shut down. Try again, or cancel and the agents carry on where they stopped.',
+  force: 'Shut down now anyway',
+  forceTitle: 'Shut down now anyway?',
+  forceGo: 'Shut down now',
+  forceBody: 'These agents have not stopped. Shutting down now ends whatever they are still running.',
+  restartedAt: (t: string, n: number) => `Shut down at ${t}, then switched on again. ${n} ${n === 1 ? 'agent' : 'agents'} woke from their notes.`,
+}
+const words = (run: Run | null): typeof WORDS => (run?.power_off ? { ...WORDS, ...OFF } : WORDS)
 const windText = (r: AgentRec) =>
   r.status === 'running' ? WORDS.running((r.runs ?? []).join(', '), Math.max(0, Math.floor((Date.now() - (r.since_ms ?? Date.now())) / 60000))) : r.status === 'stopped' ? WORDS.stopped : r.status === 'silent' ? WORDS.silent : WORDS.writing
 type Machine = string | null
@@ -64,7 +81,7 @@ const pin = (machine: Machine, remember = false) => {
 const release = () => { target = undefined; localStorage.removeItem(TARGET) }
 const seenKey = (machine: Machine) => `${SEEN}:${machine ?? ''}`
 const runKey = (machine: Machine, id: string) => `${machine ?? ''}/${id}`
-const call = (verb: 'status' | 'last' | 'counts' | 'start' | 'cancel' | 'force' | 'retry', machine: Machine) =>
+const call = (verb: 'status' | 'last' | 'counts' | 'start' | 'shutdown' | 'cancel' | 'force' | 'retry', machine: Machine) =>
   act({ type: 'box-restart', verb, machine }) as Promise<Record<string, unknown>>
 
 // which screen is open: shared by the foot button and the overlay
@@ -96,7 +113,7 @@ function useDo(setNote: (s: string) => void, machine: Machine) {
     setNote('')
     try {
       // Persist before dispatch: the box may reboot before the response reaches this page.
-      if (verb === 'start') pin(machine, true)
+      if (verb === 'start' || verb === 'shutdown') pin(machine, true)
       await call(verb, machine)
       then?.()
     } catch (e) {
@@ -124,9 +141,32 @@ function Confirm({ machine }: { machine: Machine }) {
     return () => { gone = true }
   }, [machine])
   return (
-    <Dialog title={machine ? `Restart ${machine}?` : WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => { release(); show(null) }}
-      buttons={<Primary disabled={!n} onClick={() => run('start', () => show('wait'))}>{WORDS.start}</Primary>}>
+    <Dialog title={machine ? `Restart or shut down ${machine}?` : WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => { release(); show(null) }}
+      buttons={<>
+        <Primary soft disabled={!n} onClick={() => show('shutdown')}>{WORDS.shutDown}</Primary>
+        <Primary disabled={!n} onClick={() => run('start', () => show('wait'))}>{WORDS.restart}</Primary>
+      </>}>
       {n ? WORDS.confirm(n.agents, n.spaces) : ''}
+      {n ? <p className="mt-2">{WORDS.shutdownNote}</p> : null}
+      <Note text={note} />
+    </Dialog>
+  )
+}
+
+/** the second look before a power-off; it starts nothing until its own button is pressed */
+function ConfirmShutdown({ machine }: { machine: Machine }) {
+  const [n, setN] = useState<{ agents: number; spaces: number } | null>(null)
+  const [note, setNote] = useState('')
+  const run = useDo(setNote, machine)
+  useEffect(() => {
+    let gone = false
+    void call('counts', machine).then((c) => { if (!gone) setN(c as never) }).catch((e) => { if (!gone) setNote((e as Error).message) })
+    return () => { gone = true }
+  }, [machine])
+  return (
+    <Dialog title={machine ? `Shut down ${machine}?` : WORDS.shutdownTitle} cancel={WORDS.goBack} safe onCancel={() => show('confirm')}
+      buttons={<Primary disabled={!n} onClick={() => run('shutdown', () => show('wait'))}>{WORDS.shutDown}</Primary>}>
+      {n ? WORDS.shutdownConfirm(n.agents, n.spaces) : ''}
       <Note text={note} />
     </Dialog>
   )
@@ -179,15 +219,16 @@ function Wait({ machine }: { machine: Machine }) {
   const winding = !run || run.phase === 'winding-down'
   const order: Record<string, number> = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 }
   const rows = Object.values(run?.agents ?? {}).filter((r) => winding || r.status === 'held').sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2)).map((r): [string, string, boolean] => [label(r), winding ? windText(r) : WORDS.held, r.status === 'stopped'])
-  const title = failed ? WORDS.rebootFailed : !run ? WORDS.waiting(0, 0) : winding ? WORDS.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? WORDS.rebooting : WORDS.resuming
+  const w = words(run)
+  const title = failed ? w.rebootFailed : !run ? w.waiting(0, 0) : winding ? w.waiting(run.stopped ?? 0, run.total ?? 0) : run.phase === 'rebooting' ? w.rebooting : w.resuming
   const cancel = () => go('cancel', () => { release(); show(null) })
   const close = () => { dismissed = run?.id ? runKey(machine, run.id) : true; show(null) }
   return (
     <Dialog title={title} cancel={failed || winding ? WORDS.cancel : 'Close'} onCancel={failed || winding ? cancel : close} onDismiss={close}
       buttons={failed
         ? <Primary onClick={() => go('retry')}>{WORDS.tryAgain}</Primary>
-        : winding ? <Primary disabled={!run} onClick={() => show('force')}>{WORDS.force}</Primary> : <span />}>
-      {failed ? WORDS.rebootFailedBody : <Rows rows={winding || run?.phase === 'resuming' ? rows : []} />}
+        : winding ? <Primary disabled={!run} onClick={() => show('force')}>{w.force}</Primary> : <span />}>
+      {failed ? w.rebootFailedBody : <Rows rows={winding || run?.phase === 'resuming' ? rows : []} />}
       <Note text={note} />
     </Dialog>
   )
@@ -198,10 +239,11 @@ function Force({ machine }: { machine: Machine }) {
   const [note, setNote] = useState('')
   const go = useDo(setNote, machine)
   const rows = Object.values(run?.agents ?? {}).filter((r) => r.status !== 'stopped').map((r): [string, string, boolean] => [label(r), (r.runs ?? []).join(', ') || WORDS.forceIdle, false])
+  const w = words(run)
   return (
-    <Dialog title={WORDS.forceTitle} cancel={WORDS.forceBack} safe onCancel={() => show('wait')}
-      buttons={<Primary disabled={!run} onClick={() => go('force', () => show('wait'))}>{WORDS.forceGo}</Primary>}>
-      {WORDS.forceBody}
+    <Dialog title={w.forceTitle} cancel={w.forceBack} safe onCancel={() => show('wait')}
+      buttons={<Primary disabled={!run} onClick={() => go('force', () => show('wait'))}>{w.forceGo}</Primary>}>
+      {w.forceBody}
       <Rows rows={rows} />
       <Note text={note} />
     </Dialog>
@@ -224,13 +266,13 @@ function After({ machine }: { machine: Machine }) {
   const text = (r: AgentRec) => (r.status === 'back' ? (r.blocked ? WORDS.blocked : WORDS.back) : r.status === 'failed' ? WORDS.failed : r.status === 'held' ? WORDS.held : WORDS.done)
   return (
     <Dialog title={run?.done_ms ? WORDS.backAt(clock(run.done_ms)) : ''} cancel={WORDS.done} safe onCancel={() => { release(); show(null) }} buttons={<span />}>
-      {run?.reboot_ms ? WORDS.restartedAt(clock(run.reboot_ms), back) : ''}
+      {run?.reboot_ms ? words(run).restartedAt(clock(run.reboot_ms), back) : ''}
       <Rows rows={recs.map((r): [string, string, boolean] => [label(r), text(r), false])} />
     </Dialog>
   )
 }
 
-const SCREENS = { confirm: Confirm, wait: Wait, force: Force, after: After }
+const SCREENS = { confirm: Confirm, shutdown: ConfirmShutdown, wait: Wait, force: Force, after: After }
 
 function Screens() {
   const v = useView()
@@ -262,12 +304,12 @@ function Screens() {
 
 function RestartButton() {
   return (
-    <FootButton aria-label="Restart the box" onClick={() => {
+    <FootButton aria-label="Restart or shut down the box" onClick={() => {
       pin(machineOf(getState().ui.place))
       show('confirm')
     }}>
       <RestartIcon className="size-4 shrink-0 text-fg3 coarse:text-fg2 phone:size-5 phone:text-fg2" />
-      <span className="sr-only">Restart the box</span>
+      <span className="sr-only">Restart or shut down the box</span>
     </FootButton>
   )
 }

@@ -7,7 +7,7 @@ import { join } from "node:path";
 type Out = { code: number; stdout: string; stderr: string };
 export type RestartIO = { run: (cmd: string[], on?: string | null) => Promise<Out>; dir?: string };
 
-const VERBS = new Set(["status", "start", "cancel", "force", "retry", "last", "counts"]);
+const VERBS = new Set(["status", "start", "shutdown", "cancel", "force", "retry", "last", "counts"]);
 export const RESTART_DIR = join(homedir(), ".herdr", "restart");
 
 export async function boxRestart(verb: unknown, io: RestartIO, machine: unknown = null): Promise<Record<string, unknown>> {
@@ -22,10 +22,13 @@ export async function boxRestart(verb: unknown, io: RestartIO, machine: unknown 
     return JSON.parse(r.stdout || "{}");
   }
   if (verb === "counts") return counts(io, on);
-  const r = await io.run(["herdr-task", "restart", verb, ...(verb === "status" ? ["--json"] : [])], on);
+  // Shut down is its own verb, so a service without it refuses instead of running a plain restart.
+  const args = verb === "shutdown" ? ["start", "--shutdown"] : [verb, ...(verb === "status" ? ["--json"] : [])];
+  const r = await io.run(["herdr-task", "restart", ...args], on);
   if (r.code !== 0) {
     const message = r.stderr.trim().replace(/^herdr-task: /, "") || r.stdout.trim();
     if (message.includes("invalid choice: 'restart'")) throw new Error(`${on || "This machine"} does not have the restart button installed yet`);
+    if (message.includes("unrecognized arguments: --shutdown")) throw new Error(`${on || "This machine"} cannot shut down from here yet`);
     throw new Error(message || "The restart command failed.");
   }
   if (verb !== "status") return { ok: true };
