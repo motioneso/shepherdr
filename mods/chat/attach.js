@@ -46,9 +46,9 @@ if (urls && urls.count > 0) {
 }
 `;
 
-// The X11 clipboard's text ("" when it holds none).
+// The Linux clipboard's text ("" when it holds none).
 export async function clipboardText() {
-  const r = await exec("sh", ["-c", 'DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t UTF8_STRING -o 2>/dev/null || DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -o 2>/dev/null']);
+  const r = await exec("sh", ["-c", 'if [ -n "$WAYLAND_DISPLAY" ]; then wl-paste -n; else DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t UTF8_STRING -o || DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -o; fi 2>/dev/null']);
   return r?.stdout ?? "";
 }
 
@@ -68,9 +68,9 @@ export async function fromClipboard() {
     return [];
   }
   // Wayland has wl-paste; X11 (no WAYLAND_DISPLAY) reads the clipboard with xclip, on :0 when DISPLAY is unset.
-  const x11 = !process.env.WAYLAND_DISPLAY;
-  const list = x11 ? 'DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t TARGETS -o 2>/dev/null' : "wl-paste --list-types 2>/dev/null";
-  const get = x11 ? 'DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t "$2" -o' : 'wl-paste -n -t "$2"';
+  // Mods see no environment, so the shell picks the tool.
+  const list = 'if [ -n "$WAYLAND_DISPLAY" ]; then wl-paste --list-types; else DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t TARGETS -o; fi 2>/dev/null';
+  const get = '{ if [ -n "$WAYLAND_DISPLAY" ]; then wl-paste -n -t "$2"; else DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t "$2" -o; fi; }';
   const types = (await exec("sh", ["-c", list]).catch(() => null))?.stdout?.split("\n").map((t) => t.trim()) ?? [];
   if (types.includes("text/uri-list")) {
     const r = await exec("sh", ["-c", `${get} 2>/dev/null`, "x", "", "text/uri-list"]);

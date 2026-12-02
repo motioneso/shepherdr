@@ -176,8 +176,8 @@ function parts(text) {
 const EMPTY_OBJ = Object.freeze({});
 const EMPTY_NEWS = Object.freeze({ inline: new Map(), extra: Object.freeze([]) });
 let bound = false;
-// Linux without Wayland: the app's text boxes don't report image pastes there.
-const X11 = process.platform === "linux" && !process.env.WAYLAND_DISPLAY;
+// The app's text boxes don't report image pastes on Linux, so the chat handles Ctrl+V there.
+const X11 = globalThis.process?.platform === "linux";
 
 export default class Chat extends View {
   init(_props, cx) {
@@ -272,7 +272,7 @@ export default class Chat extends View {
       const got = await attach.fromClipboard().catch(() => []);
       if (got.length) { this.addFiles(got); this.saveSoon(cx); cx.notify(); }
     }));
-    // X11 never raises paste_other, so Ctrl+V comes here (chat_paste): an image or copied files
+    // Linux never raises paste_other, so Ctrl+V comes here (chat_paste): an image or copied files
     // attach, anything else pastes as text.
     this.pasteX11 = (cx) => cx.spawn(async (cx) => {
       const got = await attach.fromClipboard().catch(() => []);
