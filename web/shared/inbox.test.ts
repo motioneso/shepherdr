@@ -93,7 +93,7 @@ describe('shared/inbox pure card helpers', () => {
 describe('chatDestination', () => {
   const places = [{ id: 'sp1', machine: 'local' }, { id: 'vm/sp9', machine: 'vm' }]
   test('a known task opens its chat', () => {
-    expect(chatDestination({ task: 'GENE-1', space: 'sp1', machine: null }, [{ id: 'GENE-1' }], places)).toEqual({ task: 'GENE-1' })
+    expect(chatDestination({ task: 'GENE-1', space: 'sp1', machine: null }, [{ id: 'sp1:GENE-1', ref: 'GENE-1', place: 'sp1' }, { id: 'sp2:GENE-1', ref: 'GENE-1', place: 'sp2' }], places)).toEqual({ task: 'sp1:GENE-1' })
   })
   test('a card with no task opens its space coordinator', () => {
     expect(chatDestination({ task: '', space: 'sp1', machine: null }, [], places)).toEqual({ place: 'sp1' })
