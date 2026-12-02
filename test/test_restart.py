@@ -1359,6 +1359,23 @@ invalid row
         self.put(".claude/sessions/42.json", json.dumps({"sessionId": "abc"}))
         self.assertEqual(restart.session_of("claude-code", 42, "/x", 0), "abc")
 
+    def test_guarded_coordinator_restart_finds_child_session_and_keeps_guard(self):
+        restart.new_run(1)
+        self.put(".claude/sessions/43.json", '{"sessionId":"child-session"}')
+        term = {"address": "t1", "agent": "claude-code"}
+        get = {"cwd": "/project", "foreground": {"pid": 42, "argv":
+               ["python3", "/app/mods/chat/deafen.py", "run", "--", "claude", "--model", "sonnet"]},
+               "labels": {"herdr.role": "coordinator", "herdr.chat.slot": "slot"}}
+        from herdr_task import sessions
+        with mock.patch.object(sessions, "kids", return_value=["43"]):
+            rec = restart.record_for(term, get)
+        self.assertEqual(rec["session"], "child-session")
+        self.assertEqual(restart.resume_argv(rec), [str(self.home / ".local/bin/herdr-deafen"), "run", "--",
+                         "claude", "--model", "sonnet", "--resume", "child-session"])
+        rec.update(agent="codex", session="codex-session", argv=["herdr-deafen", "run", "--", "codex", "--no-daemon"])
+        self.assertEqual(restart.resume_argv(rec), [str(self.home / ".local/bin/herdr-deafen"), "run", "--",
+                         "codex", "resume", "--no-daemon", "codex-session"])
+
     def test_missing_session_is_none(self):
         self.assertIsNone(restart.session_of("codex", 42, "/nowhere", 0))
 

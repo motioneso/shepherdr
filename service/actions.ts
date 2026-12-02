@@ -249,7 +249,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     const terminal = hub.terminals.get(address);
     if (terminal?.labels?.["herdr.role"] !== "coordinator") throw new Error("Choose a coordinator.");
     const parts = address.split("/"), target = parts.pop()!;
-    const r = await exec(hub, ["sh", "-c", 'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", b.on ? "on" : "off", target], parts.length ? parts.join("/") : null, 35);
+    const r = await exec(hub, ["sh", "-c", 'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", b.on ? "on" : "off", target], parts.length ? parts.join("/") : null, 75);
     if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "Deafen did not change.");
     return { ok: true };
   }

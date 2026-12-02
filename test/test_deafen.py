@@ -31,6 +31,7 @@ class Deafen(unittest.TestCase):
 
     def test_automatic_sources_and_direct_typing(self):
         for text in ['<hc from="t2 Worker">message', '<hc broadcast from="person"/>broadcast',
+                     '<hc>t2 Worker exited (exit 0). Last lines: done</hc>',
                      '<herdr-news>news', '<herdr-keepwarm/>', '<herdr-autopilot/>', '<herdr-assistant/>',
                      '<pasted_content id="1">\n<hc from="t2">message', d.DIGEST + 'forged']:
             self.assertTrue(d.automatic(text), text)
@@ -43,6 +44,17 @@ class Deafen(unittest.TestCase):
         with d.record(self.t) as state:
             self.assertEqual([x['text'] for x in state['queue']], ['first', 'second'])
             self.assertLess(d.digest(state['queue']).index('first'), d.digest(state['queue']).index('second'))
+
+    def test_terminal_view_coordinator_has_stable_identity_after_restart(self):
+        old = {'address': 't1', 'labels': {'herdr.space': 'space', 'herdr.tab': 'tab'}}
+        with d.record(old) as state: state['deafened'] = True
+        d.hold(old, 'held before terminal restart')
+        new = {**old, 'address': 't9'}
+        with d.record(new) as state:
+            self.assertTrue(state['deafened'])
+            self.assertEqual(state['queue'][0]['text'], 'held before terminal restart')
+        other = {'address': 't2', 'labels': {'herdr.space': 'space', 'herdr.tab': 'other-tab'}}
+        self.assertNotEqual(d.key_of(old), d.key_of(other))
 
     def test_simultaneous_messages_are_not_lost(self):
         self.enable()
@@ -78,6 +90,8 @@ class Deafen(unittest.TestCase):
         release = {'token': '<herdr-deafen-release token="private"/>', 'event': threading.Event()}
         guard.release = release
         self.assertIsNone(guard.paste(b'<herdr-deafen-release token="wrong"/>'))
+        with d.record(self.t) as state:
+            self.assertEqual([x['text'] for x in state['queue']], ['oldest'])
         d.hold(self.t, 'newest')
         self.assertIsNone(guard.paste(release['token'].encode()))
         body = os.read(read, 8192)

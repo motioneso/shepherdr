@@ -42,7 +42,11 @@ def coordinator(address):
 def key_of(t):
     labels = t.get("labels", {})
     # The slot remains when a coordinator's CLI is restarted or replaced.
-    return labels.get("herdr.chat.slot") or t["address"]
+    if labels.get("herdr.chat.slot"):
+        return labels["herdr.chat.slot"]
+    space = labels.get("herdr.coordinator.space") or labels.get("herdr.space")
+    tab = labels.get("herdr.coordinator.tab") or labels.get("herdr.tab")
+    return 'place:' + json.dumps([space, tab]) if space else t["address"]
 
 
 @contextmanager
@@ -86,7 +90,7 @@ def automatic(prompt):
     text = prompt.lstrip()
     # Claude can wrap a multiline paste, including an hc delivery, in this tag.
     text = re.sub(r'^<pasted_content\b[^>]*>\s*', '', text)
-    if text.startswith("<hc broadcast") or text.startswith("<herdr-"):
+    if text.startswith(("<hc>", "<hc broadcast", "<herdr-")):
         return True
     match = re.match(r'<hc\s+from="([^"]+)"', text)
     return bool(match and match[1] != "person")
@@ -97,7 +101,7 @@ def sender(prompt):
     return match[1] if match and re.fullmatch(r'(?:[\w.>\-]+/)?t[0-9a-z]+', match[1]) else None
 
 
-def send_plain(address, text):
+def send_plain(address, text, timeout=25):
     """Callerless terminal.send, as core/person-send.js; no argv text-size limit."""
     env = {k: v for k, v in os.environ.items() if k not in STRIP}
     requests = [
@@ -105,7 +109,7 @@ def send_plain(address, text):
         {"jsonrpc": "2.0", "id": 2, "method": "terminal.send", "params": {"terminal": address, "text": text}},
     ]
     r = subprocess.run([HC, "connect"], input="".join(json.dumps(x) + "\n" for x in requests),
-                       capture_output=True, text=True, env=env, timeout=25)
+                       capture_output=True, text=True, env=env, timeout=timeout)
     for line in r.stdout.splitlines():
         try:
             reply = json.loads(line)
@@ -168,7 +172,7 @@ def socket_path(t):
 
 def control(t, action):
     with socket.socket(socket.AF_UNIX) as client:
-        client.settimeout(35)
+        client.settimeout(75)
         try:
             client.connect(socket_path(t))
         except OSError as e:

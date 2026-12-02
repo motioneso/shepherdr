@@ -9,7 +9,7 @@ export async function deafenCommand(runExec, address, action, text = null) {
   const machine = parts.length ? parts.join("/") : null;
   const args = ["-c", 'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", action, target];
   if (text !== null) args.push(text);
-  return runExec("sh", args, { on: machine, timeout: 35000 });
+  return runExec("sh", args, { on: machine, timeout: 75000 });
 }
 
 export async function sendAutomatic(runExec, send, address, text) {

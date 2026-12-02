@@ -141,11 +141,15 @@ def record_for(term: dict, get: dict) -> dict:
 
 def session_of(agent: str, pid: int, cwd: str, started_ms: int) -> str | None:
     if agent == "claude-code":
-        try:
-            data = json.loads((HOME_DIR / ".claude" / "sessions" / f"{pid}.json").read_text())
-            return (data.get("sessionId") or None) if isinstance(data, dict) else None
-        except (OSError, ValueError):
-            return None
+        from .sessions import kids
+        for child in [pid, *kids(pid)]:
+            try:
+                data = json.loads((HOME_DIR / ".claude" / "sessions" / f"{child}.json").read_text())
+                if isinstance(data, dict) and data.get("sessionId"):
+                    return data["sessionId"]
+            except (OSError, ValueError):
+                continue
+        return None
     if agent == "opencode":
         return _opencode_session(cwd, started_ms)
     folders = {
@@ -541,6 +545,10 @@ def resume_argv(rec: dict) -> list[str]:
     agent = rec["agent"]
     if agent not in AGENTS:
         return argv
+    cli = "claude" if agent == "claude-code" else agent
+    at = next((i for i, arg in enumerate(argv) if Path(arg).name == cli), None)
+    if at is not None:
+        argv = argv[at:]
     optional_value_flags = set()
     value_flags = {"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox",
                    "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
@@ -586,11 +594,14 @@ def resume_argv(rec: dict) -> list[str]:
         elif arg.startswith("-"):
             out.append(arg)
         # Other words are the old subcommand, session, or initial task prompt.
-    if not session:
-        return out
-    if agent in ("codex", "muse"):
-        return [out[0], "resume", *out[1:], session]
-    return out + ["--resume" if agent == "claude-code" else "--session", session]
+    if session:
+        if agent in ("codex", "muse"):
+            out = [out[0], "resume", *out[1:], session]
+        else:
+            out += ["--resume" if agent == "claude-code" else "--session", session]
+    if rec.get("labels", {}).get("herdr.role") == "coordinator":
+        out = [str(HOME_DIR / ".local/bin/herdr-deafen"), "run", "--", *out]
+    return out
 
 
 def _checkpoint_resume(rec):

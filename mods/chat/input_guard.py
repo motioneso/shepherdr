@@ -176,6 +176,10 @@ class Guard:
                 release['event'].set()
                 self.mirror()
             return None  # also consume native token's submit; never a second empty turn
+        if text.startswith('<herdr-deafen-release token="'):
+            # A timed-out native delivery may arrive later. It is only a control
+            # frame, never a held message or a prompt to show the coordinator.
+            return None
         if not d.automatic(text):
             return self.frame(body)
         try:
@@ -197,7 +201,7 @@ class Guard:
             except OSError:
                 return
             with client:
-                client.settimeout(35)
+                client.settimeout(75)
                 try:
                     request = b''
                     while b'\n' not in request and len(request) < 1024:
@@ -216,8 +220,9 @@ class Guard:
                         self.release = release
                         try:
                             # Includes the no-queue case: same serialization with incoming holds.
-                            d.send_plain(self.t['address'], release['token'])
-                            if not release['event'].wait(5):
+                            until = time.monotonic() + 70
+                            d.send_plain(self.t['address'], release['token'], timeout=70)
+                            if not release['event'].wait(max(0, until - time.monotonic())):
                                 raise RuntimeError('The coordinator did not acknowledge undeafen')
                             result = release['result']
                         finally:
@@ -288,9 +293,12 @@ def run(argv):
         guard.start()
         write_all(1, ENABLE)
         incoming = Pastes(guard.paste, lambda data: write_all(master, data))
+        last_input = time.monotonic()
         while True:
-            readable, _, _ = select.select([0, master], [], [], .03 if incoming.pending and incoming.body is None else .25)
-            if not readable:
+            pending_key = incoming.pending and incoming.body is None
+            delay = max(0, .03 - (time.monotonic() - last_input)) if pending_key else .25
+            readable, _, _ = select.select([0, master], [], [], delay)
+            if pending_key and time.monotonic() - last_input >= .03:
                 incoming.flush_key()
             if getattr(end, 'at', None) and time.monotonic() - end.at > 2:
                 try: os.killpg(pid, signal.SIGKILL)
@@ -306,6 +314,7 @@ def run(argv):
             if 0 in readable:
                 data = os.read(0, 65536)
                 if not data: break
+                last_input = time.monotonic()
                 incoming.feed(data)
         # Closing input or an EOF must not leave the inner session behind.
         try: os.killpg(pid, signal.SIGHUP)

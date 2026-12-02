@@ -25,7 +25,8 @@ restored the rejected prompt into its draft, and the next direct message could
 bring the held text through. The PTY guard leaves that editor untouched.
 
 State and queue live under `~/.herdr/deafen`, with a locked, atomically replaced,
-fsynced file per chat slot (or terminal address for a coordinator without a slot).
+fsynced file per chat slot, falling back to the coordinator's space and tab, or
+terminal address for a standalone coordinator without either identity.
 Labels only mirror state for views. Restarting a coordinator in the same slot
 retains the queue. A private per-terminal Unix socket serializes toggles.
 Undeafen asks native delivery to send an unpredictable release marker, respecting
@@ -33,6 +34,9 @@ the person's draft. At that boundary the guard replaces it with a single digest
 including any holds that arrived while delivery was waiting. Failed delivery
 leaves deafen on and the messages held. A failed queue write blocks automatic
 intake and tells its sender to retry. A vanished sender cannot undo a saved hold.
+Undeafen allows the native draft wait before timing out; expired release markers
+are discarded rather than shown as messages. Box-restart snapshots find the
+CLI's child session and wrap the resumed coordinator again.
 
 ## Installation — separate approval required
 
