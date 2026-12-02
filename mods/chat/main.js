@@ -1073,6 +1073,16 @@ export default class Chat extends View {
     const r = await hc(["get", this.addr, "--json"]);
     let t = null;
     try { t = JSON.parse(r.stdout || "null"); } catch {}
+    // An external restart cannot set this view's swapping flag. Follow its
+    // durable forwarding record before declaring the old terminal ended;
+    // the window's live list may not contain the replacement yet. Addresses
+    // written by restart.sh are relative to the old terminal's machine.
+    const replacement = t?.labels?.["herdr.chat.replaced-by"];
+    if (replacement) {
+      const machine = this.addr.includes("/") ? this.addr.split("/")[0] : null;
+      const next = machine && !replacement.includes("/") ? `${machine}/${replacement}` : replacement;
+      if (next !== this.addr) { this.follow_to(next); return; }
+    }
     // Gone for good (removed after a restart from here), or unreachable for now (another
     // machine offline: try again later, don't call it ended).
     const gone = /not_found|no terminal/.test(`${r.stdout}\n${r.stderr}`);

@@ -45,11 +45,13 @@ handoff+=" Its last screen is saved in $screen."
 
 if [ "$role" = coordinator ]; then
   workers=$( { hc ls --json | jq -r --arg c "$old" '.terminals[] | select(.parent == $c) | .address'
-    hc ls --json --label "herdr.coordinator=$tab" | jq -r --arg c "$old" '.terminals[] | select(.address != $c) | .address'; } | sort -u)
+    if [ -n "$tab" ]; then
+      hc ls --json --label "herdr.coordinator=$tab" | jq -r --arg c "$old" '.terminals[] | select(.address != $c) | .address'
+    fi; } | sort -u)
   if [ -n "$workers" ]; then
     list=""
     for w in $workers; do
-      hc label "$w" "herdr.coordinator=$tab" >/dev/null 2>&1
+      [ -z "$tab" ] || hc label "$w" "herdr.coordinator=$tab" >/dev/null 2>&1
       list+=" $w ($(hc get "$w" --json | jq -r '.name // .labels.where // ""'))"
     done
     handoff+=" Workers the previous coordinator started, still running:$list. They report to $old: watch each with hc wait <t> and tell each to report to you from now on."
@@ -64,7 +66,7 @@ if [ -n "$chat" ]; then
   origin=$(get '.labels["herdr.chat.origin"]'); origin=${origin:-$old}
   labels=(--keep --label "herdr.chat=$chat" --label "herdr.chat.origin=$origin")
   # What a coordinator chat finds its agent by (mods/chat), and where the coordinator lives.
-  for k in herdr.chat.slot herdr.coordinator.space herdr.coordinator.tab; do
+  for k in herdr.chat.slot herdr.coordinator.space herdr.coordinator.tab where; do
     v=$(get ".labels[\"$k\"]"); [ -n "$v" ] && labels+=(--label "$k=$v")
   done
   [ "$role" = coordinator ] && labels+=(--label herdr.role=coordinator)
@@ -104,8 +106,20 @@ else
     hc send "$new" "$msg" >/dev/null 2>&1
   fi
 fi
-[ -n "$new" ] || exit 1
+[ -n "$new" ] && [ "$new" != null ] || exit 1
+# A chat opened on the old address must still be able to find its replacement
+# after a window reload, or before its terminal-list subscription catches up.
+# Keep the finished record as a forwarding address; removing it made such chats
+# call closeSelf(), removing their pane (and an otherwise empty Coordinator tab).
+if [ -n "$chat" ]; then
+  if ! hc keep "$old" >/dev/null 2>&1 || ! hc label "$old" "herdr.chat.replaced-by=$new" >/dev/null 2>&1; then
+    hc kill "$new" >/dev/null 2>&1
+    hc rm "$new" >/dev/null 2>&1
+    echo "Could not link the replacement to its chat; the old agent was left running." >&2
+    exit 1
+  fi
+fi
 hc kill "$old" >/dev/null 2>&1
-hc rm "$old" >/dev/null 2>&1
+[ -n "$chat" ] || hc rm "$old" >/dev/null 2>&1
 echo "$new"
 exit 0

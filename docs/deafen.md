@@ -67,3 +67,11 @@ existing native core. Local coordinators observed during discovery used Claude;
 Codex's interactive guard behavior and remote-machine installation need their own
 installation check. Native app restart/recovery must not discard the helper files
 or the persistent queue directory.
+
+Chat restarts retain the old, finished terminal record with
+`herdr.chat.replaced-by=<new address>`. The chat follows that address directly,
+including after a window reload; it does not depend on the live terminal list
+arriving first. Do not remove these forwarding records while a saved chat still
+opens on the old address. The restart also copies the existing `where` label.
+It does not invent slot or tab labels: changing those on a running guard would
+change the queue identity.
