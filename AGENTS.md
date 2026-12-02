@@ -30,6 +30,11 @@ How to run, build and lay out the code: [docs/develop.md](docs/develop.md).
 - Claude Code may log an agent's message only as a thinking block: replay a real log through `core/chat-log.js`
   before blaming the reader.
 
+## Look
+
+- Controls side by side in a header or toolbar sit 8px apart (`gap(8)`), as the coordinator header does. Never
+  let two buttons or a button and a switch touch. Check the picture of any new header row for this.
+
 ## Add-ons
 
 - `lib/addons.json` lists every mod by add-on; a new mod goes in one (the tests check). Shared modules have one
