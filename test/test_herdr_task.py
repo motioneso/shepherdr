@@ -1941,3 +1941,40 @@ class NoSendNow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProofTldr(unittest.TestCase):
+    """The TL;DR an Accept card shows is the one its proof artifact opens with."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from herdr_task import proof
+        self.proof = proof
+
+    def test_callout_form(self):
+        r = {"recipe": 1, "blocks": [{"type": "heading", "text": "T", "level": 1},
+                                     {"type": "callout", "tone": "info", "title": "TL;DR", "md": "**Done:** x.\n\n**Next:** y."},
+                                     {"type": "text", "md": "below"}]}
+        self.assertEqual(self.proof.tldr_of(r), "**Done:** x.\n\n**Next:** y.")
+
+    def test_heading_form_stops_at_next_heading(self):
+        r = {"blocks": [{"type": "heading", "text": "TL;DR", "level": 2}, {"type": "text", "md": "One."}, {"type": "text", "md": "Two."},
+                        {"type": "stats", "items": []}, {"type": "text", "md": "later"}]}
+        self.assertEqual(self.proof.tldr_of(r), "One.\n\nTwo.")
+
+    def test_none_without_tldr(self):
+        for r in ({"blocks": [{"type": "text", "md": "hi"}]}, {"blocks": [{"type": "callout", "title": "Partly done", "md": "x"}]},
+                  {"blocks": [{"type": "callout", "title": "TL;DR", "md": " "}]}, {}, None, {"blocks": "x"}):
+            self.assertIsNone(self.proof.tldr_of(r))
+
+    def test_read_from_the_kept_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "files", "p-1", "v2"))
+            with open(os.path.join(d, "files", "p-1", "v2", "recipe.json"), "w") as f:
+                json.dump({"blocks": [{"type": "callout", "title": "TL;DR", "md": "Newest."}]}, f)
+            s = mock.Mock(loc={"folder": "/x"})
+            with mock.patch.object(self.proof, "ARTIFACTS", d), \
+                    mock.patch.object(self.proof, "artifacts_of", lambda f: [{"id": "p-1", "version": 2}, {"id": "q", "version": 1}]):
+                self.assertEqual(self.proof.proof_tldr(s, {"id": "p-1"}), "Newest.")
+                self.assertIsNone(self.proof.proof_tldr(s, {"id": "q"}))
+                self.assertIsNone(self.proof.proof_tldr(s, None))

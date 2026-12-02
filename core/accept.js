@@ -9,6 +9,7 @@ export const ACCEPT = {
   title: (ref) => `Accept ${ref}?`,
   reading: "Reading the task…",
   noSummary: "No summary.",
+  tldr: "TL;DR",
   changes: "Changes",
   checks: "Checks",
   proof: "Proof",

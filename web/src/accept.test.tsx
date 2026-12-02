@@ -120,6 +120,7 @@ const RECIPE = {
   ],
 }
 
+let evidenceNow: typeof EVIDENCE = EVIDENCE
 let root: Root
 let createRoot: typeof import('react-dom/client').createRoot
 let AcceptCard: FC
@@ -151,7 +152,7 @@ beforeAll(async () => {
     if (url.includes('/api/artifacts/') || url.startsWith('api/artifacts/')) return Response.json(RECIPE)
     if (url.includes('api/action')) {
       const body = JSON.parse(String(init?.body ?? '{}'))
-      if (body.type === 'evidence') return Response.json(EVIDENCE)
+      if (body.type === 'evidence') return Response.json(evidenceNow)
       if (body.type === 'accept') return Response.json({ ok: true })
     }
     return Response.json({})
@@ -217,6 +218,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  evidenceNow = EVIDENCE
   await act(async () => {
     root.unmount()
   })
@@ -386,4 +388,24 @@ test('Artifacts sidebar panel also exposes a Full screen button that opens the f
   expect(viewerDialog).toBeTruthy()
   // Not over AcceptCard, so Open in sidebar is available on desktop
   expect(viewerDialog.querySelector('button[aria-label="Open in sidebar"]')).toBeTruthy()
+})
+
+test('AcceptCard shows the proof TL;DR under the summary, and nothing extra when the proof has none', async () => {
+  evidenceNow = { ...EVIDENCE, evidence: { ...EVIDENCE.evidence, tldr: '**Done:** the button works.\n\n**Proven:** tests pass.' } as never }
+  await act(async () => { root.render(<AppHarness />); openAccept(TASK_ID) })
+  await flush()
+  const box = document.querySelector('[data-testid="accept-tldr"]')
+  expect(box).toBeTruthy()
+  expect(box?.textContent).toContain('TL;DR')
+  expect(box?.textContent).toContain('the button works.')
+  expect(box?.textContent).toContain('tests pass.')
+  await act(async () => { root.unmount() })
+
+  evidenceNow = EVIDENCE
+  document.body.innerHTML = '<div id="root"></div>'
+  root = createRoot(document.getElementById('root')!)
+  await act(async () => { root.render(<AppHarness />); openAccept(TASK_ID) })
+  await flush()
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Added a full-screen button')
+  expect(document.querySelector('[data-testid="accept-tldr"]')).toBeNull()
 })

@@ -446,6 +446,8 @@ export interface MergeEvidence {
   checks: { state: 'passed' | 'failed' | 'running' | 'none' | 'unknown'; text: string }
   /** the task's proof artifact */
   proof?: { id: string; title: string }
+  /** the TL;DR its proof opens with, as markdown; none when the proof has none */
+  tldr?: string
 }
 
 /** an artifact: what an agent shows beyond words, kept in its place and updated as new versions */

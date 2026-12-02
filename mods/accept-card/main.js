@@ -2,7 +2,7 @@
 // panel's row, the task chat's header, the Coordinator chat's live row) opens this dialog first.
 // Props { ref, folder, machine?, title? }. It reads `herdr-task show --evidence` (from Git,
 // GitHub and the task's artifacts, never the agent's own words but its summary and details): the
-// short summary first, then small sections: Changes (commits, files), Checks, Proof (opens its
+// short summary first, then the proof's TL;DR when it has one, then small sections: Changes (commits, files), Checks, Proof (opens its
 // proof artifact in a modal of a fitting size over this card: the artifact viewer's toolbar,
 // mods/chat-image's bar, over the artifact's mod) and a folded Details with the agent's long
 // text, as short markdown bullets.
@@ -260,6 +260,13 @@ export default class AcceptCard extends View {
       .child(content);
   }
 
+  // The proof's TL;DR as the proof opens with it (its own markdown), quiet, right under the summary.
+  tldrBox(t, md) {
+    return v_flex().w_full().gap(6).p(12).rounded(RADIUS.card).bg(t.surface).border_1().border_color(t.border)
+      .child(div().text_size(TEXT.label).font_medium().text_color(t.muted).child(ACCEPT.tldr))
+      .child(mdView(t, md));
+  }
+
   // Changes: one line of counts, then its newest commits and its biggest files by name.
   changes(t, e) {
     if (e.git === false) return div().text_color(t.muted).child(ACCEPT.notGit);
@@ -389,6 +396,7 @@ export default class AcceptCard extends View {
       : v_flex().w_full().gap(16).pb(4)
         .child(div().max_w(560).text_size(TEXT.body).line_height("20px").text_color(w.summary ? t.foreground : t.muted)
           .child(w.summary || ACCEPT.noSummary))
+        .when(Boolean(e.tldr), (el) => el.child(this.tldrBox(t, e.tldr)))
         .child(this.section(t, ACCEPT.changes, this.changes(t, e)))
         .child(this.section(t, ACCEPT.checks, this.checks(t, e)))
         .child(this.section(t, ACCEPT.proof, this.proof(t, e)))

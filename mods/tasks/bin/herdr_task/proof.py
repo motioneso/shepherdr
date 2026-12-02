@@ -53,6 +53,48 @@ def find_proof(s, t, given=None):
     return {"id": a["id"], "title": a.get("title") or a["id"]}
 
 
+TLDR = re.compile(r"^\s*tl\s*;?\s*dr\b", re.I)
+
+
+def tldr_of(recipe):
+    """The TL;DR a proof recipe opens with, as markdown: a callout titled TL;DR (its md), or a heading
+    titled TL;DR (the text blocks up to the next heading). None: it has none (or it is empty)."""
+    blocks = recipe.get("blocks") if isinstance(recipe, dict) else None
+    blocks = blocks if isinstance(blocks, list) else []
+    for i, b in enumerate(blocks[:6]):
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "callout" and TLDR.match(str(b.get("title") or "")):
+            md = str(b.get("md") or "").strip()
+            if md:
+                return md
+        if b.get("type") == "heading" and TLDR.match(str(b.get("text") or "")):
+            parts = []
+            for n in blocks[i + 1:]:
+                if not isinstance(n, dict) or n.get("type") != "text":
+                    break
+                parts.append(str(n.get("md") or "").strip())
+            md = "\n\n".join(x for x in parts if x)
+            if md:
+                return md
+    return None
+
+
+def proof_tldr(s, proof):
+    """The TL;DR of a proof {id, ...}, read from its newest kept version's recipe.json; None when it has none."""
+    if not proof:
+        return None
+    a = next((a for a in artifacts_of(s.loc["folder"]) if a.get("id") == proof.get("id")), None)
+    v = (a or {}).get("version")
+    if not v:
+        return None
+    try:
+        with open(os.path.join(ARTIFACTS, "files", proof["id"], f"v{v}", "recipe.json")) as f:
+            return tldr_of(json.load(f))
+    except (OSError, ValueError):
+        return None
+
+
 def numstat(out, files):
     """git --numstat lines added into files {path: [added, removed]} (binary files count 0)."""
     for line in out.splitlines():
@@ -87,8 +129,9 @@ def checks_of(t):
 
 def evidence(s, t):
     """What an Accept card shows: {summary, details, commits: {count, list}, diff: {files, added, removed,
-    list} or None, git (False: not a git folder), scope, checks, proof}."""
+    list} or None, git (False: not a git folder), scope, checks, proof, tldr (its proof's TL;DR, or None)}."""
     main, out = s.loc["folder"], {"summary": t.get("summary"), "details": t.get("details"), "proof": t.get("proof") or find_proof(s, t)}
+    out["tldr"] = proof_tldr(s, out["proof"])
     commits, files = [], {}
     fmt = "--format=%h%x09%s"
     if s.loc["kind"] != "repo":
