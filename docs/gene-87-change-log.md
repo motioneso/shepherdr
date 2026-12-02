@@ -152,3 +152,10 @@
 -1. Look in the current conversation, then the relevant code, settings, and project docs. Prefer the codebase graph for code discovery; use bounded text searches when needed.
 +1. Look in the current conversation, then the relevant code, settings, and project docs. Use bounded grep and file reads for code discovery.
 ```
+
+## Why
+- superpowers plugin off: Ben's decision 7 (2026-12-02).
+- context7 plugin off: decision 2, an unused account sign-in stub.
+- CLAUDE.md wording: the general coordinator (t29h) asked for it when codebase-memory was retired for Claude.
+- cc5 and wm-kit in a worktree: tested by a real run in the task-643 Ranger worktree (both loaded).
+- ~/.codex/config.toml was not touched by this task.
