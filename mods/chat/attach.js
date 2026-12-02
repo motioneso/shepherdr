@@ -10,7 +10,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp|bmp|tiff?)$/i;
 const base = (p) => String(p).split("/").filter(Boolean).pop() ?? p;
 export const isImage = (p) => IMAGE.test(p);
 
-// The clipboard's files or image (macOS via AppKit JXA, Linux via Wayland wl-paste).
+// The clipboard's files or image (macOS via AppKit JXA, Linux via wl-paste on Wayland or xclip on X11).
 // Returns [{ path, name, image, temp }] or [].
 const MAC_PASTE = `
 ObjC.import("AppKit");
@@ -61,15 +61,19 @@ export async function fromClipboard() {
     if (img) return [{ path: img, name, image: true, temp: true }];
     return [];
   }
-  const types = (await exec("sh", ["-c", "wl-paste --list-types 2>/dev/null"]).catch(() => null))?.stdout?.split("\n") ?? [];
+  // Wayland has wl-paste; X11 (no WAYLAND_DISPLAY) reads the clipboard with xclip, on :0 when DISPLAY is unset.
+  const x11 = !process.env.WAYLAND_DISPLAY;
+  const list = x11 ? 'DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t TARGETS -o 2>/dev/null' : "wl-paste --list-types 2>/dev/null";
+  const get = x11 ? 'DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t "$2" -o' : 'wl-paste -n -t "$2"';
+  const types = (await exec("sh", ["-c", list]).catch(() => null))?.stdout?.split("\n").map((t) => t.trim()) ?? [];
   if (types.includes("text/uri-list")) {
-    const r = await exec("sh", ["-c", "wl-paste -n -t text/uri-list 2>/dev/null"]);
+    const r = await exec("sh", ["-c", `${get} 2>/dev/null`, "x", "", "text/uri-list"]);
     return paths(r.stdout.split(/\r?\n/).filter((l) => l.startsWith("file://")).map((l) => decodeURIComponent(l.slice(7))));
   }
   const type = types.find((t) => /^image\/(png|jpeg|gif|webp|bmp)$/.test(t));
   if (!type) return [];
   const name = `pasted-${stamp}.${type.split("/")[1].replace("jpeg", "jpg")}`;
-  const r = await exec("sh", ["-c", 'mkdir -p "$1" && wl-paste -n -t "$2" > "$1/$3" && [ -s "$1/$3" ] && echo ok', "x", dir, type, name]);
+  const r = await exec("sh", ["-c", `mkdir -p "$1" && ${get} > "$1/$3" && [ -s "$1/$3" ] && echo ok`, "x", dir, type, name]);
   return r.stdout.trim() === "ok" ? [{ path: `${dir}/${name}`, name, image: true, temp: true }] : [];
 }
 
