@@ -119,6 +119,12 @@ let readyAt = 0;
 // macOS has no PipeWire: a small Swift helper (herdr-audio.swift, beside this file) records and plays instead,
 // built once with swiftc and rebuilt when its source changes.
 const MAC = process.platform === "darwin";
+
+// PipeWire's recorder and player before 1.2 have no --raw flag and already stream raw audio on a pipe.
+function rawFlag(): string[] {
+  try { return Bun.spawnSync(["pw-record", "--help"]).stdout.toString().includes("--raw") ? ["--raw"] : []; } catch { return []; }
+}
+const RAW = MAC ? [] : rawFlag();
 async function macAudio(): Promise<string> {
   const src = join(import.meta.dir, "herdr-audio.swift");
   const bin = join(HOME, "bin", "herdr-audio");
@@ -153,7 +159,7 @@ function startCallProc() {
 
 function startPlayer() {
   if (MAC) { player = startCallProc(); return; }
-  player = Bun.spawn(["pw-play", "--rate", String(outRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+  player = Bun.spawn(["pw-play", "--rate", String(outRate), "--channels", "1", "--format", "s16", ...RAW, "-"], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
 }
 // Loudness of 16-bit samples, scaled so speech fills most of 0..1.
 function loud(pcm: Uint8Array) {
@@ -207,7 +213,7 @@ function hush() {
 }
 
 async function startMic() {
-  mic = MAC ? startCallProc() : Bun.spawn(["pw-record", "--rate", String(inRate), "--channels", "1", "--format", "s16", "--raw", "-"], { stdout: "pipe", stderr: "ignore" });
+  mic = MAC ? startCallProc() : Bun.spawn(["pw-record", "--rate", String(inRate), "--channels", "1", "--format", "s16", ...RAW, "-"], { stdout: "pipe", stderr: "ignore" });
   const chunk = Math.round(inRate * 2 * 0.1); // 100 ms
   let buf = new Uint8Array(0);
   for await (const part of mic.stdout as ReadableStream<Uint8Array>) {

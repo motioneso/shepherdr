@@ -8,10 +8,15 @@ import { writeFileSync } from "node:fs";
 
 const [out, levelFile] = process.argv.slice(2);
 if (!out || !levelFile) { console.error("usage: bun record.ts <out.wav> <level file>"); process.exit(2); }
+// PipeWire's recorder and player before 1.2 have no --raw flag and already stream raw audio on a pipe.
+function rawFlag(): string[] {
+  try { return Bun.spawnSync(["pw-record", "--help"]).stdout.toString().includes("--raw") ? ["--raw"] : []; } catch { return []; }
+}
+
 const RATE = 16000;
 const chunks: Uint8Array[] = [];
 let bytes = 0, peak = 0, wrote = 0;
-const mic = Bun.spawn(["pw-record", "--rate", String(RATE), "--channels", "1", "--format", "s16", "--raw", "-"], { stdout: "pipe", stderr: "ignore" });
+const mic = Bun.spawn(["pw-record", "--rate", String(RATE), "--channels", "1", "--format", "s16", ...rawFlag(), "-"], { stdout: "pipe", stderr: "ignore" });
 
 function wav(): Buffer {
   const head = Buffer.alloc(44);
