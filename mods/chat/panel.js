@@ -217,7 +217,6 @@ export class PanelHost {
   // the keyboard goes to it (typing reaches the worker, as in the main chat's Terminal).
   toTerminal(addr, cx) {
     if (this.busy) return;
-    this.remember(addr, "terminal");
     this.busy = true;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -225,6 +224,7 @@ export class PanelHost {
         if (find(layout(), TERM)?.content?.terminal !== addr) await pointTerm(addr, cx);
         run("layout.select", { stack: BODY, child: TERM });
         run("pane.focus", { terminal: addr });
+        this.remember(addr, "terminal");
       } catch (e) {
         toast({ title: "Terminal didn't open", body: plainError(e), level: "error" });
       }
@@ -334,7 +334,11 @@ export class PanelHost {
       this.rec = null;
       if (shared("tasks.thread.where") !== null) setShared("tasks.thread.where", null);
       cx.timer.after(0, (cx) => cx.spawn(async (cx) => this.loadTask(want?.terminal, cx)));
-      // A task whose worker was last left on its terminal opens there (once the body has settled on Chat).
+    }
+    // Every open of a task (a new "at", even the same task again) lands on Chat first; a worker last left on
+    // its terminal goes there once the body has settled.
+    if (want?.at !== this.openAt) {
+      this.openAt = want?.at;
       const open = want?.terminal;
       if (open) cx.timer.after(250, (cx) => this.restore(open, cx));
     }
@@ -408,7 +412,7 @@ export class PanelHost {
         .child("Tasks"))
       .child(div().flex_1())
       // A task's own base (herdr-task add --base), where it merges into; the folder's default isn't shown.
-      .when(Boolean(this.rec?.base_set && this.rec?.base), (el) => el.child(div().id("thread-base").flex_none().max_w(160).truncate().pr(4)
+      .when(Boolean(this.rec?.base_set && this.rec?.base), (el) => el.child(div().id("thread-base").flex_shrink_1().min_w(0).max_w(160).truncate().pr(4)
         .text_size(TEXT.label).text_color(t.muted).tooltip(`Merges into ${this.rec.base}`).child(`→ ${this.rec.base}`)))
       // Pin / Unpin, as the task's row in the list (not an archived task's).
       .when(Boolean(this.rec && !(this.rec.archived && this.rec.state === "done")), (el) => el.child(this.pinButton(t)))
@@ -417,6 +421,7 @@ export class PanelHost {
         { kind: "primary", disabled: this.accepting, onClick: (_e, cx) => this.accept(cx) })))
       // Chat | Terminal, last so it never moves: the coordinator header's switch (ui.js chatTerminal), on the Chat tab only.
       .when(Boolean(sw?.show), (el) => el.child(chatTerminal("thread-mode-ct", sw.mode, (v, _e, cx) => {
+        if (this.busy) return;
         if (v === "terminal") return this.toTerminal(addr, cx);
         this.remember(addr, "chat");
         showWorkerChat();
