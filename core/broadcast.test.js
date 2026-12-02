@@ -44,3 +44,13 @@ test("send reports delivered, blocked and failed; skips the rest", async () => {
 test("outcome of a plain-text refusal", () => {
   assert.equal(sendOutcome({ code: 1, stderr: "no such terminal" }).detail, "no such terminal");
 });
+
+
+test("deafened recipients stay eligible, are marked before sending, and report held", async () => {
+  const terminal = co("t1", "gen"); terminal.labels["herdr.deafened"] = "1";
+  const rows = broadcastTargets([spaces[0]], [terminal]);
+  assert.equal(rows[0].deafened, true);
+  const out = await sendBroadcast(rows, "later", async () => ({ code: 0, stdout: '{"deafened":true}' }));
+  assert.equal(out[0].state, "deafened");
+  assert.equal(out[0].detail, "Held until undeafen");
+});

@@ -7,6 +7,7 @@ import { props, theme, closeOverlay, exec, machines } from "herdr";
 import { terminals, spaces } from "./live.js";
 import { TEXT, RADIUS, green, red, amber, dialogFooter } from "./ui.js";
 import { broadcastTargets, sendBroadcast, broadcastSummary } from "./core/broadcast.js";
+import { sendAutomatic } from "./deafen.js";
 import { sendAsPerson } from "./core/person-send.js";
 
 export const BROADCAST = {
@@ -14,10 +15,10 @@ export const BROADCAST = {
   placeholder: "Type a message for every space's coordinator",
   hint: (n) => `Goes to ${n} ${n === 1 ? "coordinator" : "coordinators"}, marked as a broadcast so each knows the others got it.`,
   send: "Send to all", sending: "Sending...", sent: "Sent", close: "Close", cancel: "Cancel",
-  states: { ready: "Will get it", delivered: "Delivered", offline: "Not delivered", none: "Not delivered", blocked: "Not delivered", failed: "Not delivered", pending: "Sending..." },
+  states: { ready: "Will get it", delivered: "Delivered", deafened: "Deafened", offline: "Not delivered", none: "Not delivered", blocked: "Not delivered", failed: "Not delivered", pending: "Sending..." },
 };
 
-const stateColor = (t, s) => (s === "delivered" ? green() : s === "ready" || s === "pending" ? t.muted : s === "blocked" ? amber() : red());
+const stateColor = (t, s) => (s === "delivered" ? green() : s === "ready" || s === "pending" ? t.muted : (s === "blocked" || s === "deafened") ? amber() : red());
 
 // The state a view starts with. Call from the view's init().
 export function broadcastInit(view, cx) {
@@ -55,7 +56,7 @@ export async function broadcastSend(view, cx) {
   view.rows = live.map((r) => (r.state === "ready" ? { ...r, state: "pending" } : r));
   redraw(cx);
   try {
-    view.rows = await sendBroadcast(live, body, (addr, msg) => sendAsPerson(exec, addr, msg), (row) => {
+    view.rows = await sendBroadcast(live, body, (addr, msg) => sendAutomatic(exec, (a, body) => sendAsPerson(exec, a, body), addr, msg), (row) => {
       if (view.gone) return;
       view.rows = view.rows.map((r) => (r.id === row.id ? { ...row } : r));
       redraw(cx);
@@ -68,7 +69,7 @@ export async function broadcastSend(view, cx) {
 
 function rowLine(t, r, sent) {
   const detail = r.detail ? ` - ${r.detail}` : "";
-  const label = !sent && (r.state === "offline" || r.state === "none") ? "Will not get it" : BROADCAST.states[r.state];
+  const label = !sent && (r.state === "offline" || r.state === "none") ? "Will not get it" : !sent && r.deafened ? "Deafened · will hold" : BROADCAST.states[r.state];
   return h_flex().id(`broadcast-row-${r.id}`).gap(10).items_center().flex_none()
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.machine ? `${r.name} (${r.machine})` : r.name))
     .child(div().flex_none().text_size(TEXT.label).text_color(stateColor(t, r.state)).child(`${label}${detail}`));
@@ -78,7 +79,7 @@ export function broadcastDraw(view, cx) {
   const t = theme();
   const p = props();
   if (!view.box) return div();
-  const n = view.rows.filter((r) => r.state === "ready" || r.state === "pending" || r.state === "delivered").length;
+  const n = view.rows.filter((r) => r.state === "ready" || r.state === "pending" || r.state === "delivered" || r.state === "deafened").length;
   const sent = finished(view);
   const can = Boolean(text(view)) && !view.busy && !view.started && n > 0;
   const go = (cx) => broadcastSend(view, cx);

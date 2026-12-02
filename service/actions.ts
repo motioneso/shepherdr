@@ -244,6 +244,15 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     }
     return { ok: true };
   }
+  if (b?.type === "deafen" && typeof b.on === "boolean") {
+    const address = chat(b.chat);
+    const terminal = hub.terminals.get(address);
+    if (terminal?.labels?.["herdr.role"] !== "coordinator") throw new Error("Choose a coordinator.");
+    const parts = address.split("/"), target = parts.pop()!;
+    const r = await exec(hub, ["sh", "-c", 'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", b.on ? "on" : "off", target], parts.length ? parts.join("/") : null, 35);
+    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "Deafen did not change.");
+    return { ok: true };
+  }
   if (b?.type === "mode" && typeof b.place === "string" && (b.mode === "autopilot" || b.mode === "regular")) {
     // Autopilot: herdr-task's, per space on this machine (a plain switch, as the window's header)
     if (b.place.includes("/")) throw new Error("Autopilot is set on that space's own machine.");

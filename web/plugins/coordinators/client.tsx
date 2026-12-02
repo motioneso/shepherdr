@@ -7,6 +7,7 @@
 // heartbeat" follows it while the heartbeat is empty. Every word is core/menus.js's or core/confirm.js's, as the window's.
 // On a phone the tabs, the shown tab's menu and the + menu's items are in the header's ⋯.
 import clsx from 'clsx'
+import { DeafenControl } from './DeafenControl.tsx'
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent } from 'react'
 import { attentionCounts } from '@client/attention.ts'
 import { openRole } from '@client/screens/Role.tsx'
@@ -86,6 +87,15 @@ function AutopilotHeader({ place }: { place: Place }) {
       ) : null}
     </div>
   )
+}
+
+function DeafenHeader({ place }: { place: Place }) {
+  const other = useUI((u) => !!u.term?.startsWith('t:'))
+  if (other || !place.assistantTab?.live) return null
+  return <DeafenControl deafened={!!place.deafened} change={async (on) => {
+    const r = await act({ type: 'deafen', chat: place.chat, on })
+    if (r.error) throw new Error(r.error)
+  }} />
 }
 
 /** The pane header's status (3.0's): a spinner while its agent works, "Needs you" while it waits on you, a dot once done */
@@ -767,7 +777,7 @@ export default definePlugin({
   setup(reg) {
     // the pane header (3.0's): Autopilot after the name and folder; then, past the gap, the status, × on hover and (the
     // terminal plugin's, order 15) Chat | Terminal
-    reg.placeHeader.push({ order: 10, View: AutopilotHeader }, { order: 12, View: StatusMark }, { order: 13, View: PaneEnd })
+    reg.placeHeader.push({ order: 9, View: DeafenHeader }, { order: 10, View: AutopilotHeader }, { order: 12, View: StatusMark }, { order: 13, View: PaneEnd })
     reg.views.tabBar = TabBar
     reg.views.spacePanel = SpacePanel
     reg.overlays.push(CloseAssistant, TabRename, TabMenu, CloseSpace)

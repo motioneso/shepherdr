@@ -28,6 +28,7 @@ beforeAll(async () => {
     settings: () => ({ dark: true }),
     closeOverlay() {},
     exec: async (_p, args) => {
+      if (_p === "sh") return { code: 0, stdout: '{"deafened":false}' };
       sends.push(args[2]);
       return args[2] === "t2" ? { code: 1, stderr: JSON.stringify({ error: { kind: "blocked", message: "x" } }) } : { code: 0, stdout: "{}" };
     },

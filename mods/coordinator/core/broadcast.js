@@ -16,7 +16,7 @@ export function broadcastTargets(spaces, terminals, machines = []) {
     if (machines.length && !ready.has(machine)) return { ...row, state: "offline", detail: "Machine not reachable" };
     const c = assistantOf(s, terminals);
     if (!c) return { ...row, state: "none", detail: "No coordinator running" };
-    return { ...row, address: c.address };
+    return { ...row, address: c.address, deafened: c.labels?.["herdr.deafened"] === "1" };
   });
 }
 
@@ -30,7 +30,10 @@ export function broadcastBody(text, names) {
 
 // A refused send, in a few words. r: { code, stdout, stderr } from hc send.
 export function sendOutcome(r) {
-  if (r?.code === 0) return { state: "delivered", detail: "" };
+  if (r?.code === 0) {
+    try { if (JSON.parse(r.stdout).deafened) return { state: "deafened", detail: "Held until undeafen" }; } catch { /* ordinary hc result */ }
+    return { state: "delivered", detail: "" };
+  }
   const raw = String(r?.stderr || r?.stdout || "").trim();
   let kind = null, message = raw;
   try { const e = JSON.parse(raw).error; kind = e?.kind ?? null; message = e?.message ?? raw; } catch { /* plain text */ }
@@ -56,5 +59,6 @@ export async function sendBroadcast(rows, text, send, onRow = () => {}) {
 
 export const broadcastSummary = (rows) => {
   const ok = rows.filter((r) => r.state === "delivered").length;
-  return `${ok} of ${rows.length} delivered`;
+  const held = rows.filter((r) => r.state === "deafened").length;
+  return `${ok} of ${rows.length} delivered` + (held ? `; ${held} deafened, held` : "");
 };

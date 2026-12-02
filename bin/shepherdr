@@ -63,7 +63,7 @@ RECORD = f"{APP}/data/shepherdr/installed.json"
 HOLD = f"{HERDR}/sync-hold"
 # Helpers on the PATH: their name, and where the link leads (under the app home).
 LINKS = {"herdr-task": "mods/tasks/bin/herdr-task", "herdr-artifact": "mods/artifacts/bin/herdr-artifact",
-         "herdr-secret": "bin/herdr-secret", "herdr-browser": "bin/herdr-browser", "shepherdr": "bin/shepherdr"}
+         "herdr-deafen": "mods/chat/deafen.py", "herdr-secret": "bin/herdr-secret", "herdr-browser": "bin/herdr-browser", "shepherdr": "bin/shepherdr"}
 # Written by Herdr into each mod (editor types): never ours, never touched.
 GENERATED = {"gpui-kit.d.ts", "jsconfig.json"}
 SKIP = {"__pycache__", ".DS_Store"}
@@ -73,6 +73,10 @@ LIVE_BLOCKS = ("tasks-thread-term", "artifacts-view-body")
 HOOKS = [  # (file under home, event, entry): the question and permission cards (the "needs" add-on)
     (".claude/settings.json", "SessionStart",
      {"matcher": "^(startup|resume|clear|compact)$", "hooks": [{"type": "command", "command": "sh '{app}/mods/chat/session-note.sh'", "timeout": 10}]}),
+    (".claude/settings.json", "UserPromptSubmit",
+     {"hooks": [{"type": "command", "command": "python3 '{app}/mods/chat/deafen.py' hook", "timeout": 30}]}),
+    (".codex/hooks.json", "UserPromptSubmit",
+     {"hooks": [{"type": "command", "command": "python3 '{app}/mods/chat/deafen.py' hook", "timeout": 30}]}),
     (".claude/settings.json", "PermissionRequest",
      {"hooks": [{"type": "command", "command": "sh '{app}/mods/chat/ask-hook.sh'", "timeout": 1800}]}),
     (".codex/hooks.json", "SessionStart",

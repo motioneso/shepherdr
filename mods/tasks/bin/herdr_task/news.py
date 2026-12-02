@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+from pathlib import Path
 import re
 import select
 import subprocess
@@ -323,6 +324,19 @@ def news_send(address, text, check=True):
     issued but not yet running. Not as a message from this terminal: no <hc from>.
     False when it can't take it now (a dialog of its own is open, or the person is writing to it:
     typing()): tried again next time. check=False: typing() was just asked."""
+    helper = Path(__file__).resolve().parents[3] / "chat" / "deafen.py"
+    if (hc_json(["get", address, "--json"]) or {}).get("labels", {}).get("herdr.deafened") == "1" and helper.is_file():
+        # Queue before typing checks: a durable hold is a successful news receipt.
+        # The prompt hook still catches raw hc and races with the switch.
+        held = subprocess.run(["python3", str(helper), "hold", address, text], capture_output=True, text=True)
+        if held.returncode != 0:
+            return False
+        if held.returncode == 0:
+            try:
+                if json.loads(held.stdout).get("deafened"):
+                    return True
+            except ValueError:
+                return False
     if check and typing(address):
         return False
     env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
