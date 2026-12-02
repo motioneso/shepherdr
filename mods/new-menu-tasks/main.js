@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, knownAgents, run, openOverlay, closeOverlay, props, window, keys, appHome } from "herdr";
-import { spaces, panes, terminals, inRender } from "./live.js";
+import { theme, knownAgents, run, openOverlay, closeOverlay, props, window, keys } from "herdr";
+import { spaces, panes, inRender } from "./live.js";
 import { coordinatorTab, requestCoordinator } from "./coordinator.js";
 import { H, TEXT, RADIUS } from "./ui.js";
 // The rows' words, the Coordinator's row and the agents offered: core/menus.js (the web app's + menu reads the same).
@@ -35,13 +35,12 @@ export default class NewMenu extends View {
       cx.notify();
     });
   }
-  row(id, icon, name, action, hint = "", enabled = true, tip = "") {
+  row(id, icon, name, action, hint = "", enabled = true) {
     const t = theme();
     // lib/ui.js's menu row sizes (32, a 16 icon slot); its icon may be a picture, so drawn here.
     return h_flex().id(id).h(H.lg).px(8).gap(8).rounded(RADIUS.control).items_center().flex_none()
       .text_color(enabled ? t.foreground : t.dim).when(enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
       .on_click(() => { if (enabled) { closeOverlay(props().overlay); action(); } })
-      .when(Boolean(tip) && !enabled, el => el.tooltip(tip))
       .child(div().size(16).flex_none().flex().items_center().justify_center().child(icon))
       .child(div().flex_1().min_w(0).truncate().child(name)).child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child(hint));
   }
@@ -60,7 +59,7 @@ export default class NewMenu extends View {
     const coordinate = () => coordTab ? run("tab.select", { id: coordTab.id }) : requestCoordinator(space);
     const canCoordinate = Boolean(coordTab || space);
     const aRow = assistantRow({ open: Boolean(coordTab) });
-    return v_flex().min_h(0).w_full().h(209 + H.lg + Math.min(10, Math.max(1, choices.length)) * H.lg).bg(t.popover).p(5).text_size(TEXT.body)
+    return v_flex().min_h(0).w_full().h(209 + Math.min(10, Math.max(1, choices.length)) * H.lg).bg(t.popover).p(5).text_size(TEXT.body)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -71,18 +70,6 @@ export default class NewMenu extends View {
         run("tab.new", { name: agent.name, space: space?.id, argv: agent.run });
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), NEW_MENU.terminal, () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
-      // The Remote sessions tab: claude.ai/code in a small built-in browser (bin/herdr-remote-view, which drives camofox).
-      .child(this.row("remote", svg("icons/shell.svg").size(14), "Remote sessions", () => {
-        const machine = space.machine ?? null;
-        const open = terminals().find(k => k.state === "live" && Array.isArray(k.argv) && k.argv.some(a => String(a).includes("herdr-remote-view")) && (String(k.address).includes("/") ? String(k.address).split("/")[0] : null) === machine);
-        const tab = open ? panes().find(p => p.terminal === open.address)?.tab : null;
-        if (tab) { run("tab.select", { id: tab }); return; }
-        // On another machine the viewer runs there, from that machine's own herdr-app folder.
-        const argv = machine
-          ? ["sh", "-c", 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "$HOME/.config/herdr-app/bin/herdr-remote-view"']
-          : [`${appHome()}/bin/herdr-remote-view`];
-        run("tab.new", { name: "Remote sessions", space: space.id, argv });
-      }, "", Boolean(space), "Open a space first. Remote sessions opens in the current space, on that space's computer."))
       .child(this.row("coordinator", svg("mods/coordinator/network.svg").size(14), aRow.label, coordinate,
         aRow.hint, canCoordinate))
       .child(div().h(28).flex_none().px(8).flex().items_center().text_size(TEXT.label).font_medium().text_color(t.dim).child(NEW_MENU.agents))

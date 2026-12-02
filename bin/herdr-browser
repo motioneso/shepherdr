@@ -40,16 +40,6 @@ fi
 name=$(printf %s "$task" | sed 's/[^A-Za-z0-9_-]/-/g; s/--*/-/g; s/^-//; s/-$//')
 session="herdr-$name"
 profile="$root/$name"
-# The remote profile holds the person's claude.ai sign-in (Remote sessions tab). Only herdr-browser-view,
-# which sets HERDR_BROWSER_VIEWER=remote and passes --own, may use it: no agent command, not even a
-# snapshot or a screenshot, and --name says nothing of it. This stops ordinary use and slips; an agent runs as
-# the same user, so it cannot stop one that goes round on purpose (the folder and agent-browser itself stay open).
-if [ "$(printf %s "$name" | tr A-Z a-z)" = remote ]; then
-  if [ -z "$own" ] || [ "${HERDR_BROWSER_VIEWER-}" != remote ]; then
-    echo "herdr-browser: the remote profile holds the person's claude.ai sign-in. Only the Remote sessions viewer in Herdr may use it; no agent may drive, snapshot or read it." >&2
-    exit 4
-  fi
-fi
 if [ -n "${show-}" ]; then
   printf '{"task":"%s","session":"%s","profile":"%s","pin":"%s"}\n' "$task" "$session" "$profile" "$PIN"
   exit 0
@@ -111,7 +101,7 @@ if [ -z "$own" ]; then
   fi
   touch "$root/$name.used" 2>/dev/null
 fi
-[ "$(printf %s "$name" | tr A-Z a-z)" = remote ] || [ -f "$root/$name.task" ] || printf '%s\n' "$task" > "$root/$name.task"
+[ -f "$root/$name.task" ] || printf '%s\n' "$task" > "$root/$name.task"
 
 # Pages see prefers-reduced-motion (Chrome draws them in software, so an animation costs a core);
 # an agent whose page must move turns it off with: set media no-preference.

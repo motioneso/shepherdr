@@ -14,23 +14,6 @@ import { on as addonOn } from "./addons.js";
 import { tabName } from "./core/menus.js";
 import { panes, terminals, inRender } from "./live.js";
 
-// Remote sessions (bin/herdr-remote-view): while its tab is the one on screen, remote.view
-// stays fresh. The viewer closes its browser when the file goes stale (the tab hidden, the window hidden).
-function remoteBeat() {
-  const isViewer = (k) => k.state === "live" && Array.isArray(k.argv) && k.argv.some((a) => String(a).includes("herdr-remote-view"));
-  if (window()?.visible === false) return;
-  const sp = hostSpaces().find((x) => x.active);
-  if (!sp) return;
-  const machine = sp.machine ?? null;
-  const t = terminals().find((k) => isViewer(k)
-    && (String(k.address).includes("/") ? String(k.address).split("/")[0] : null) === machine);
-  if (!t) return;
-  const tab = panes().find((p) => p.terminal === t.address)?.tab;
-  if (!tab || !sp.tabs.some((x) => x.id === tab && x.active)) return;
-  if (machine) exec("sh", ["-c", 'mkdir -p "$HOME/.herdr/browser" && touch "$HOME/.herdr/browser/remote.view"'], { on: machine }).catch(() => {});
-  else exec("sh", ["-c", 'mkdir -p "$1" && touch "$1/remote.view"', "x", `${home()}/.herdr/browser`]).catch(() => {});
-}
-
 function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -53,7 +36,6 @@ export default class Tabs extends View {
     // Agents parked behind a chat whose tab or space closed end, as their pane would have (the
     // Agents list did this; the layout has none now).
     cx.timer.every(5000, () => sweep());
-    cx.timer.every(3000, () => remoteBeat());
     // A layout with an Inbox panel (mods/inbox) shows its count on the Inbox tab; it is read here, so it
     // is right while that panel is closed.
     let counting = false;
@@ -267,7 +249,7 @@ export default class Tabs extends View {
       .on_mouse_move((e) => { this.right = e.position.x - e.local_position.x + e.bounds.width; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(tabsShown ? shown.map(item) : []))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu-tasks", kind: "popup", width: 250, height: 543 + 32, props: { right: this.right } })))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu-tasks", kind: "popup", width: 250, height: 543, props: { right: this.right } })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts && !inboxPanel ? inboxList.length : 0, greens ? readyList.length : 0]))
