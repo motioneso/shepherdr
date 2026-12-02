@@ -130,6 +130,7 @@ function layoutPicture(force) {
   if (force || JSON.stringify(S.imgCells) !== prev) {
     w("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[2J");
     S.drawn = false;
+    bar();
     cdp.restartCast();
   }
 }

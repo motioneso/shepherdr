@@ -80,5 +80,42 @@ class FindsAgentBrowser(unittest.TestCase):
                 self.assertNotIn("agent-browser install", r.stderr)
 
 
+class RemoteProfileIsGuarded(unittest.TestCase):
+    """The remote profile holds the person's claude.ai sign-in: only the Remote sessions viewer may use it."""
+
+    def call(self, args, **extra):
+        with tempfile.TemporaryDirectory() as d:
+            stub = os.path.join(d, "agent-browser")
+            with open(stub, "w") as f:
+                f.write(ECHO)
+            os.chmod(stub, 0o755)
+            env = {"HOME": d, "PATH": SHORT_PATH, "HERDR_BROWSER_BIN": stub, **extra}
+            r = subprocess.run([SCRIPT, *args], env=env, capture_output=True, text=True, timeout=30)
+            self.assertFalse(os.path.exists(os.path.join(d, ".herdr", "browser", "remote.task")))
+            return r
+
+    def test_agent_commands_are_refused(self):
+        for verb in (["open", "https://claude.ai"], ["snapshot", "-i"], ["screenshot"], ["get", "url"], ["cookies"]):
+            r = self.call(["--task", "remote", *verb])
+            self.assertEqual(r.returncode, 4, verb)
+            self.assertIn("no agent may", r.stderr)
+
+    def test_own_alone_is_not_enough(self):
+        self.assertEqual(self.call(["--own", "--task", "remote", "screenshot"]).returncode, 4)
+
+    def test_task_environment_variable_is_refused_too(self):
+        self.assertEqual(self.call(["snapshot"], HERDR_BROWSER_TASK="remote").returncode, 4)
+
+    def test_name_does_not_describe_it(self):
+        self.assertEqual(self.call(["--name", "--task", "remote"]).returncode, 4)
+
+    def test_only_the_viewer_gets_through(self):
+        r = self.call(["--own", "--task", "remote", "get", "url"], HERDR_BROWSER_VIEWER="remote")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_other_tasks_are_unchanged(self):
+        self.assertEqual(self.call(["--own", "--task", "gene#88", "get", "url"]).returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
