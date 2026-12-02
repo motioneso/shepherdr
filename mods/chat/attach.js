@@ -46,6 +46,12 @@ if (urls && urls.count > 0) {
 }
 `;
 
+// The X11 clipboard's text ("" when it holds none).
+export async function clipboardText() {
+  const r = await exec("sh", ["-c", 'DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t UTF8_STRING -o 2>/dev/null || DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -o 2>/dev/null']);
+  return r?.stdout ?? "";
+}
+
 export async function fromClipboard() {
   const dir = `${appHome()}/data/chat-attach`;
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
@@ -106,7 +112,7 @@ export function prune() {
 
 // Images shown in the chat (thumbnails, the viewer): `image()` loads from the app's folder, so
 // each one is linked (or copied, or fetched from `machine` via `hc exec`) into data/chat-attach/view,
-// with its pixel size for fitting. Resolves { <path>: { rel, w, h } } for the ones that exist.
+// with its pixel size for fitting. FFmpeg 6 rejects a space separator, so ffprobe prints WxH. Resolves { <path>: { rel, w, h } } for the ones that exist.
 const VIEW = `
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 d="$1"; m="$2"; shift 2; mkdir -p "$d"
@@ -126,7 +132,7 @@ for p in "$@"; do
   else
     continue
   fi
-  s=$(magick identify -format '%w %h' "$d/$n[0]" 2>/dev/null) || s=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=' ' "$d/$n" 2>/dev/null) || s=$(sips -g pixelWidth -g pixelHeight "$d/$n" 2>/dev/null | awk '/pixelWidth/{w=$2}/pixelHeight/{h=$2}END{if(w&&h)print w,h}')
+  s=$(magick identify -format '%w %h' "$d/$n[0]" 2>/dev/null) || { s=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$d/$n" 2>/dev/null) && s=$(printf '%s' "$s" | tr x ' ') && [ -n "$s" ]; } || s=$(sips -g pixelWidth -g pixelHeight "$d/$n" 2>/dev/null | awk '/pixelWidth/{w=$2}/pixelHeight/{h=$2}END{if(w&&h)print w,h}')
   [ -n "$s" ] || continue
   printf '%s\\t%s\\t%s\\n' "$p" "$n" "$s"
 done

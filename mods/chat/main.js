@@ -176,6 +176,8 @@ function parts(text) {
 const EMPTY_OBJ = Object.freeze({});
 const EMPTY_NEWS = Object.freeze({ inline: new Map(), extra: Object.freeze([]) });
 let bound = false;
+// Linux without Wayland: the app's text boxes don't report image pastes there.
+const X11 = process.platform === "linux" && !process.env.WAYLAND_DISPLAY;
 
 export default class Chat extends View {
   init(_props, cx) {
@@ -270,6 +272,14 @@ export default class Chat extends View {
       const got = await attach.fromClipboard().catch(() => []);
       if (got.length) { this.addFiles(got); this.saveSoon(cx); cx.notify(); }
     }));
+    // X11 never raises paste_other, so Ctrl+V comes here (chat_paste): an image or copied files
+    // attach, anything else pastes as text.
+    this.pasteX11 = (cx) => cx.spawn(async (cx) => {
+      const got = await attach.fromClipboard().catch(() => []);
+      if (got.length) { this.addFiles(got); this.saveSoon(cx); cx.notify(); return; }
+      const text = await attach.clipboardText().catch(() => "");
+      if (text) { this.box.replace(text); cx.notify(); }
+    });
     this.wasFocused = false;
     // Up/Down/Tab/Escape reach the textarea first, which keeps them. While the "/" list shows
     // (chat_slash) or the box is empty or showing a recalled message (chat_recall), these
@@ -288,6 +298,7 @@ export default class Chat extends View {
           { keystroke: "shift-enter", action: "chat_find_prev", context: `chat_find > ${ctx}` },
           { keystroke: "up", action: "chat_recall_up", context: `chat_recall > ${ctx}` },
           { keystroke: "down", action: "chat_recall_down", context: `chat_recall > ${ctx}` });
+        if (X11) keys.push({ keystroke: "ctrl-v", action: "chat_paste", context: `chat_paste > ${ctx}` });
       }
       try { cx.bind_keys(keys); } catch {}
     }
@@ -3930,8 +3941,10 @@ export default class Chat extends View {
     return div().flex_none().w_full().max_w(COLUMN + 28).mx_auto().px(14).pt(8).child(v_flex().id("chat-composer").w_full().rounded(10).border_1()
       // Esc stops a working agent while the box is empty and nothing is open over it.
       .key_context([list.length ? "chat_slash" : recallable ? "chat_recall" : "chat_composer",
-        st === "working" && !list.length && !this.box.value().trim() && !this.quote ? "chat_stop" : null].filter(Boolean).join(" "))
+        st === "working" && !list.length && !this.box.value().trim() && !this.quote ? "chat_stop" : null,
+        X11 ? "chat_paste" : null].filter(Boolean).join(" "))
       .on_action("chat_stop", take((cx) => this.stop(cx)))
+      .on_action("chat_paste", take((cx) => this.pasteX11(cx)))
       .on_action("chat_slash_up", take(() => { this.slashSel = (sel + list.length - 1) % list.length; }))
       .on_action("chat_slash_down", take(() => { this.slashSel = (sel + 1) % list.length; }))
       .on_action("chat_slash_take", take((cx) => this.pick(list[sel], cx)))
