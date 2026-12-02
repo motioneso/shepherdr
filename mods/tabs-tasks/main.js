@@ -14,11 +14,10 @@ import { on as addonOn } from "./addons.js";
 import { tabName } from "./core/menus.js";
 import { panes, terminals, inRender } from "./live.js";
 
-// Remote sessions (bin/herdr-browser-view --remote): while its tab is the one on screen, remote.view
+// Remote sessions (bin/herdr-remote-view): while its tab is the one on screen, remote.view
 // stays fresh. The viewer closes its browser when the file goes stale (the tab hidden, the window hidden).
 function remoteBeat() {
-  const isViewer = (k) => k.state === "live" && Array.isArray(k.argv) && k.argv.includes("--remote")
-    && k.argv.some((a) => String(a).includes("herdr-browser-view"));
+  const isViewer = (k) => k.state === "live" && Array.isArray(k.argv) && k.argv.some((a) => String(a).includes("herdr-remote-view"));
   if (window()?.visible === false) return;
   const sp = hostSpaces().find((x) => x.active);
   if (!sp) return;

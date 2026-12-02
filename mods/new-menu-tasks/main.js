@@ -71,17 +71,16 @@ export default class NewMenu extends View {
         run("tab.new", { name: agent.name, space: space?.id, argv: agent.run });
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), NEW_MENU.terminal, () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
-      // The Remote sessions tab: claude.ai/code in a small built-in browser (bin/herdr-browser-view --remote).
+      // The Remote sessions tab: claude.ai/code in a small built-in browser (bin/herdr-remote-view, which drives camofox).
       .child(this.row("remote", svg("icons/shell.svg").size(14), "Remote sessions", () => {
         const machine = space.machine ?? null;
-        const open = terminals().find(k => k.state === "live" && Array.isArray(k.argv) && k.argv.includes("--remote")
-          && k.argv.some(a => String(a).includes("herdr-browser-view")) && (String(k.address).includes("/") ? String(k.address).split("/")[0] : null) === machine);
+        const open = terminals().find(k => k.state === "live" && Array.isArray(k.argv) && k.argv.some(a => String(a).includes("herdr-remote-view")) && (String(k.address).includes("/") ? String(k.address).split("/")[0] : null) === machine);
         const tab = open ? panes().find(p => p.terminal === open.address)?.tab : null;
         if (tab) { run("tab.select", { id: tab }); return; }
         // On another machine the viewer runs there, from that machine's own herdr-app folder.
         const argv = machine
-          ? ["sh", "-c", 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "$HOME/.config/herdr-app/bin/herdr-browser-view" "$@"', "x", "--remote"]
-          : [`${appHome()}/bin/herdr-browser-view`, "--remote"];
+          ? ["sh", "-c", 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "$HOME/.config/herdr-app/bin/herdr-remote-view"']
+          : [`${appHome()}/bin/herdr-remote-view`];
         run("tab.new", { name: "Remote sessions", space: space.id, argv });
       }, "", Boolean(space), "Open a space first. Remote sessions opens in the current space, on that space's computer."))
       .child(this.row("coordinator", svg("mods/coordinator/network.svg").size(14), aRow.label, coordinate,

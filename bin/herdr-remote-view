@@ -1,0 +1,512 @@
+#!/usr/bin/env node
+// herdr-remote-view: the Remote sessions tab. claude.ai/code in camofox (the stealth browser run as the
+// user service camofox-browser, 127.0.0.1:5185), drawn live in a terminal with the Kitty graphics protocol.
+// Mouse, keys and paste go back to the page.
+//
+// Sign-in. The person's claude.ai sign-in lives in a camofox user of its own. Its name is a random string
+// kept in ~/.herdr/browser/remote.camofox (mode 600), made on the first run. This script is the only
+// thing that uses it, and it never prints it, passes it in argv or logs it. camofox keeps that user's
+// cookies and storage itself (~/.camofox/profiles) and restores them when the user's session is made again.
+// No agent is given the name, but camofox has no login and the name sits in plain files and in its log, so
+// this stops slips, not a process that goes looking (docs/remote-sessions.md).
+//
+// Only while shown. mods/tabs-tasks touches ~/.herdr/browser/remote.view every 3 s while this tab is on
+// screen. Once the file is REMOTE_HIDE_MS stale the camofox session (its tab and page) is closed, which
+// saves the sign-in first, and it opens again when the file turns fresh. The tab closing does the same.
+//
+// Pictures. camofox has no push stream, so a screenshot is asked for, quickly after a click, key or change
+// and slowly otherwise. A picture is drawn only when its bytes differ from the one on screen. A new picture
+// goes up as a second image and the old one is deleted after, so nothing blanks between them. The screen
+// is cleared only when the state changes or the size really does.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { StringDecoder } = require("string_decoder");
+const { execFile } = require("child_process");
+
+const BASE = (process.env.CAMOFOX_URL || "http://127.0.0.1:5185").replace(/\/+$/, "");
+const REMOTE_URL = "https://claude.ai/code";
+const HIDE_MS = 20000;
+const FAST_MS = 120;       // between pictures while something is changing
+const SLOW_MS = 700;       // between pictures on a still page
+const FAST_FOR_MS = 3000;  // how long after a change or input it stays fast
+const MAX_W = 1600, MAX_H = 1000;
+
+const HOME = process.env.HOME;
+const ROOT = path.join(HOME, ".herdr", "browser");
+const VIEW = path.join(ROOT, "remote.view");
+const IDFILE = path.join(ROOT, "remote.camofox");
+
+const out = process.stdout;
+const w = (s) => out.write(s);
+const sleepRaw = (ms) => new Promise((r) => setTimeout(r, ms));
+let wakeFn = null;
+// Sleeps ms, or less when something (input, a resize) wakes it.
+const nap = (ms) => new Promise((r) => { const t = setTimeout(() => { wakeFn = null; r(); }, ms); wakeFn = () => { clearTimeout(t); wakeFn = null; r(); }; });
+const wake = () => { if (wakeFn) wakeFn(); };
+
+// ---- the camofox user ----
+
+function userName() {
+  fs.mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+  try {
+    const v = fs.readFileSync(IDFILE, "utf8").trim();
+    if (v) return v;
+  } catch {}
+  const v = "herdr-remote-" + crypto.randomBytes(18).toString("hex");
+  try { fs.writeFileSync(IDFILE, v + "\n", { mode: 0o600, flag: "wx" }); } catch {}
+  return fs.readFileSync(IDFILE, "utf8").trim();
+}
+const UID = userName();
+
+// One call to camofox. Returns { status, json, buf }; status 0 when it didn't answer.
+async function api(method, p, body, ms = 20000) {
+  try {
+    const q = method === "GET" ? `?userId=${encodeURIComponent(UID)}` : "";
+    const res = await fetch(BASE + p + q, {
+      method,
+      headers: body ? { "content-type": "application/json" } : undefined,
+      body: body ? JSON.stringify({ userId: UID, ...body }) : undefined,
+      signal: AbortSignal.timeout(ms),
+    });
+    const buf = Buffer.from(await res.arrayBuffer());
+    let json = null;
+    if (!/^image\//.test(res.headers.get("content-type") || "")) { try { json = JSON.parse(buf.toString("utf8")); } catch {} }
+    return { status: res.status, json, buf };
+  } catch {
+    return { status: 0, json: null, buf: null };
+  }
+}
+
+// ---- state ----
+
+const S = {
+  state: "opening",    // opening | live | paused | error
+  why: "",
+  cols: out.columns || 80, rows: out.rows || 24,
+  cellW: 0, cellH: 0,
+  pixelMouse: false,
+  url: "",
+  tab: null,           // camofox's id of the page
+  page: null,          // { w, h } the page's size in CSS px (= the picture's pixels)
+  rect: null,          // where the picture is, in terminal px
+  imgCells: null,
+  imgId: 0,            // the image on screen (1 or 2), 0 for none
+  hash: null,
+  buttons: [],
+  lastChange: 0, lastInput: 0,
+  viewW: 0, viewH: 0,  // the page size last asked of camofox
+  resize: false,
+  focused: true,
+};
+
+// ---- terminal ----
+
+function setup() {
+  w("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J");
+  w("\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u");
+  w("\x1b[?1016h\x1b[?1016$p");
+  w("\x1b[16t");
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+}
+let restored = false;
+function restore() {
+  if (restored) return;
+  restored = true;
+  try { out.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?7h\x1b[?25h\x1b[?1049l"); } catch {}
+}
+async function quit(code = 0) {
+  restore();
+  try { await Promise.race([closeSession(), sleepRaw(5000)]); } catch {}
+  process.exit(code);
+}
+process.on("uncaughtException", () => quit(1));
+process.on("SIGTERM", () => quit(0));
+process.on("SIGHUP", () => quit(0));
+process.on("SIGINT", () => quit(0));
+process.on("exit", restore);
+let resizeTimer = null;
+process.on("SIGWINCH", () => {
+  S.cols = out.columns; S.rows = out.rows;
+  w("\x1b[16t");
+  layoutPicture(true);
+  paint();
+  // The page is resized to the new area once the window has settled.
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { S.resize = true; wake(); }, 400);
+});
+
+// The picture fitted whole into the area above the status bar, centred across, at the top.
+function layoutPicture(force) {
+  if (!S.cellW || !S.cellH) return;
+  const areaRows = Math.max(1, S.rows - 1), areaW = S.cols * S.cellW, areaH = areaRows * S.cellH;
+  const prev = JSON.stringify(S.imgCells);
+  if (!S.page) { S.imgCells = null; S.rect = null; }
+  else {
+    const s = Math.min(areaW / S.page.w, areaH / S.page.h);
+    const cols = Math.max(1, Math.min(S.cols, Math.round((S.page.w * s) / S.cellW)));
+    const rows = Math.max(1, Math.min(areaRows, Math.round((S.page.h * s) / S.cellH)));
+    const col = Math.floor((S.cols - cols) / 2);
+    S.imgCells = { col, row: 0, cols, rows };
+    S.rect = { x: col * S.cellW, y: 0, w: cols * S.cellW, h: rows * S.cellH };
+  }
+  if (force || JSON.stringify(S.imgCells) !== prev) {
+    clearScreen();
+    bar();
+    S.hash = null;   // the next picture is drawn even if its bytes match
+  }
+}
+function clearScreen() {
+  w("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[2J");
+  S.imgId = 0;
+}
+
+// The PNG as a new image over the picture's cells; the one it replaces is deleted after it is placed.
+function drawFrame(buf) {
+  const c = S.imgCells;
+  if (!c) return;
+  const id = S.imgId === 1 ? 2 : 1, old = S.imgId;
+  const b64 = buf.toString("base64");
+  let s = `\x1b7\x1b[${c.row + 1};${c.col + 1}H`;
+  const CH = 4096;
+  for (let i = 0; i < b64.length; i += CH) {
+    const chunk = b64.slice(i, i + CH), more = i + CH < b64.length ? 1 : 0;
+    s += i === 0
+      ? `\x1b_Ga=T,f=100,t=d,i=${id},p=1,q=2,C=1,z=-1,c=${c.cols},r=${c.rows},m=${more};${chunk}\x1b\\`
+      : `\x1b_Gm=${more};${chunk}\x1b\\`;
+  }
+  s += "\x1b8";
+  if (old) s += `\x1b_Ga=d,d=I,i=${old},q=2\x1b\\`;
+  S.imgId = id;
+  w(s);
+}
+
+// ---- the status bar, and the centred notes when there is no picture ----
+
+const ESC = (c) => `\x1b[${c}m`;
+function paint() {
+  S.buttons = [];
+  if (S.state !== "live") {
+    clearScreen();
+    const lines = {
+      opening: ["Opening claude.ai/code…"],
+      paused: ["Paused while this tab is hidden.", "The browser page closes to save memory and opens again when you come back. You stay signed in."],
+      error: [S.why || "The browser didn't answer."],
+    }[S.state] ?? [];
+    const rows = lines.flatMap((l, i) => wrap(l, Math.max(1, S.cols - 2)).map((t) => [t, i > 0])).slice(0, Math.max(1, S.rows - 1));
+    const top = Math.max(0, Math.floor((S.rows - 1) / 2) - rows.length);
+    rows.forEach(([l, dim], j) => { w(`\x1b[${top + j + 1};${Math.max(1, Math.floor((S.cols - l.length) / 2) + 1)}H${dim ? ESC(2) : ""}${l}${ESC(0)}`); });
+  }
+  bar();
+}
+
+function wrap(text, width) {
+  const res = [];
+  let line = "";
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${word}` : word;
+    if (next.length <= width) { line = next; continue; }
+    if (line) res.push(line);
+    line = word.slice(0, width);
+  }
+  if (line || !res.length) res.push(line);
+  return res;
+}
+
+function button(row, x, label) {
+  w(`\x1b[${row + 1};${x + 1}H${ESC("4;34")}${label}${ESC(0)}`);
+}
+
+function bar() {
+  const row = S.rows - 1, W = S.cols;
+  w(`\x1b[${row + 1};1H\x1b[2K`);
+  const live = S.state === "live";
+  const left = live ? [ESC(32), "● Live"] : [ESC(2), "○ Off"];
+  const btns = live ? [["‹ Back", () => enqueue({ k: "nav", op: "back" })], ["↻ Reload", () => enqueue({ k: "nav", op: "refresh" })]] : [];
+  const keys = live ? "Alt+← back · Ctrl+R reload" : "";
+  const bw = btns.reduce((n, [l]) => n + l.length + 2, 0);
+  const lw = left[1].length + 3;
+  let room = W - lw - bw - 1;
+  const showKeys = keys && room - keys.length - 3 > 16;
+  if (showKeys) room -= keys.length + 3;
+  const url = (S.url || "").replace(/^https?:\/\//, "");
+  const u = url.length > room ? url.slice(0, Math.max(0, room - 1)) + "…" : url;
+  w(` ${left[0]}${left[1]}${ESC(0)}  ${ESC(2)}${u}${ESC(0)}`);
+  let x = W - bw - (showKeys ? keys.length + 3 : 0);
+  if (showKeys) { w(`\x1b[${row + 1};${x + 1}H${ESC(2)}${keys}${ESC(0)}`); x += keys.length + 3; }
+  for (const [l, fn] of btns) { button(row, x, l); S.buttons.push({ row, x0: x, x1: x + l.length, fn }); x += l.length + 2; }
+}
+
+function setState(st, why = "") {
+  if (S.state === st && S.why === why) return;
+  S.state = st; S.why = why;
+  if (st !== "live") { S.page = null; S.imgCells = null; S.rect = null; S.hash = null; }
+  else clearScreen();   // the note goes before the picture
+  paint();
+}
+
+// ---- the page in camofox ----
+
+const shownNow = () => { try { return Date.now() - fs.statSync(VIEW).mtimeMs < HIDE_MS; } catch { return false; } };
+
+// Closing the user's session closes its page, and camofox saves the sign-in as it does.
+async function closeSession() {
+  S.tab = null;
+  await api("DELETE", `/sessions/${encodeURIComponent(UID)}`, undefined, 8000);
+}
+
+const down = () => `Camofox isn't answering at ${BASE}. It is the user service camofox-browser; on another computer it needs to run there too.`;
+
+// The area the page should fill, as the browser's window size.
+function wantedView() {
+  const areaW = Math.max(1, S.cols * (S.cellW || 9)), areaH = Math.max(1, (S.rows - 1) * (S.cellH || 18));
+  const s = Math.min(1, MAX_W / areaW, MAX_H / areaH);
+  return { w: Math.max(200, Math.round(areaW * s)), h: Math.max(150, Math.round(areaH * s)) };
+}
+async function setViewport() {
+  const v = wantedView();
+  S.resize = false;
+  if (!S.tab || (v.w === S.viewW && v.h === S.viewH)) return;
+  S.viewW = v.w; S.viewH = v.h;
+  await api("POST", `/tabs/${S.tab}/viewport`, { width: v.w, height: v.h });
+}
+
+// The session's own page when there is one (the viewer was restarted), else a new one.
+async function openTab() {
+  const l = await api("GET", "/tabs");
+  if (l.status === 0) { setState("error", down()); return false; }
+  const have = (l.json?.tabs || []).find((t) => t.listItemId === "remote");
+  if (have) S.tab = have.tabId;
+  else {
+    const c = await api("POST", "/tabs", { sessionKey: "remote", url: REMOTE_URL }, 60000);
+    if (c.status !== 200 || !c.json?.tabId) { setState("error", c.status === 0 ? down() : "camofox couldn't open claude.ai/code."); return false; }
+    S.tab = c.json.tabId;
+  }
+  S.viewW = 0; S.viewH = 0;
+  await setViewport();
+  return true;
+}
+
+// The PNG's own size: its header holds width and height.
+const pngSize = (b) => (b.length > 24 && b.readUInt32BE(1) === 0x504e470d) ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null;
+
+let lastUrlAt = 0, fails = 0;
+async function frameStep() {
+  if (S.resize) await setViewport();
+  const r = await api("GET", `/tabs/${S.tab}/screenshot`, undefined, 15000);
+  if (r.status === 404) { S.tab = null; return; }   // the page was closed by camofox (idle): make another
+  if (r.status !== 200 || !r.buf) {
+    if (++fails >= 3) { fails = 0; S.tab = null; if (r.status === 0) setState("error", down()); await nap(3000); }
+    else await nap(1000);
+    return;
+  }
+  fails = 0;
+  if (S.state !== "live") setState("live");
+  const size = pngSize(r.buf);
+  if (size && (!S.page || size.w !== S.page.w || size.h !== S.page.h)) { S.page = size; layoutPicture(false); }
+  const h = crypto.createHash("md5").update(r.buf).digest("hex");
+  if (h !== S.hash) {
+    S.hash = h;
+    S.lastChange = Date.now();
+    drawFrame(r.buf);
+  }
+  if (Date.now() - lastUrlAt > 2000) {
+    lastUrlAt = Date.now();
+    const l = await api("GET", "/tabs");
+    const u = (l.json?.tabs || []).find((t) => t.tabId === S.tab)?.url;
+    if (u && u !== S.url) { S.url = u; bar(); }
+  }
+  const active = Date.now() - Math.max(S.lastChange, S.lastInput) < FAST_FOR_MS;
+  await nap(active ? FAST_MS : SLOW_MS);
+}
+
+async function main() {
+  // The first page is sized to the terminal, so it waits a moment for the cell size.
+  for (let i = 0; i < 20 && !S.cellW; i++) await sleepRaw(50);
+  for (;;) {
+    if (!shownNow()) {
+      if (S.state !== "paused") { setState("paused"); await closeSession(); }
+      await nap(1000);
+      continue;
+    }
+    if (!S.tab) {
+      if (S.state !== "error") setState("opening");
+      if (!(await openTab())) { await nap(5000); continue; }
+    }
+    await frameStep();
+  }
+}
+
+// ---- input: a queue, so keys and clicks reach the page in the order they were made ----
+
+const Q = [];
+let busy = false;
+function enqueue(a) {
+  if (S.state !== "live" || !S.tab) return;
+  S.lastInput = Date.now();
+  const last = Q[Q.length - 1];
+  if (a.k === "text" && last?.k === "text") last.text += a.text;
+  else if (a.k === "wheel" && last?.k === "wheel") { last.dy += a.dy; last.x = a.x; last.y = a.y; }
+  else Q.push(a);
+  wake();
+  pump();
+}
+async function pump() {
+  if (busy) return;
+  busy = true;
+  try {
+    while (Q.length) {
+      const a = Q.shift();
+      const t = S.tab;
+      if (!t) { Q.length = 0; break; }
+      if (a.k === "click") await api("POST", `/tabs/${t}/click`, { coordinates: { x: a.x, y: a.y } });
+      else if (a.k === "wheel") await api("POST", `/tabs/${t}/mouse-wheel`, { x: a.x, y: a.y, deltaY: a.dy });
+      else if (a.k === "press") await api("POST", `/tabs/${t}/press`, { key: a.key });
+      else if (a.k === "nav") await api("POST", `/tabs/${t}/${a.op}`, {});
+      else if (a.k === "text") {
+        // A new line in pasted text is Shift+Enter (a new line in the box), never Enter (which sends).
+        const parts = a.text.split(/\r\n|\r|\n/);
+        for (let i = 0; i < parts.length; i++) {
+          if (i > 0) await api("POST", `/tabs/${t}/press`, { key: "Shift+Enter" });
+          if (parts[i]) await api("POST", `/tabs/${t}/type`, { mode: "keyboard", text: parts[i], delay: 0 });
+        }
+      }
+      S.lastInput = Date.now();
+      wake();
+    }
+  } finally { busy = false; }
+}
+
+function toPage(px, py) {
+  const r = S.rect;
+  if (!r || !S.page || px < r.x || py < r.y || px >= r.x + r.w || py >= r.y + r.h) return null;
+  return { x: Math.round(((px - r.x) / r.w) * S.page.w), y: Math.round(((py - r.y) / r.h) * S.page.h) };
+}
+
+function mouse(b, x, y, release) {
+  const px = S.pixelMouse ? x - 1 : (x - 0.5) * (S.cellW || 10), py = S.pixelMouse ? y - 1 : (y - 0.5) * (S.cellH || 20);
+  const cell = { col: Math.floor(px / (S.cellW || 10)), row: Math.floor(py / (S.cellH || 20)) };
+  const motion = b & 32, wheel = b & 64, btn = b & 3;
+  if (motion || release) return;
+  if (!wheel) {
+    const hit = S.buttons.find((k) => k.row === cell.row && cell.col >= k.x0 && cell.col < k.x1);
+    if (hit) { hit.fn(); return; }
+  }
+  const p = toPage(px, py);
+  if (!p) return;
+  if (wheel) {
+    const d = 100;
+    if (btn === 0) enqueue({ k: "wheel", x: p.x, y: p.y, dy: -d });
+    else if (btn === 1) enqueue({ k: "wheel", x: p.x, y: p.y, dy: d });
+    return;
+  }
+  if (btn === 0) enqueue({ k: "click", x: p.x, y: p.y });
+}
+
+const SPECIAL = new Set(["Enter", "Tab", "Backspace", "Escape", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"]);
+const KITTY_CODE = { 13: "Enter", 9: "Tab", 127: "Backspace", 8: "Backspace", 27: "Escape" };
+const CSI_LETTER = { A: "ArrowUp", B: "ArrowDown", C: "ArrowRight", D: "ArrowLeft", H: "Home", F: "End", P: "F1", Q: "F2", R: "F3", S: "F4" };
+const CSI_TILDE = { 2: "Insert", 3: "Delete", 5: "PageUp", 6: "PageDown", 7: "Home", 8: "End", 15: "F5", 17: "F6", 18: "F7", 19: "F8", 20: "F9", 21: "F10", 23: "F11", 24: "F12" };
+
+// One key: its name (a character, or one of SPECIAL) and kitty-style modifiers (1 + bits).
+function key(k, m = 1) {
+  const bits = m - 1, shift = bits & 1, alt = bits & 2, ctrl = bits & 4, meta = bits & 8;
+  if (alt && k === "ArrowLeft") return enqueue({ k: "nav", op: "back" });
+  if (alt && k === "ArrowRight") return enqueue({ k: "nav", op: "forward" });
+  if ((ctrl && !alt && (k === "r" || k === "R")) || k === "F5") return enqueue({ k: "nav", op: "refresh" });
+  if (ctrl && !alt && !shift && (k === "v" || k === "V")) return pasteClipboard();
+  const named = SPECIAL.has(k);
+  // Plain characters (a capital included) are typed; anything with Ctrl, Alt or Meta, and the named keys, are pressed.
+  if (!named && !ctrl && !alt && !meta) return enqueue({ k: "text", text: k });
+  const mods = [ctrl && "Control", alt && "Alt", meta && "Meta", shift && "Shift"].filter(Boolean);
+  const name = named ? k : (k.length === 1 ? k.toLowerCase() : k);
+  enqueue({ k: "press", key: [...mods, name].join("+") });
+}
+
+function pasteClipboard() {
+  execFile("wl-paste", ["-n", "-t", "text"], { timeout: 5000, maxBuffer: 4 << 20 }, (err, stdout) => {
+    if (!err && stdout) enqueue({ k: "text", text: String(stdout) });
+  });
+}
+
+const dec = new StringDecoder("utf8");
+let buf = "", escTimer = null;
+process.stdin.on("data", (d) => { buf += dec.write(d); parse(); });
+
+function parse() {
+  clearTimeout(escTimer);
+  while (buf.length) {
+    if (buf[0] !== "\x1b") {
+      const ch = String.fromCodePoint(buf.codePointAt(0));
+      buf = buf.slice(ch.length);
+      if (ch === "\r" || ch === "\n") key("Enter");
+      else if (ch === "\t") key("Tab");
+      else if (ch === "\x7f" || ch === "\b") key("Backspace");
+      else if (ch.charCodeAt(0) < 32) key(String.fromCharCode(ch.charCodeAt(0) + 96), 5);
+      else key(ch);
+      continue;
+    }
+    let m;
+    if (buf.startsWith("\x1b[200~")) {
+      const end = buf.indexOf("\x1b[201~");
+      if (end < 0) break;
+      enqueue({ k: "text", text: buf.slice(6, end) });
+      buf = buf.slice(end + 6);
+    } else if ((m = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(buf))) {
+      buf = buf.slice(m[0].length);
+      mouse(+m[1], +m[2], +m[3], m[4] === "m");
+    } else if ((m = /^\x1b\[\?(\d+);(\d+)\$y/.exec(buf))) {
+      buf = buf.slice(m[0].length);
+      if (m[1] === "1016") S.pixelMouse = m[2] === "1" || m[2] === "3";
+    } else if ((m = /^\x1b\[(\d+);(\d+);(\d+)t/.exec(buf))) {
+      buf = buf.slice(m[0].length);
+      if (m[1] === "6") {
+        const h = +m[2], wd = +m[3], changed = h !== S.cellH || wd !== S.cellW;
+        S.cellH = h; S.cellW = wd;
+        if (changed) { layoutPicture(true); paint(); S.resize = true; wake(); }
+      }
+    } else if ((m = /^\x1b\[([\d;:]*)([A-Za-z~])/.exec(buf))) {
+      buf = buf.slice(m[0].length);
+      csi(m[1], m[2]);
+    } else if ((m = /^\x1bO([A-Z])/.exec(buf))) {
+      buf = buf.slice(m[0].length);
+      if (CSI_LETTER[m[1]]) key(CSI_LETTER[m[1]]);
+    } else if (buf.length >= 2 && buf[1] !== "[" && buf[1] !== "O") {
+      const ch = String.fromCodePoint(buf.codePointAt(1));
+      buf = buf.slice(1 + ch.length);
+      key(ch, 3);
+    } else if (buf.length > 64 || (buf.length >= 2 && !/^\x1b[\[O][\x20-\x7e]*$/.test(buf))) {
+      buf = buf.slice(1);
+    } else {
+      // A lone Escape, or the rest of a sequence still on its way.
+      escTimer = setTimeout(() => { if (buf === "\x1b") { buf = ""; key("Escape"); } else if (buf) { buf = buf.slice(1); parse(); } }, 40);
+      break;
+    }
+  }
+}
+
+function csi(params, fin) {
+  const p = params.split(";").map((x) => x.split(":")[0]);
+  const m = Number(p[1] || 1);
+  if (fin === "I" && !params) { S.focused = true; return; }
+  if (fin === "O" && !params) { S.focused = false; return; }
+  if (fin === "u") {
+    const code = Number(p[0]);
+    const k = KITTY_CODE[code] ?? (code >= 32 ? String.fromCodePoint(code) : null);
+    if (k) key(k, m);
+    return;
+  }
+  if (fin === "~") { const k = CSI_TILDE[Number(p[0])]; if (k) key(k, m); return; }
+  if (CSI_LETTER[fin]) key(CSI_LETTER[fin], m);
+}
+
+// ---- start ----
+
+try { fs.utimesSync(VIEW, new Date(), new Date()); } catch { try { fs.writeFileSync(VIEW, ""); } catch {} }
+setup();
+paint();
+// No answer to the cell-size question: a guess, so the picture still shows.
+setTimeout(() => { if (!S.cellW) { S.cellW = 9; S.cellH = 18; layoutPicture(true); paint(); S.resize = true; wake(); } }, 800);
+main();
