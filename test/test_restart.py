@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import sqlite3
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1319,6 +1320,23 @@ invalid row
 
     def test_busy_runs_empty_snapshot_is_idle(self):
         self.assertEqual(restart.busy_runs(10, 1000, []), [])
+
+    def test_second_start_sends_no_more_warnings_and_leaves_the_first_run_alone(self):
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        for power_off in (False, True):
+            with self.subTest(power_off=power_off):
+                for old in restart.RESTART_DIR.glob("2*"):
+                    shutil.rmtree(old)
+                with mock.patch.object(base, "hc_json", side_effect=self.screen_hc), \
+                     mock.patch.object(base, "run", return_value=ok) as sent:
+                    first = restart.start(1000, power_off=power_off)
+                    warnings = sent.call_count
+                    self.assertGreater(warnings, 0)
+                    with self.assertRaises(base.Fail) as refused:
+                        restart.start(2000, power_off=power_off)
+                self.assertEqual(str(refused.exception), "A restart is already running")
+                self.assertEqual(sent.call_count, warnings, "the second start messaged no agent")
+                self.assertEqual(restart.active_run()["id"], first["id"])
 
     def test_second_start_refused(self):
         restart.new_run(1000)

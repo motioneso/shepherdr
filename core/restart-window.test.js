@@ -80,7 +80,7 @@ test("header keeps the run's machine through focus changes and offline reads", a
   assert.deepEqual(h.titles, ["Bellwethr"]);
 });
 
-function dialogHarness({ machine = "xbmx", available = true, view = "restart-confirm", startResult = JSON.stringify({ id: "run-1" }) } = {}) {
+function dialogHarness({ machine = "xbmx", available = true, view = "restart-confirm", startResult = JSON.stringify({ id: "run-1" }), gate = null, startFails = false } = {}) {
   const calls = [], footers = [], state = new Map(), opened = [];
   const deps = {
     closeOverlay: () => {}, openRestart: (v, m) => opened.push([v, m]),
@@ -88,7 +88,7 @@ function dialogHarness({ machine = "xbmx", available = true, view = "restart-con
     restartStatus: async (m) => { calls.push(["poll", m]); return { id: "run-1", phase: "rebooting" }; },
     restartLast: async (m) => { calls.push(["last", m]); return { id: "run-1", phase: "done" }; },
     restartCounts: async (m) => { calls.push(["counts", m]); return { agents: 2, spaces: 1 }; },
-    restartCommand: async (v, m, ...flags) => { calls.push([v, m, ...flags]); if (!available) throw Error(`${m} does not have the restart button installed yet`); return v === "start" ? startResult : "{}"; },
+    restartCommand: async (v, m, ...flags) => { calls.push([v, m, ...flags]); if (!available) throw Error(`${m} does not have the restart button installed yet`); if (v === "start") { await gate; if (startFails) throw Error("A restart is already running"); } return v === "start" ? startResult : "{}"; },
     theme: () => ({}), div: chain, v_flex: chain, h_flex: chain,
     dialogFooter: (o) => { footers.push(o); return chain(); }, TEXT: {}, plainError: (e) => e.message,
   };
@@ -163,6 +163,32 @@ test("the shut down confirmation names the power-off, ignores Enter, and starts 
   await footer.primary.onClick({}, { notify() {} });
   assert.deepEqual(h.calls.at(-1), ["start", "xbmx", "--json", "--shutdown"]);
   assert.equal(h.state.get("restart.machine"), "xbmx");
+});
+
+test("a second press while a start is in flight is ignored, the button shows Starting..., and a refusal re-enables it", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { h, view } = await readyView({ view: "restart-confirm", gate, startFails: true });
+  let args;
+  view.restartFrame = (...a) => { args = a; };
+  view.restartConfirm();
+  const first = h.footers.at(-1).primary;
+  const cx = { notify() {} };
+  const one = first.onClick({}, cx);
+  const two = first.onClick({}, cx);
+  assert.equal(h.calls.filter((c) => c[0] === "start").length, 1, "second press sent nothing");
+  view.restartConfirm();
+  const busy = h.footers.at(-1);
+  assert.equal(busy.primary.label, "Starting...");
+  assert.equal(busy.primary.disabled, true);
+  assert.equal(busy.secondary.disabled, true);
+  release();
+  await Promise.all([one, two]);
+  view.restartConfirm();
+  const after = h.footers.at(-1);
+  assert.equal(after.primary.label, "Restart");
+  assert.equal(after.primary.disabled, false);
+  assert.equal(after.note, "A restart is already running");
 });
 
 test("a shut down run shows shut down words on the waiting and force screens", async () => {

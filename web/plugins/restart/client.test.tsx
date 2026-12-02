@@ -30,6 +30,8 @@ let requests: { verb: string; machine?: string | null }[] = []
 let setUI: typeof import('@client/kernel.ts').setUI
 let statusError: string | undefined
 let beforeStart: (() => void) | undefined
+let startGate: Promise<void> | undefined
+let startError: string | undefined
 let beforeStatus: (() => Promise<void>) | undefined
 const intervals = new Map<number, { tick: () => void; ms: number }>()
 let timerId = 0
@@ -55,7 +57,7 @@ beforeAll(async () => {
     verbs.push(verb)
     requests.push({ verb, machine })
     if (verb === 'status') { await beforeStatus?.(); return statusError ? Response.json({ error: statusError }, { status: 400 }) : Response.json(run) }
-    if (verb === 'start') { beforeStart?.(); run = { id: `started-${sequence}`, phase: 'winding-down' }; return Response.json({ ok: true }) }
+    if (verb === 'start') { beforeStart?.(); await startGate; if (startError) return Response.json({ error: startError }, { status: 400 }); run = { id: `started-${sequence}`, phase: 'winding-down' }; return Response.json({ ok: true }) }
     if (verb === 'shutdown') { run = { id: `off-${sequence}`, phase: 'winding-down', power_off: true, stopped: 0, total: 1, agents: { t1: { address: 't1', where: 'Project / Agent', status: 'writing' } } }; return Response.json({ ok: true }) }
     if (verb === 'force' || verb === 'retry') return Response.json({ ok: true })
     if (verb === 'counts') return Response.json({ agents: 1, spaces: 1 })
@@ -79,6 +81,8 @@ beforeEach(() => {
   requests = []
   statusError = undefined
   beforeStart = undefined
+  startGate = undefined
+  startError = undefined
   setUI({ place: 'local-space' })
   beforeStatus = undefined
   lastRun = {}
@@ -239,6 +243,44 @@ test('confirm offers Restart and Shut down; Shut down needs its own confirmation
   expect(verbs).not.toContain('start')
   expect(dialog()?.textContent).toContain('Winding down')
   expect(dialog()?.textContent).toContain('Shut down now anyway')
+})
+
+const buttonNamed = (text: string) => [...browser.document.querySelectorAll('button')].find((b) => b.textContent === text) as HTMLButtonElement | undefined
+
+test('pressing Restart twice sends one start; the button shows Starting... and is disabled meanwhile', async () => {
+  run = {}
+  let release!: () => void
+  startGate = new Promise<void>((r) => { release = r })
+  await mount()
+  await clickButton('Restart or shut down the box')
+  await clickButton('Restart')
+  const busy = buttonNamed('Starting...')
+  expect(busy).toBeDefined()
+  expect(busy!.disabled).toBe(true)
+  await act(async () => busy!.click())
+  await act(async () => busy!.click())
+  await act(async () => release())
+  expect(verbs.filter((v) => v === 'start')).toHaveLength(1)
+})
+
+test('pressing the final Shut down twice sends one shutdown', async () => {
+  run = {}
+  await mount()
+  await clickButton('Restart or shut down the box')
+  await clickButton('Shut down')
+  const button = buttonNamed('Shut down')!
+  await act(async () => { button.click(); button.click() })
+  expect(verbs.filter((v) => v === 'shutdown')).toHaveLength(1)
+})
+
+test('a refused start puts the Restart button back and shows why', async () => {
+  run = {}
+  startError = 'A restart is already running'
+  await mount()
+  await clickButton('Restart or shut down the box')
+  await clickButton('Restart')
+  expect(buttonNamed('Restart')?.disabled).toBe(false)
+  expect(dialog()?.textContent).toContain('A restart is already running')
 })
 
 test('a shut down run that did not happen says so in shut down words', async () => {

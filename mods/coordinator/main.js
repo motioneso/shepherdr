@@ -33,7 +33,8 @@ const NOTE = () => NOTES[props()?.role] ?? NOTES.coordinator;
 const RESTART = {
   confirmTitle: "Restart or shut down the box?",
   shutdownNote: "Shut down does the same, then turns the box off. It stays off until someone switches it on.",
-  restart: "Restart", shutDown: "Shut down", goBack: "Go back",
+  restart: "Restart",
+  starting: "Starting...", shutDown: "Shut down", goBack: "Go back",
   shutdownTitle: "Shut down the box?",
   shutdownConfirm: (m, k) => `This asks all ${m} agents in ${k} ${k === 1 ? "space" : "spaces"} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box turns itself OFF and stays off until someone switches it on by hand. Once it is back on, each agent wakes from its notes.`,
   confirm: (m, k) => `This asks all ${m} agents in ${k} ${k === 1 ? "space" : "spaces"} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box restarts by itself, logs back in, and wakes each agent from its notes.`,
@@ -263,6 +264,11 @@ export default class Coordinator extends View {
 
   // Runs a restart command; a refusal shows in the footer's note.
   async restartDo(cx, verb, then, shutdown = false) {
+    // A second press while one is in flight does nothing.
+    if (this.busy) return;
+    this.busy = true;
+    this.error = null;
+    cx.notify();
     try {
       const result = await restartCommand(verb, this.machine, ...(verb === "start" ? ["--json", ...(shutdown ? ["--shutdown"] : [])] : []));
       if (verb === "start") {
@@ -279,6 +285,7 @@ export default class Coordinator extends View {
     } catch (e) {
       this.error = plainError(e) || "That did not work. Try again.";
     }
+    this.busy = false;
     cx.notify();
   }
 
@@ -301,8 +308,8 @@ export default class Coordinator extends View {
         .child(div().child(n ? RESTART.confirm(n.agents, n.spaces) : ""))
         .child(div().child(n ? RESTART.shutdownNote : "")),
       dialogFooter({ cancelLabel: RESTART.notNow, onCancel: () => closeOverlay(props().overlay), note: this.error ?? "", error: Boolean(this.error),
-        secondary: { id: "restart-shutdown", label: RESTART.shutDown, disabled: !n, onClick: () => off() },
-        primary: { id: "restart-start", label: RESTART.restart, disabled: !n, onClick: (_e, cx) => go(cx) } }),
+        secondary: { id: "restart-shutdown", label: RESTART.shutDown, disabled: !n || this.busy, onClick: () => off() },
+        primary: { id: "restart-start", label: this.busy ? RESTART.starting : RESTART.restart, disabled: !n || this.busy, onClick: (_e, cx) => go(cx) } }),
       (cx) => { if (n) go(cx); });
   }
 
@@ -315,7 +322,7 @@ export default class Coordinator extends View {
       div().flex_1().text_color(t.muted).child(n ? RESTART.shutdownConfirm(n.agents, n.spaces) : ""),
       dialogFooter({ cancelLabel: RESTART.goBack, onCancel: () => { closeOverlay(props().overlay); openRestart("restart-confirm", this.machine); },
         note: this.error ?? "", error: Boolean(this.error),
-        primary: { id: "restart-shutdown-go", label: RESTART.shutDown, disabled: !n, onClick: (_e, cx) => go(cx) } }));
+        primary: { id: "restart-shutdown-go", label: this.busy ? RESTART.starting : RESTART.shutDown, disabled: !n || this.busy, onClick: (_e, cx) => go(cx) } }));
   }
 
   restartWait() {

@@ -1,6 +1,6 @@
 // The restart button on the phone: the window's three screens (confirm, waiting, after) with the same words
 // (mods/coordinator/main.js RESTART). The shown space chooses the machine, pinned until the run ends.
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { act, definePlugin, getState, useUI } from '@client/kernel.ts'
 import { Dialog } from '@client/rowmenu.tsx'
 import { FootButton, Primary, RestartIcon } from '@client/ui.tsx'
@@ -9,6 +9,7 @@ const WORDS = {
   confirmTitle: 'Restart or shut down the box?',
   shutdownNote: 'Shut down does the same, then turns the box off. It stays off until someone switches it on.',
   restart: 'Restart',
+  starting: 'Starting...',
   shutDown: 'Shut down',
   goBack: 'Go back',
   shutdownTitle: 'Shut down the box?',
@@ -109,7 +110,13 @@ function Rows({ rows }: { rows: [string, string, boolean][] }) {
 
 /** runs a command; a refusal shows in the screen's note */
 function useDo(setNote: (s: string) => void, machine: Machine) {
-  return useCallback(async (verb: Parameters<typeof call>[0], then?: () => void) => {
+  const [busy, setBusy] = useState(false)
+  // The ref blocks a second press before the state has rendered.
+  const going = useRef(false)
+  const doit = useCallback(async (verb: Parameters<typeof call>[0], then?: () => void) => {
+    if (going.current) return
+    going.current = true
+    setBusy(true)
     setNote('')
     try {
       // Persist before dispatch: the box may reboot before the response reaches this page.
@@ -119,7 +126,10 @@ function useDo(setNote: (s: string) => void, machine: Machine) {
     } catch (e) {
       setNote((e as Error).message)
     }
+    going.current = false
+    setBusy(false)
   }, [setNote, machine])
+  return [doit, busy] as const
 }
 
 function Note({ text }: { text: string }) {
@@ -129,7 +139,7 @@ function Note({ text }: { text: string }) {
 function Confirm({ machine }: { machine: Machine }) {
   const [n, setN] = useState<{ agents: number; spaces: number } | null>(null)
   const [note, setNote] = useState('')
-  const run = useDo(setNote, machine)
+  const [run, busy] = useDo(setNote, machine)
   useEffect(() => {
     let gone = false
     void call('status', machine).then(async (r) => {
@@ -143,8 +153,8 @@ function Confirm({ machine }: { machine: Machine }) {
   return (
     <Dialog title={machine ? `Restart or shut down ${machine}?` : WORDS.confirmTitle} cancel={WORDS.notNow} safe onCancel={() => { release(); show(null) }}
       buttons={<>
-        <Primary soft disabled={!n} onClick={() => show('shutdown')}>{WORDS.shutDown}</Primary>
-        <Primary disabled={!n} onClick={() => run('start', () => show('wait'))}>{WORDS.restart}</Primary>
+        <Primary soft disabled={!n || busy} onClick={() => show('shutdown')}>{WORDS.shutDown}</Primary>
+        <Primary disabled={!n || busy} onClick={() => run('start', () => show('wait'))}>{busy ? WORDS.starting : WORDS.restart}</Primary>
       </>}>
       {n ? WORDS.confirm(n.agents, n.spaces) : ''}
       {n ? <p className="mt-2">{WORDS.shutdownNote}</p> : null}
@@ -157,7 +167,7 @@ function Confirm({ machine }: { machine: Machine }) {
 function ConfirmShutdown({ machine }: { machine: Machine }) {
   const [n, setN] = useState<{ agents: number; spaces: number } | null>(null)
   const [note, setNote] = useState('')
-  const run = useDo(setNote, machine)
+  const [run, busy] = useDo(setNote, machine)
   useEffect(() => {
     let gone = false
     void call('counts', machine).then((c) => { if (!gone) setN(c as never) }).catch((e) => { if (!gone) setNote((e as Error).message) })
@@ -165,7 +175,7 @@ function ConfirmShutdown({ machine }: { machine: Machine }) {
   }, [machine])
   return (
     <Dialog title={machine ? `Shut down ${machine}?` : WORDS.shutdownTitle} cancel={WORDS.goBack} safe onCancel={() => show('confirm')}
-      buttons={<Primary disabled={!n} onClick={() => run('shutdown', () => show('wait'))}>{WORDS.shutDown}</Primary>}>
+      buttons={<Primary disabled={!n || busy} onClick={() => run('shutdown', () => show('wait'))}>{busy ? WORDS.starting : WORDS.shutDown}</Primary>}>
       {n ? WORDS.shutdownConfirm(n.agents, n.spaces) : ''}
       <Note text={note} />
     </Dialog>
@@ -214,7 +224,7 @@ async function after(machine: Machine, live: () => boolean = () => true, ended =
 function Wait({ machine }: { machine: Machine }) {
   const run = useRun(machine)
   const [note, setNote] = useState('')
-  const go = useDo(setNote, machine)
+  const [go] = useDo(setNote, machine)
   const failed = run?.phase === 'rebooting' && run.reboot_failed
   const winding = !run || run.phase === 'winding-down'
   const order: Record<string, number> = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 }
@@ -237,7 +247,7 @@ function Wait({ machine }: { machine: Machine }) {
 function Force({ machine }: { machine: Machine }) {
   const run = useRun(machine)
   const [note, setNote] = useState('')
-  const go = useDo(setNote, machine)
+  const [go] = useDo(setNote, machine)
   const rows = Object.values(run?.agents ?? {}).filter((r) => r.status !== 'stopped').map((r): [string, string, boolean] => [label(r), (r.runs ?? []).join(', ') || WORDS.forceIdle, false])
   const w = words(run)
   return (
