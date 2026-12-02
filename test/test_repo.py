@@ -273,9 +273,9 @@ class Repo(unittest.TestCase):
 
     def test_restart_screens_are_wired(self):
         main = open(J("mods", "coordinator", "main.js")).read()
-        for view in ("restart-confirm", "restart-wait", "restart-force", "restart-after"):
+        for view in ("restart-confirm", "restart-shutdown", "restart-wait", "restart-force", "restart-after"):
             self.assertIn(f'"{view}"', main)
-        for words in ("Restart the box?", "Start wind-down", "Not now", "Restart now anyway", "Reboot didn't happen",
+        for words in ("Restart or shut down the box?", "Shut down the box?", "Not now", "Restart now anyway", "Shut down now anyway", "Reboot didn't happen",
                       "Try again", "woke from their notes", "Writing notes", "Not answering"):
             self.assertIn(words, main)
         self.assertNotIn("--force", main)

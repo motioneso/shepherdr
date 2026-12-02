@@ -37,7 +37,7 @@ const RESTART = {
   shutdownTitle: "Shut down the box?",
   shutdownConfirm: (m, k) => `This asks all ${m} agents in ${k} ${k === 1 ? "space" : "spaces"} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box turns itself OFF and stays off until someone switches it on by hand. Once it is back on, each agent wakes from its notes.`,
   confirm: (m, k) => `This asks all ${m} agents in ${k} ${k === 1 ? "space" : "spaces"} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box restarts by itself, logs back in, and wakes each agent from its notes.`,
-  notNow: "Not now", start: "Start wind-down",
+  notNow: "Not now",
   waiting: (n, m) => `Winding down (${n} of ${m} stopped)`,
   running: (runs, min) => `Waiting on ${runs}, ${min} min so far`,
   writing: "Writing notes", stopped: "Stopped", silent: "Not answering",
