@@ -11,7 +11,6 @@ import { sendAsPerson } from "./person-send.js";
 import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
-let keysBound = false;
 const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
 const CLI = ["-c", '[ -x "$HOME/.local/bin/herdr-inbox" ] || exit 127; exec "$HOME/.local/bin/herdr-inbox" "$@"', "x"];
 const KEY = (m) => m ?? "";
@@ -40,6 +39,13 @@ export default class Inbox extends View {
     this.lineH = 0;             // measured height of one line, layout px
     this.textH = 0;             // measured height of the reply wrapped at the box's width
     this.box.on("change", (_e, cx) => cx.notify());
+    // The textarea says Enter as "submit" (Shift+Enter stays its new line), as in the chat composer.
+    this.box.on("submit", (e, cx) => {
+      if (e?.shift || !this.replyCard) return;
+      this.send(this.replyCard, this.box.value(), cx);
+      // Enter's new line can land after the send: take it out again.
+      cx.timer.after(30, () => { if (!this.box.value().trim()) this.box.set_value(""); });
+    });
     // One load at a time, so a slow machine cannot stack calls or return an old list over a new one.
     this.load = skipWhileRunning(this.load.bind(this));
     cx.timer.every(4000, (cx) => cx.spawn(async (cx) => this.load(cx)));
@@ -221,14 +227,6 @@ export default class Inbox extends View {
 
   render(cx) {
     this.drawn = Date.now();
-    // The textarea keeps Enter for itself, so a binding turns it into Send in the reply box.
-    if (!keysBound) {
-      keysBound = true;
-      try {
-        cx.bind_keys(["Input", "TextArea", "Textarea"].map((ctx) =>
-          ({ keystroke: "enter", action: "inbox_send", context: `inbox_reply > ${ctx}` })));
-      } catch {}
-    }
     const t = theme();
     const cards = this.all();
     const card = this.openId && cards.find((c) => c.id === this.openId);
@@ -270,6 +268,7 @@ export default class Inbox extends View {
 
   detail(c, t) {
     const isOpen = c.state === "open";
+    this.replyCard = isOpen ? c : null;
     const dest = chatTarget(c, terminals());
     return v_flex().id("inbox-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
       .child(h_flex().gap(4).items_center().text_size(TEXT.label).text_color(t.dim)
@@ -284,10 +283,8 @@ export default class Inbox extends View {
       .when(isOpen && c.options?.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap()
         .children(c.options.map((o, i) => button(`inbox-opt-${i}`, o, { kind: "secondary", disabled: this.sending, onClick: (_e, cx) => this.send(c, o, cx) })))))
       .when(isOpen, (el) => el.child(v_flex().gap(8)
-        // Enter sends (inbox_send); Shift+Enter stays a new line.
+        // Enter sends (the box's submit); Shift+Enter stays a new line.
         .child(div().id("inbox-composer").p(8).rounded(8).border_1().border_color(t.input)
-          .key_context("inbox_reply")
-          .on_action("inbox_send", (_e, cx) => { cx.stop_propagation(); this.send(c, this.box.value(), cx); })
           .child(div().relative().w_full()
             // Measured, unseen: a line's height, and the reply wrapped at the box's width.
             .child(div().id("inbox-line-h").absolute().top(0).left(0).opacity(0).text_size(13).child("Xg")
