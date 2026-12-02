@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, knownAgents, run, openOverlay, closeOverlay, props, window, keys } from "herdr";
-import { spaces, panes, inRender } from "./live.js";
+import { theme, knownAgents, run, openOverlay, closeOverlay, props, window, keys, appHome } from "herdr";
+import { spaces, panes, terminals, inRender } from "./live.js";
 import { coordinatorTab, requestCoordinator } from "./coordinator.js";
 import { H, TEXT, RADIUS } from "./ui.js";
 // The rows' words, the Coordinator's row and the agents offered: core/menus.js (the web app's + menu reads the same).
@@ -59,7 +59,7 @@ export default class NewMenu extends View {
     const coordinate = () => coordTab ? run("tab.select", { id: coordTab.id }) : requestCoordinator(space);
     const canCoordinate = Boolean(coordTab || space);
     const aRow = assistantRow({ open: Boolean(coordTab) });
-    return v_flex().min_h(0).w_full().h(209 + Math.min(10, Math.max(1, choices.length)) * H.lg).bg(t.popover).p(5).text_size(TEXT.body)
+    return v_flex().min_h(0).w_full().h(209 + H.lg + Math.min(10, Math.max(1, choices.length)) * H.lg).bg(t.popover).p(5).text_size(TEXT.body)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -70,6 +70,13 @@ export default class NewMenu extends View {
         run("tab.new", { name: agent.name, space: space?.id, argv: agent.run });
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), NEW_MENU.terminal, () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
+      // The Remote sessions tab: claude.ai/code in a small built-in browser (bin/herdr-browser-view --remote).
+      .child(this.row("remote", svg("icons/shell.svg").size(14), "Remote sessions", () => {
+        const open = terminals().find(k => k.state === "live" && Array.isArray(k.argv) && k.argv.includes("--remote") && k.argv.some(a => String(a).endsWith("herdr-browser-view")));
+        const tab = open ? panes().find(p => p.terminal === open.address)?.tab : null;
+        if (tab) run("tab.select", { id: tab });
+        else run("tab.new", { name: "Remote sessions", space: space?.id, argv: [`${appHome()}/bin/herdr-browser-view`, "--remote"] });
+      }, "", Boolean(space) && !space.machine))
       .child(this.row("coordinator", svg("mods/coordinator/network.svg").size(14), aRow.label, coordinate,
         aRow.hint, canCoordinate))
       .child(div().h(28).flex_none().px(8).flex().items_center().text_size(TEXT.label).font_medium().text_color(t.dim).child(NEW_MENU.agents))

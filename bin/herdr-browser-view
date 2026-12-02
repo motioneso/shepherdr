@@ -2,6 +2,12 @@
 // herdr-browser-view: a task's browser, live in a terminal (HERD-69). The Tasks panel's Browser view
 // (mods/task-browser) runs it in a terminal of its own and shows that terminal in a layout block.
 //   herdr-browser-view --task <slug#id> [--worker <terminal>]
+//   herdr-browser-view --remote
+// --remote is the Remote sessions tab: the profile "remote" (~/.herdr/browser/remote) holds the
+// person's claude.ai sign-in, and this viewer is the only thing allowed to drive it (herdr-browser
+// refuses everyone else). It opens claude.ai/code by itself while the tab is shown, and closes the
+// browser when the tab has been hidden REMOTE_HIDE_MS (a mod, mods/remote-sessions, keeps
+// remote.view fresh while the tab shows) or when the viewer ends.
 //
 // Frames: Chrome's own screencast (CDP Page.startScreencast, PNG, scaled by Chrome to the
 // terminal's pixel size), drawn with the Kitty graphics protocol as one image replaced in place
@@ -20,30 +26,36 @@ const path = require("path");
 const { StringDecoder } = require("string_decoder");
 
 const FPS = 24;
+const REMOTE_URL = "https://claude.ai/code";
+const REMOTE_HIDE_MS = 20000;
 const IDLE_DRIVE_MS = 60000;
 const HEARTBEAT_STALE_MS = 15000;
 
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
-const task = opt("--task");
-const worker = opt("--worker");
-if (!task) { process.stderr.write("herdr-browser-view --task <slug#id> [--worker <terminal>]\n"); process.exit(2); }
+const remote = args.includes("--remote");
+const task = remote ? "remote" : opt("--task");
+const worker = remote ? null : opt("--worker");
+if (!task) { process.stderr.write("herdr-browser-view --task <slug#id> [--worker <terminal>] | --remote\n"); process.exit(2); }
 const name = task.replace(/[^A-Za-z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-/, "").replace(/-$/, "");
 const HOME = process.env.HOME;
 const ROOT = path.join(HOME, ".herdr", "browser");
-const BIN = path.join(HOME, ".config", "herdr-app", "bin", "herdr-browser");
+// Its sibling herdr-browser (the installed bin/ folder holds both).
+const BIN = path.join(path.dirname(fs.realpathSync(__filename)), "herdr-browser");
 const file = (ext) => path.join(ROOT, name + ext);
 
 // ---- small helpers ----
 
-function run(cmd, argv, input) {
+function run(cmd, argv, input, env) {
   return new Promise((resolve) => {
-    const p = execFile(cmd, argv, { timeout: 30000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
+    const p = execFile(cmd, argv, { timeout: 30000, maxBuffer: 8 << 20, ...(env ? { env } : {}) }, (err, stdout, stderr) =>
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) }));
     if (input != null) { p.stdin.end(input); }
   });
 }
-const ab = (...a) => run(BIN, ["--own", "--task", task, ...a]);
+// The remote profile's herdr-browser refuses every caller but this viewer (HERDR_BROWSER_VIEWER).
+const abEnv = remote ? { ...process.env, HERDR_BROWSER_VIEWER: "remote" } : undefined;
+const ab = (...a) => run(BIN, ["--own", "--task", task, ...a], undefined, abEnv);
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
 const touch = (f) => { const t = new Date(); fs.utimes(f, t, t, (e) => { if (e) fs.writeFile(f, "", () => {}); }); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +65,7 @@ const w = (s) => out.write(s);
 // ---- state ----
 
 const S = {
-  state: "checking",   // checking | closed | opening | live | error
+  state: "checking",   // checking | closed | opening | live | paused (remote, tab hidden) | error
   why: "",
   cols: out.columns || 80, rows: out.rows || 24,
   cellW: 0, cellH: 0,  // px, from CSI 16 t
@@ -92,6 +104,7 @@ async function quit(code = 0) {
   stopDriving("quit");
   restore();
   try { await waitTold(); } catch {}
+  if (remote) { try { await ab("close"); } catch {} }
   process.exit(code);
 }
 process.on("SIGTERM", () => quit(0));
@@ -150,8 +163,9 @@ function paint() {
     S.drawn = false;
     const lines = {
       checking: ["Looking for this task's browser…"],
-      opening: ["Opening the browser…"],
-      closed: ["This task's browser isn't open.", "Its agent opens it when it checks a page; it closes after a while unused."],
+      opening: [remote ? "Opening claude.ai/code…" : "Opening the browser…"],
+      paused: ["Paused while this tab is hidden.", "The browser closes to save memory and opens again when you come back. You stay signed in."],
+      closed: remote ? ["Remote sessions isn't open."] : ["This task's browser isn't open.", "Its agent opens it when it checks a page; it closes after a while unused."],
       error: [S.why || "The browser didn't answer."],
     }[S.state] ?? [];
     // Each note wraps at word breaks to the pane's width; a lone overlong word is cut.
@@ -224,13 +238,24 @@ function setState(st, why = "") {
 // ---- agent-browser: is it open, its stream ----
 
 let streamWs = null;
+// Remote: the tab shows (its heartbeat is fresh) or was hidden only briefly.
+const shownNow = () => { try { return Date.now() - fs.statSync(file(".view")).mtimeMs < REMOTE_HIDE_MS; } catch { return false; } };
 async function check() {
   for (;;) {
-    if (S.state !== "live" && S.state !== "opening") {
+    if (remote && !shownNow()) {
+      // Hidden: no browser. The viewer stays, so coming back opens it again.
+      if (S.state !== "paused") {
+        if (streamWs) { const ws = streamWs; streamWs = null; cdp.close(); try { ws.close(); } catch {} }
+        setState("paused");
+        await ab("close");
+      }
+    } else if (S.state === "paused") {
+      setState("checking");
+    } else if (S.state !== "live" && S.state !== "opening") {
       const l = await ab("session", "list", "--json");
       const sessions = json(l.stdout)?.data?.sessions;
       if (l.code !== 0 || !Array.isArray(sessions)) setState("error", (l.stderr || l.stdout).trim().split("\n")[0] || "agent-browser didn't answer.");
-      else if (!sessions.includes(`herdr-${name}`)) setState("closed");
+      else if (!sessions.includes(`herdr-${name}`)) { if (remote) await openBrowser(false); else setState("closed"); }
       else await connect();
     }
     await sleep(S.state === "live" ? 3000 : 4000);
@@ -353,7 +378,7 @@ async function openBrowser(headed) {
   const wasLive = S.state === "live";
   if (!wasLive) setState("opening");
   // Headed: the same session and profile relaunched with its window shown, on the page it was on.
-  const r = await ab(...(headed ? ["--headed"] : []), "open", S.url || "about:blank");
+  const r = await ab(...(headed ? ["--headed"] : []), "open", S.url || (remote ? REMOTE_URL : "about:blank"));
   if (r.code !== 0) setState("error", (r.stderr || r.stdout).trim().split("\n")[0] || "The browser didn't start.");
   else if (!wasLive) setState("checking");
 }
@@ -614,7 +639,8 @@ function csi(params, fin) {
 
 setInterval(() => {
   // The panel refreshes <name>.view while it shows this; stale, the viewer isn't wanted.
-  fs.stat(file(".view"), (e, st) => { if (e || Date.now() - st.mtimeMs > HEARTBEAT_STALE_MS) quit(0); });
+  // (Remote: stale only pauses it; the viewer ends with its tab.)
+  if (!remote) fs.stat(file(".view"), (e, st) => { if (e || Date.now() - st.mtimeMs > HEARTBEAT_STALE_MS) quit(0); });
   if (S.driving) {
     if (Date.now() - S.lastInput > IDLE_DRIVE_MS) stopDriving("idle");
     else touch(file(".you"));
@@ -623,6 +649,7 @@ setInterval(() => {
 // Watching keeps the browser from closing idle (herdr-task tick reads <name>.used).
 setInterval(() => { if (S.state === "live") touch(file(".used")); }, 30000);
 
+if (remote) touch(file(".view"));
 setup();
 paint();
 // No answer to the cell-size question: a guess, so the picture still shows.
