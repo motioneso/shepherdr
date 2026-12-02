@@ -218,6 +218,7 @@ WIND_DOWN = """The box is about to restart. Please stop safely:
 2. Commit work in progress on your branch if your project allows it.
 3. Write a resume note to {note}: what you were doing, what is done, what is next, and what you were waiting on.
 4. Then run: herdr-task restart stopped {address}"""
+WIND_DOWN_OFF = WIND_DOWN.replace("is about to restart", "is about to shut down and stay off until someone powers it on")
 
 
 @contextmanager
@@ -295,13 +296,17 @@ def _discover(run, now_ms):
     save_run(run)
 
 
-def start(now_ms: int, only: list[str] | None = None, dry_reboot: bool = False) -> dict:
-    """Begin a wind-down. only limits it to those terminals; dry_reboot quits them instead of rebooting."""
+def start(now_ms: int, only: list[str] | None = None, dry_reboot: bool = False, power_off: bool = False) -> dict:
+    """Begin a wind-down. only limits it to those terminals; dry_reboot quits them instead of rebooting.
+
+    power_off makes the final step a power-off, not a reboot. Everything before it is the same.
+    """
     if dry_reboot and not only:
         raise Fail("--dry-reboot needs --only, so it quits only the agents you name")
     if only and not dry_reboot:
         raise Fail("--only is for a check and needs --dry-reboot, so the real box is never rebooted")
-    run = new_run(now_ms, **({"only": list(only), "dry_reboot": dry_reboot} if only else {}))
+    run = new_run(now_ms, **({"only": list(only), "dry_reboot": dry_reboot} if only else {}),
+                  **({"power_off": True} if power_off else {}))
     with _run_lock():
         try:
             _discover(run, now_ms)
@@ -322,7 +327,8 @@ def ask(run: dict, rec: dict) -> None:
     rec.setdefault("activity_ms", run["started_ms"])
     blocked = news.typing(rec["address"])
     if not blocked:
-        blocked = base.run(["hc", "send", rec["address"], WIND_DOWN.format(**rec)], env=_sender_env()).returncode
+        blocked = base.run(["hc", "send", rec["address"], (WIND_DOWN_OFF if run.get("power_off") else WIND_DOWN).format(**rec)],
+                          env=_sender_env()).returncode
     if blocked:
         text = _screen(rec["address"])
         Path(rec["note"]).write_text("# Waiting on Ben when the restart began\n\n" + text)
@@ -426,7 +432,7 @@ def holdout_ping(run: dict, now_ms: int) -> str | None:
         run["holdout_ping_ms"] = now_ms
         save_run(run)
         names = ", ".join(rec.get("where") or rec["address"] for rec in holdouts)
-        return f"The box is still waiting to restart after an hour. Still holding it up: {names}."
+        return f"The box is still waiting to {'shut down' if run.get('power_off') else 'restart'} after an hour. Still holding it up: {names}."
 
 
 def phone(text: str) -> None:
@@ -451,8 +457,10 @@ def phone(text: str) -> None:
 
 
 REBOOT = ["systemctl", "reboot"]
+POWEROFF = ["systemctl", "poweroff"]
 CANCEL = ("The box restart was cancelled. Carry on where you left off. Your note is at {note} if you "
           "had started stopping.")
+CANCEL_OFF = CANCEL.replace("box restart", "box shut down")
 
 
 def _read_run(run):
@@ -499,6 +507,10 @@ def _booted(run):
 
 def reboot(run: dict) -> None:
     # Persist the request before calling this; a refusal is recovered by step().
+    command = POWEROFF if run.get("power_off") else REBOOT
+    # The command this run would send is kept, so a check with the box left alone can show it.
+    run["power_cmd"] = command
+    save_run(run)
     if run.get("dry_reboot"):
         try:
             _dry_reboot(run)
@@ -506,16 +518,17 @@ def reboot(run: dict) -> None:
             logging.getLogger(__name__).warning("Could not quit the agents for a dry reboot")
         return
     try:
-        result = base.run(REBOOT)
+        result = base.run(command)
         if result.returncode:
-            logging.getLogger(__name__).warning("The box restart request was refused")
+            logging.getLogger(__name__).warning("The box %s request was refused", command[-1])
     except (Fail, OSError):
-        logging.getLogger(__name__).warning("Could not request the box restart")
+        logging.getLogger(__name__).warning("Could not request the box %s", command[-1])
 
 
 BATCH = 3
 RESUME = ("You were stopped for a box restart. Carry on from your note at {note}.\n"
           "If you were waiting on Ben, keep waiting and ask again.")
+RESUME_OFF = RESUME.replace("box restart", "box shut down")
 FORCED_RESUME = ("\nThe restart was forced while you were still running {runs}. "
                  "Check that work before trusting it finished.")
 
@@ -599,7 +612,7 @@ def _resume_held(rec, status):
 
 
 def resume_one(rec: dict) -> bool:
-    message = RESUME.format(note=rec["note"])
+    message = (RESUME_OFF if rec.get("power_off") else RESUME).format(note=rec["note"])
     if rec.get("forced"):
         message += FORCED_RESUME.format(runs=", ".join(rec.get("runs") or []) or "your work")
     rec["status"] = "failed"
@@ -658,6 +671,7 @@ def resume_pass(run: dict) -> None:
     for rec in pending:
         was_launched = rec.get("launch_sent")
         rec.setdefault("forced", bool(run.get("forced") and rec["status"] != "stopped"))
+        rec.setdefault("power_off", bool(run.get("power_off")))
         resume_one(rec)
         save_run(run)
         # A held draft leaves room for other agents. A new launch still uses a slot,
@@ -735,7 +749,8 @@ def step(run: dict, now_ms: int) -> dict:
             elif now_ms - run["reboot_ms"] >= 120000 and not run.get("reboot_failed"):
                 run["reboot_failed"] = True
                 save_run(run)
-                failure_message = "The box did not restart. Open Herdr to try again or cancel."
+                failure_message = ("The box did not shut down. Open Herdr to try again or cancel." if run.get("power_off")
+                                   else "The box did not restart. Open Herdr to try again or cancel.")
         elif run["phase"] == "resuming":
             resume_pass(run)
     if failure_message:
@@ -779,7 +794,8 @@ def cancel() -> None:
             try:
                 if news.typing(rec["address"]):
                     continue
-                base.run(["hc", "send", rec["address"], CANCEL.format(**rec)], env=_sender_env())
+                base.run(["hc", "send", rec["address"], (CANCEL_OFF if run.get("power_off") else CANCEL).format(**rec)],
+                         env=_sender_env())
             except (Fail, OSError):
                 logging.getLogger(__name__).warning("Could not send a restart cancellation")
         unpause_tasks(run)

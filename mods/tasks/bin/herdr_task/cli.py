@@ -133,7 +133,7 @@ def remote(machine, argv):
 def cmd_restart(args):
     if args.restart == "start":
         only = [address.strip() for address in (args.only or "").split(",") if address.strip()]
-        result = restart.start(now(), only=only or None, dry_reboot=args.dry_reboot)
+        result = restart.start(now(), only=only or None, dry_reboot=args.dry_reboot, power_off=args.shutdown)
     elif args.restart == "status":
         result = restart.active_run()
         if result is not None:
@@ -437,6 +437,8 @@ def main():
     c.add_argument("--only", help="start: wind down only these terminals (comma list), for a check; needs --dry-reboot")
     c.add_argument("--dry-reboot", action="store_true",
                    help="start: quit the --only agents instead of restarting the box, then resume them")
+    c.add_argument("--shutdown", action="store_true",
+                   help="start: power the box off after the wind-down, not restart it. It stays off until someone turns it on")
     wc = sub.add_parser("warm-context", help="keep idle Coordinators' prompt cache warm and hand off large idle task agents before expiry")
     wc.set_defaults(fn=cmd_warm_context, warm=None, json=False)
     wcs = wc.add_subparsers(dest="warm")
@@ -486,8 +488,8 @@ def main():
     args = p.parse_args(argv)
     if args.cmd == "restart" and (args.restart == "stopped") != bool(args.address):
         p.error("restart stopped needs an address; other restart commands take no address")
-    if args.cmd == "restart" and args.restart != "start" and (args.only or args.dry_reboot):
-        p.error("--only and --dry-reboot go with restart start")
+    if args.cmd == "restart" and args.restart != "start" and (args.only or args.dry_reboot or args.shutdown):
+        p.error("--only, --dry-reboot and --shutdown go with restart start")
     if not getattr(args, "fn", None):
         p.print_help()
         return 1

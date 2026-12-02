@@ -111,10 +111,19 @@ class RestartCommands(unittest.TestCase):
     def test_start_passes_only_and_dry_reboot(self):
         with mock.patch.object(self.restart, "start", return_value={"phase": "winding-down", "agents": {}}) as began:
             self.command("start", "--only", "t1, t2", "--dry-reboot", "--json")
-        began.assert_called_once_with(mock.ANY, only=["t1", "t2"], dry_reboot=True)
+        began.assert_called_once_with(mock.ANY, only=["t1", "t2"], dry_reboot=True, power_off=False)
         with mock.patch.object(self.restart, "start", return_value={"phase": "winding-down", "agents": {}}) as began:
             self.command("start", "--json")
-        began.assert_called_once_with(mock.ANY, only=None, dry_reboot=False)
+        began.assert_called_once_with(mock.ANY, only=None, dry_reboot=False, power_off=False)
+        with mock.patch.object(self.restart, "start", return_value={"phase": "winding-down", "agents": {}}) as began:
+            self.command("start", "--shutdown", "--json")
+        began.assert_called_once_with(mock.ANY, only=None, dry_reboot=False, power_off=True)
+
+    def test_shutdown_is_refused_outside_start(self):
+        with mock.patch.object(sys, "argv", ["herdr-task", "restart", "cancel", "--shutdown"]), \
+             contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            self.cli.main()
+        self.assertIn("--shutdown go with restart start", err.getvalue())
 
     def test_only_and_dry_reboot_are_refused_outside_start(self):
         with mock.patch.object(sys, "argv", ["herdr-task", "restart", "cancel", "--dry-reboot"]), \

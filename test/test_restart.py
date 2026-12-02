@@ -1597,6 +1597,63 @@ invalid row
             self.assertEqual(restart.step(restart.active_run(), 4000)["phase"], "resuming")
         resumed.assert_called_once()
 
+    # ---- shut down: the same wind-down, ending in a power-off ----
+
+    def test_shutdown_run_warns_agents_with_the_shutdown_words(self):
+        def hc(*args):
+            if args[0] == "ls":
+                return {"terminals": [{"address": "t1", "agent": "codex"}]}
+            return self.screen_hc(*args)
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+            run = restart.start(1000, only=["t1"], dry_reboot=True, power_off=True)
+        self.assertTrue(run["power_off"])
+        message = sent.call_args_list[0].args[0][3]
+        self.assertIn("about to shut down and stay off", message)
+        self.assertIn("herdr-task restart stopped t1", message)
+        self.assertNotIn("about to restart", message)
+
+    def test_restart_run_keeps_the_restart_words_and_no_flag(self):
+        def hc(*args):
+            if args[0] == "ls":
+                return {"terminals": [{"address": "t1", "agent": "codex"}]}
+            return self.screen_hc(*args)
+        with mock.patch.object(base, "hc_json", side_effect=hc), \
+             mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+            run = restart.start(1000, only=["t1"], dry_reboot=True)
+        self.assertNotIn("power_off", run)
+        self.assertIn("about to restart", sent.call_args_list[0].args[0][3])
+
+    def test_reboot_sends_poweroff_only_for_a_shutdown_run(self):
+        run = restart.new_run(1000)
+        for flag, expected in ((True, ["systemctl", "poweroff"]), (False, ["systemctl", "reboot"])):
+            run["power_off"] = flag
+            with mock.patch.object(base, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as sent:
+                restart.reboot(run)
+            sent.assert_called_once_with(expected)
+            self.assertEqual(restart.active_run()["power_cmd"], expected)
+
+    def test_dry_shutdown_records_the_poweroff_it_would_send_and_sends_nothing(self):
+        run = restart.new_run(1000, power_off=True, dry_reboot=True, only=["t1"])
+        with mock.patch.object(restart, "_dry_reboot") as dry:
+            restart.reboot(run)
+        dry.assert_called_once_with(run)
+        self.assertEqual(restart.active_run()["power_cmd"], ["systemctl", "poweroff"])
+
+    def test_failed_shutdown_pings_in_shutdown_words(self):
+        run, _ = self.wind_down_run()
+        run.update(phase="rebooting", reboot_ms=2000, power_off=True)
+        restart.save_run(run)
+        with mock.patch.object(restart, "boot_ms", return_value=1000, create=True), \
+             mock.patch.object(restart, "phone") as phone:
+            restart.step(run, 122000)
+            restart.step(restart.active_run(), 127000)
+            phone.assert_called_once_with("The box did not shut down. Open Herdr to try again or cancel.")
+
+    def test_shutdown_cancel_and_resume_say_shut_down(self):
+        self.assertIn("box shut down was cancelled", restart.CANCEL_OFF)
+        self.assertIn("stopped for a box shut down", restart.RESUME_OFF)
+
 
 class RestartCounts(unittest.TestCase):
     def test_window_counts_exclude_other_machines(self):
