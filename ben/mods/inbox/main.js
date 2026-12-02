@@ -42,9 +42,11 @@ export default class Inbox extends View {
     // The textarea says Enter as "submit" (Shift+Enter stays its new line), as in the chat composer.
     this.box.on("submit", (e, cx) => {
       if (e?.shift || !this.replyCard) return;
+      // Enter's new line lands around the submit: take it out now and again just after.
+      const strip = () => { const v = this.box.value(); if (/\n$/.test(v)) this.box.set_value(v.replace(/\n+$/, "")); };
+      strip();
+      cx.timer.after(0, strip);
       this.send(this.replyCard, this.box.value(), cx);
-      // Enter's new line can land after the send: take it out again.
-      cx.timer.after(30, () => { if (!this.box.value().trim()) this.box.set_value(""); });
     });
     // One load at a time, so a slow machine cannot stack calls or return an old list over a new one.
     this.load = skipWhileRunning(this.load.bind(this));
