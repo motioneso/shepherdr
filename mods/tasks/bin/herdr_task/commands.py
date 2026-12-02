@@ -745,9 +745,12 @@ def note_author(args):
         labels = caller_labels()
     except Exception:
         labels = {}
-    if labels.get("herdr.coordinator.space"):
+    role = labels.get("herdr.role")
+    if role == "coordinator" or labels.get("herdr.coordinator.space"):
         return "coordinator"
-    if labels.get("herdr.task.space"):
+    if role == "reviewer":
+        return "reviewer"
+    if role == "worker" or labels.get("herdr.task.space"):
         return "task agent"
     return "person"
 

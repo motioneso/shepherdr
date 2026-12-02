@@ -25,6 +25,10 @@ describe("a task's status (as herdr-task's task_status)", () => {
     expect(at({ id: 1, state: "done", on_hold: NOW }).section).toBe("done");
     expect(REASONS.hold).toBe("On hold");
   });
+  test("the hold marker shows the reason it was given", () => {
+    expect(at({ id: 1, state: "running", on_hold: NOW, hold_why: "Waiting on the terrain fix" }, []))
+      .toMatchObject({ section: "hold", why: "On hold: Waiting on the terrain fix" });
+  });
   test("todo, queued and done come from the record", () => {
     for (const s of ["todo", "queued", "done"]) expect(at({ id: 1, state: s }).section).toBe(s);
   });

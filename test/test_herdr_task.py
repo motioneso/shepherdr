@@ -1686,7 +1686,11 @@ class HoldCommands(unittest.TestCase):
         with mock.patch.object(self.commands, "caller_labels", lambda: {"herdr.task.space": "sp"}):
             self.commands.cmd_note(self.args(text="b", by=None))
         self.commands.cmd_note(self.args(text="c", by="Ben"))
-        self.assertEqual([n["by"] for n in t["notes"]], ["coordinator", "task agent", "Ben"])
+        with mock.patch.object(self.commands, "caller_labels", lambda: {"herdr.role": "coordinator", "herdr.space": "sp"}):
+            self.commands.cmd_note(self.args(text="d", by=None))
+        with mock.patch.object(self.commands, "caller_labels", lambda: {"herdr.role": "reviewer", "herdr.task.space": "sp"}):
+            self.commands.cmd_note(self.args(text="e", by=None))
+        self.assertEqual([n["by"] for n in t["notes"]], ["coordinator", "task agent", "Ben", "coordinator", "reviewer"])
 
     def test_empty_note_refused(self):
         with self.assertRaises(self.commands.Fail):
