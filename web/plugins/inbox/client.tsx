@@ -4,11 +4,11 @@
 // terminal as "Re: <task or title> - <reply>" before the card is marked done.
 import clsx from 'clsx'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { act, definePlugin, setUI, useSnap, useUI } from '@client/kernel.ts'
+import { act, definePlugin, goPlace, openTask, setUI, useSnap, useUI } from '@client/kernel.ts'
 import { BackIcon, CheckIcon, Empty, Ghost, Head, InboxIcon, PhoneTop, Primary, RoundButton, TextBox, XIcon, field, ic } from '@client/ui.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { toast } from '@plugins/alerts/toasts.tsx'
-import { doneCards, linkify, openCards, type InboxCard } from '@shared/inbox.ts'
+import { chatDestination, doneCards, linkify, openCards, type InboxCard } from '@shared/inbox.ts'
 
 const KIND: Record<string, string> = { question: 'Question', answer: 'Answer' }
 
@@ -348,7 +348,14 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
 
   const isOpen = card.state === 'open'
   const dismissLabel = card.kind === 'answer' ? 'Mark read' : 'Dismiss'
-  const metaLine = [KIND[card.kind] ?? card.kind, card.task, card.machine, ago(card.created)].filter(Boolean).join(' · ')
+  const dest = chatDestination(card, snap.tasks, snap.places)
+  const openChat = () => {
+    if (!dest) return
+    if ('task' in dest) openTask(dest.task)
+    else goPlace(dest.place)
+  }
+  const kindWord = KIND[card.kind] ?? card.kind
+  const metaLine = [dest ? null : card.task, card.machine, ago(card.created)].filter(Boolean).join(' · ')
   const errorBanner = note ? (
     <div
       role="alert"
@@ -364,7 +371,22 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
       {header}
       <div className="min-h-0 flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3.5 phone:px-4 phone:py-4">
         <div className="flex min-w-0 flex-col gap-3.5">
-          <p className="text-xs text-fg3 phone:text-[0.8125rem]">{metaLine}</p>
+          <p className="text-xs text-fg3 phone:text-[0.8125rem]">
+            {kindWord}
+            {' · '}
+            {dest ? (
+              <button
+                type="button"
+                data-inbox-task
+                onClick={openChat}
+                className="press-dim rounded font-medium text-fg2 underline decoration-line2 underline-offset-2 hover:text-fg"
+              >
+                {card.task || 'Open chat'}
+              </button>
+            ) : null}
+            {dest ? ' · ' : null}
+            {metaLine}
+          </p>
 
           <div className="prose-reply min-w-0 text-sm/6 text-fg break-words phone:text-[0.9375rem]/6">
             <Markdown text={linkify(card.body) || ' '} />

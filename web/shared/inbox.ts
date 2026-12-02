@@ -84,3 +84,19 @@ export const linkify = (text: string): string =>
     }
     return `[${clean}](${clean})${tail}`
   })
+
+/** Where a card's task name leads: that task's chat, else its space's coordinator chat, else nowhere. */
+export const chatDestination = (
+  card: Pick<InboxCard, 'task' | 'space' | 'machine'>,
+  tasks: { id: string }[],
+  places: { id: string; machine?: string }[],
+): { task: string } | { place: string } | null => {
+  if (card.task && tasks.some((t) => t.id === card.task)) return { task: card.task }
+  if (!card.space) return null
+  const bare = (x: string) => x.split('/').pop() ?? ''
+  const here = (p: { machine?: string }) => (card.machine ? p.machine === card.machine : !p.machine || p.machine === 'local')
+  const p =
+    places.find((x) => x.id === card.space || x.id === `${card.machine}/${card.space}`) ??
+    places.find((x) => bare(x.id) === card.space && here(x))
+  return p ? { place: p.id } : null
+}

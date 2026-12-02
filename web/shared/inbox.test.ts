@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { addressOf, badgeCount, doneArgs, doneCards, fallbackTarget, linkify, openCards, replyLine, type InboxCard } from './inbox.ts'
+import { addressOf, chatDestination, badgeCount, doneArgs, doneCards, fallbackTarget, linkify, openCards, replyLine, type InboxCard } from './inbox.ts'
 
 const card = (over: Partial<InboxCard> = {}): InboxCard => ({
   id: 'c-1',
@@ -87,5 +87,19 @@ describe('shared/inbox pure card helpers', () => {
     expect(linkify('Already [here](https://example.com) and <https://a.test>')).toBe(
       'Already [here](https://example.com) and <https://a.test>',
     )
+  })
+})
+
+describe('chatDestination', () => {
+  const places = [{ id: 'sp1', machine: 'local' }, { id: 'vm/sp9', machine: 'vm' }]
+  test('a known task opens its chat', () => {
+    expect(chatDestination({ task: 'GENE-1', space: 'sp1', machine: null }, [{ id: 'GENE-1' }], places)).toEqual({ task: 'GENE-1' })
+  })
+  test('a card with no task opens its space coordinator', () => {
+    expect(chatDestination({ task: '', space: 'sp1', machine: null }, [], places)).toEqual({ place: 'sp1' })
+    expect(chatDestination({ task: '', space: 'sp9', machine: 'vm' }, [], places)).toEqual({ place: 'vm/sp9' })
+  })
+  test('nowhere when nothing matches', () => {
+    expect(chatDestination({ task: 'X-1', space: '', machine: null }, [], places)).toBeNull()
   })
 })
