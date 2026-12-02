@@ -1,36 +1,65 @@
-# Coordinator deafen — draft, not ready to install
+# Coordinator deafen
 
-The queue, command, header controls and broadcast report are implemented. The
-UserPromptSubmit delivery gate is **not sufficient in interactive Claude Code**.
-Do not deploy this draft as a working deafen feature.
+Deafen in the coordinator's chat header holds agent messages, worker news,
+keep-warm pings and broadcasts. The coordinator can run `herdr-deafen on` or
+`herdr-deafen off` itself. The person's direct typing always passes and does not
+change the switch. Undeafen delivers one digest, oldest first; it does not replay
+separate turns. A sender gets a deafened notice, and the broadcast dialog shows
+Deafened in its recipient list and final report.
 
-The real throwaway-session test on Claude Code 2.1.334 held a tagged hc message
-and sent its sender a receipt, with no model turn for that message. Claude then
-restored the rejected input into its editor. The next direct message was joined
-to that rejected text: depending on its position, it was blocked too or brought
-the held text into the model. `suppressOriginalPrompt` only hides the original
-text in the rejection notice. It does not clear the editor.
+## Delivery boundary
 
-The process-mode hook tests did not expose this interactive behavior. A terminal
-input guard or a native delivery gate still needs a decision. Do not try to
-clear the editor with delayed key presses, which could erase the person's draft.
+The native `hc` program types messages directly into the CLI's terminal. The chat
+mod reads the conversation log afterwards, too late to stop a model turn. Its
+terminal labels do not block delivery. No native binary is patched.
 
-## Proposed installation, after a working gate is agreed
+`herdr-deafen run -- <CLI and flags>` places a small PTY guard before the CLI.
+It keeps bracketed paste enabled on the outer terminal, buffers a complete native
+paste, and holds tagged automatic input before any of its bytes reach the CLI.
+Ordinary keys and untagged direct pastes pass through. CLI output, status reports,
+terminal sizes and signal exits pass through too. The guard does not need a CLI
+prompt hook, so it applies to both Claude and Codex launch paths.
 
-The installer would copy `mods/chat/deafen.py`, link it as `herdr-deafen`, add a
-UserPromptSubmit command for it to both CLI settings, and install the changed
-headers, broadcast logic and assistant template. Codex requires hooks enabled
-and the new hook definition trusted. No live settings or hook scripts were
-edited during this work. Neither CLI currently has a fork-owned prompt hook to
-extend in place; third-party hooks must stay intact.
+A blocking Claude prompt hook was rejected after a real interactive test: Claude
+restored the rejected prompt into its draft, and the next direct message could
+bring the held text through. The PTY guard leaves that editor untouched.
 
-State lives in locked files under `~/.herdr/deafen`, keyed by chat slot (or
-terminal address without a slot). Core labels only mirror it for views. Failed
-digest delivery keeps both the queue and deafen state. Direct typing does not
-disable deafen. Queue tests cover concurrent senders and replacement in a slot.
+State and queue live under `~/.herdr/deafen`, with a locked, atomically replaced,
+fsynced file per chat slot (or terminal address for a coordinator without a slot).
+Labels only mirror state for views. Restarting a coordinator in the same slot
+retains the queue. A private per-terminal Unix socket serializes toggles.
+Undeafen asks native delivery to send an unpredictable release marker, respecting
+the person's draft. At that boundary the guard replaces it with a single digest
+including any holds that arrived while delivery was waiting. Failed delivery
+leaves deafen on and the messages held. A failed queue write blocks automatic
+intake and tells its sender to retry. A vanished sender cannot undo a saved hold.
 
-Claude's project settings watcher picked up new registration in a running
-throwaway session. Editing an already registered script also took effect on
-the next prompt. Adding registration to an explicit `--settings` file in a
-running print-mode session did not load dynamically. Codex supports blocking
-UserPromptSubmit hooks, but its interactive draft behavior is not verified.
+## Installation — separate approval required
+
+This change has only been run against throwaway coordinators. Do not run
+`shepherdr-deploy`, move the shared source branch, or restart real coordinators
+without the general coordinator and Ben's explicit installation approval.
+
+Once that approval is given:
+
+1. Review/apply this task's fork patch to the shared fork through its normal
+   acceptance process. Install the updated fork on each coordinator's machine.
+   It includes `mods/chat/deafen.py`, `input_guard.py`, the `herdr-deafen` helper
+   link, the assistant template, launch/restart adapters, headers and broadcast
+   and news adapters. No new package, CLI hook registration or native change is
+   needed. Existing third-party hooks remain unchanged.
+2. With Ben's separate restart OK, hand off/restart each existing coordinator in
+   its existing chat slot through the updated coordinator restart path. New
+   coordinator templates and model selections already wrap their CLI in the guard.
+   Until restarted, the toggle refuses with an explanation; it never pretends an
+   unguarded coordinator is deafened.
+3. Verify `herdr-deafen status <address>` and the header. Deafen a throwaway,
+   send a tagged message, type directly, then undeafen and inspect its digest on
+   each installed machine before using it for real work.
+
+`HERDR_DEAFEN_DIR` redirects only the queue for isolated tests; it does not change
+HOME or start another Herdr app. The proof used a private virtual screen and the
+existing native core. Local coordinators observed during discovery used Claude;
+Codex's interactive guard behavior and remote-machine installation need their own
+installation check. Native app restart/recovery must not discard the helper files
+or the persistent queue directory.

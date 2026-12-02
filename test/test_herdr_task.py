@@ -1915,14 +1915,28 @@ class NoSendNow(unittest.TestCase):
             calls.append(args[:2] + args[2:3])
             return mock.Mock(returncode=0, stdout=screen, stderr="")
 
+        def get_terminal(*args):
+            self.assertEqual(args, ("get", "t1"))
+            return {"labels": {}, "status": {"state": "working"}}
+
         with mock.patch.object(news, "typing", lambda *a, **k: None), \
              mock.patch.object(news, "guard", lambda *a, **k: None), \
              mock.patch.object(news.subprocess, "run", fake_run), \
              mock.patch.object(news, "run", fake_run), \
-             mock.patch.object(news, "hc_json", lambda *a, **k: {"labels": {}, "status": {"state": "working"}}):
+             mock.patch.object(news, "hc_json", get_terminal):
             self.assertTrue(news.news_send("t1", "GENE-69 is working again"))
         self.assertEqual([c[1] for c in calls], ["send"])
         self.assertNotIn("keys", [c[1] for c in calls])
+
+    def test_deafened_news_is_saved_on_the_coordinators_machine(self):
+        from herdr_task import news
+        with mock.patch.object(news, "hc_json", return_value={"labels": {"herdr.deafened": "1"}}), \
+             mock.patch.object(news, "typing") as typing, \
+             mock.patch.object(news.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"deafened":true}')) as run:
+            self.assertTrue(news.news_send("remote/t1", "<herdr-news/>"))
+        self.assertEqual(run.call_args.args[0], ["hc", "exec", "--on", "remote", "--", "sh", "-c",
+                         'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", "hold", "t1", "<herdr-news/>"])
+        typing.assert_not_called()
 
 
 if __name__ == "__main__":

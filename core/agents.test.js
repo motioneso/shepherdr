@@ -1,0 +1,20 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { argvFor, coordinatorCommand } from "./agents.js";
+
+test("changing a guarded coordinator's model keeps CLI flags without guard delimiters", () => {
+  for (const kind of ["claude", "codex"]) {
+    const old = { agent: kind, session: "session", argv: ["python3", "/app/mods/chat/deafen.py", "run", "--", kind, "--add-dir", "/project"] };
+    const next = argvFor({agent: kind, model: "chosen", perm: "auto"}, old);
+    assert.equal(next.argv.filter((x) => x === "--").length, 0);
+    assert.ok(next.argv.includes("--add-dir"));
+    assert.ok(next.argv.includes("/project"));
+    assert.equal(next.resume, true);
+  }
+});
+
+test("coordinator commands wrap chosen CLIs once", () => {
+  const wrapped = coordinatorCommand("exec codex --no-daemon");
+  assert.match(wrapped, /herdr-deafen" run -- codex --no-daemon$/);
+  assert.equal(coordinatorCommand(wrapped), wrapped);
+});

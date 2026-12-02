@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Persistent coordinator deafen; UserPromptSubmit gate and herdr-deafen CLI.
+"""Coordinator deafen state and CLI. input_guard.py gates native terminal pastes.
 
-Only this hook can intercept raw hc traffic before an agent sees it. The chat log
-is too late. Labels are a UI mirror; the locked, atomically replaced file is truth.
+Labels mirror the locked, atomically replaced state file for all app windows.
 """
 import argparse
 from contextlib import contextmanager
@@ -14,6 +13,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import socket
+import stat
 import tempfile
 import time
 
@@ -33,7 +34,7 @@ def coordinator(address):
     if r.returncode:
         raise RuntimeError(r.stderr.strip() or "Coordinator is not reachable")
     t = json.loads(r.stdout)
-    if t.get("state") != "live" or t.get("labels", {}).get("herdr.role") != "coordinator":
+    if t.get("state") != "live" or not (t.get("labels", {}).get("herdr.role") == "coordinator" or t.get("template") in ("assistant", "coordinator")):
         raise RuntimeError("Choose a running coordinator")
     return t
 
@@ -63,16 +64,19 @@ def record(t):
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(tmp, path)
+            directory = os.open(ROOT, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
 
 
-def mirror(t, data, active=False):
+def mirror(t, data):
     args = ["label", t["address"], "herdr.deafened=" + ("1" if data["deafened"] else "0"),
             "herdr.deafen.held=" + str(len(data["queue"]))]
-    if active:
-        args.append("herdr.deafen.hook=1")
     r = hc(args)
     if r.returncode:
         raise RuntimeError(r.stderr.strip() or "Could not update the deafen marker")
@@ -82,8 +86,6 @@ def automatic(prompt):
     text = prompt.lstrip()
     # Claude can wrap a multiline paste, including an hc delivery, in this tag.
     text = re.sub(r'^<pasted_content\b[^>]*>\s*', '', text)
-    if text.startswith(DIGEST):
-        return False
     if text.startswith("<hc broadcast") or text.startswith("<herdr-"):
         return True
     match = re.match(r'<hc\s+from="([^"]+)"', text)
@@ -116,89 +118,85 @@ def send_plain(address, text):
     raise RuntimeError(r.stderr.strip() or "No delivery acknowledgement")
 
 
-def hold(t, text):
+def hold(t, text, sync=True):
     with record(t) as data:
         held = data["deafened"]
         if held:
             data["queue"].append({"at": time.time(), "text": text})
         count = len(data["queue"])
     # Persist before announcing success. A failed mirror must not cause a retry
-    # to enqueue the same message again; it is repaired on the next hook/toggle.
-    try:
-        mirror(t, {"deafened": held, "queue": [None] * count})
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        pass
+    # to enqueue the same message again; it is repaired on the next intake/toggle.
+    if sync:
+        try:
+            with record(t) as state:
+                mirror(t, state)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            pass
     return held, count
 
 
-def hook():
-    event = json.load(sys.stdin)
-    address = os.environ.get("HC_TERMINAL_ID")
-    if not address:
-        return
-    prompt = event.get("prompt", "")
-    sys._deafen_prompt = prompt
-    # The digest is our callerless delivery while off() owns the queue lock.
-    # It must not acquire that lock, or a synchronous prompt hook could deadlock.
-    if prompt.lstrip().startswith(DIGEST):
+def summary(state):
+    return {"deafened": state["deafened"], "held": len(state["queue"])}
+
+
+def digest(entries):
+    return (DIGEST + f"\n{len(entries)} messages held while deafened, oldest first.\n\n"
+            + "\n\n".join(f'{i}. {x["text"]}' for i, x in enumerate(entries, 1))
+            + "\n</herdr-deafen-digest>")
+
+
+def receipt(t, text, failure=None):
+    source = sender(text)
+    if not source or source == t['address'] or NOTICE in text:
         return
     try:
-        t = coordinator(address)
-    except RuntimeError:
-        return  # workers and ordinary terminals are not affected
-    with record(t) as data:
-        snapshot = {"deafened": data["deafened"], "queue": list(data["queue"])}
-    mirror(t, snapshot, active=True)
-    if not automatic(prompt):
-        return
-    held, _ = hold(t, prompt)
-    if not held:
-        return
-    source = sender(prompt)
-    if source and source != address and NOTICE not in prompt:
-        # A separate receipt: hc itself acknowledges transport, not model delivery.
-        # Do not bounce receipts if both ends are deafened.
+        words = failure or 'is deafened. Your message is held until undeafen; do not wait for a reply.'
+        send_plain(source, f'{NOTICE}coordinator="{t["address"]}"/> {t["address"]} {words}')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        pass  # the durable hold succeeds even if the sender went away
+
+
+def socket_path(t):
+    directory = Path(tempfile.gettempdir()) / f'herdr-deafen-{os.getuid()}'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    st = directory.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise RuntimeError('The deafen control directory must be private')
+    key = str(ROOT.resolve()) + ':' + t['address']
+    return str(directory / (hashlib.sha256(key.encode()).hexdigest()[:24] + '.sock'))
+
+
+def control(t, action):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(35)
         try:
-            send_plain(source, f'{NOTICE}coordinator="{address}"/> {address} is deafened. Your message is held until undeafen; do not wait for a reply.')
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            pass
-    print(json.dumps({"decision": "block", "reason": "Coordinator is deafened. Message held for the digest.",
-                      "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}}))
-
-
-def toggle(t, enabled):
-    with record(t) as data:
-        if enabled and t.get("labels", {}).get("herdr.deafen.hook") != "1":
-            raise RuntimeError("Deafen hook is not active. Trust the hook, then send this coordinator a direct message first.")
-        if not enabled and data["queue"]:
-            entries = data["queue"]
-            text = DIGEST + f'\n{len(entries)} messages held while deafened, oldest first.\n\n'
-            text += "\n\n".join(f'{i}. {x["text"]}' for i, x in enumerate(entries, 1))
-            text += "\n</herdr-deafen-digest>"
-            send_plain(t["address"], text)
-            data["queue"] = []
-        data["deafened"] = enabled
-        snapshot = {"deafened": enabled, "queue": list(data["queue"])}
-    mirror(t, snapshot)
-    return snapshot
+            client.connect(socket_path(t))
+        except OSError as e:
+            raise RuntimeError('No input guard is running. This coordinator needs an approved restart to gain deafen.') from e
+        client.sendall(json.dumps({'action': action}).encode() + b'\n')
+        body = bytearray()
+        while b'\n' not in body and len(body) < 65536:
+            data = client.recv(4096)
+            if not data: break
+            body.extend(data)
+        result = json.loads(body)
+        if result.get('error'):
+            raise RuntimeError(result['error'])
+        return result
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == 'run':
+        argv = sys.argv[2:]
+        if argv[:1] == ['--']: argv = argv[1:]
+        if not argv: raise SystemExit('herdr-deafen run -- <agent command>')
+        from input_guard import run
+        raise SystemExit(run(argv))
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=("on", "off", "status", "hold", "hook"))
+    p.add_argument("action", choices=("on", "off", "status", "hold"))
     p.add_argument("target", nargs="?", default=os.environ.get("HC_TERMINAL_ID"))
     p.add_argument("text", nargs="?")
     args = p.parse_args()
-    if args.action == "hook":
-        try:
-            hook()
-        except Exception as e:
-            # A direct message always passes, even if state storage is unavailable.
-            # Tagged input fails closed so a broken queue cannot wake a coordinator.
-            if not automatic(getattr(sys, "_deafen_prompt", "")):
-                return
-            print(json.dumps({"decision": "block", "reason": "Deafen intake could not save this message; retry after fixing: " + str(e)}))
-        return
     try:
         if not args.target:
             raise RuntimeError("Run inside a coordinator or name its terminal")
@@ -207,8 +205,7 @@ def main():
             held, count = hold(t, args.text if args.text is not None else sys.stdin.read())
             out = {"deafened": held, "held": count}
         elif args.action in ("on", "off"):
-            data = toggle(t, args.action == "on")
-            out = {"deafened": data["deafened"], "held": len(data["queue"])}
+            out = control(t, args.action)
         else:
             with record(t) as data:
                 out = {"deafened": data["deafened"], "held": len(data["queue"])}

@@ -1,0 +1,335 @@
+"""PTY boundary for a coordinator: hold complete native pastes before the CLI sees them."""
+import errno
+import fcntl
+import json
+import os
+import pty
+import select
+import signal
+import socket
+import sys
+import termios
+import threading
+import tty
+import uuid
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import deafen as d
+
+START, END = b'\x1b[200~', b'\x1b[201~'
+ENABLE, DISABLE = b'\x1b[?2004h', b'\x1b[?2004l'
+
+
+def write_all(fd, data):
+    while data:
+        n = os.write(fd, data)
+        data = data[n:]
+
+
+class Pastes:
+    """Recognize framing across arbitrary reads; hold the paste and its submit together.
+
+    Ordinary keystrokes, cursor keys and terminal query responses pass immediately.
+    The outer terminal always has bracketed paste enabled, even in a CLI's menu.
+    """
+    def __init__(self, paste, write):
+        self.paste, self.write = paste, write
+        self.pending = b''
+        self.body = None
+        self.drop_enter = False
+
+    def feed(self, data):
+        self.pending += data
+        while self.pending:
+            if self.drop_enter:
+                self.drop_enter = False
+                if self.pending[:1] in (b'\r', b'\n'):
+                    self.pending = self.pending[1:]
+                    continue
+            marker = START if self.body is None else END
+            at = self.pending.find(marker)
+            if at >= 0:
+                before, self.pending = self.pending[:at], self.pending[at + len(marker):]
+                if self.body is None:
+                    self.write(before)
+                    self.body = bytearray()
+                else:
+                    self.body.extend(before)
+                    replacement = self.paste(bytes(self.body))
+                    self.body = None
+                    if replacement is None:
+                        self.drop_enter = True
+                    else:
+                        self.write(replacement)
+                continue
+            # Retain only a possible split marker, never a whole line of typing.
+            keep = next((n for n in range(min(len(marker)-1, len(self.pending)), 0, -1)
+                         if self.pending.endswith(marker[:n])), 0)
+            now = self.pending[:-keep] if keep else self.pending
+            self.pending = self.pending[-keep:] if keep else b''
+            if self.body is None:
+                self.write(now)
+            else:
+                self.body.extend(now)
+            break
+
+    def flush_key(self):
+        # A lone Escape is a real key too, not necessarily the start of a paste.
+        if self.body is None and self.pending:
+            self.write(self.pending)
+            self.pending = b''
+
+
+class Output:
+    """Keep the outer framing active; remember whether to frame pastes for the child."""
+    def __init__(self):
+        self.pending = b''
+        self.bracketed = False
+
+    def feed(self, data):
+        self.pending += data
+        out = bytearray()
+        while self.pending:
+            if self.pending.startswith((ENABLE, DISABLE)):
+                self.bracketed = self.pending.startswith(ENABLE)
+                out.extend(ENABLE)
+                self.pending = self.pending[len(ENABLE):]
+                continue
+            # Native recovery must restart the guard as well as the CLI.
+            if self.pending.startswith(b'\x1b]7577;'):
+                ends = [(self.pending.find(x, 7), x) for x in (b'\x07', b'\x1b\\')]
+                ends = [(i, x) for i, x in ends if i >= 0]
+                if not ends:
+                    break
+                i, end = min(ends)
+                out.extend(wrap_resume(self.pending[:i + len(end)]))
+                self.pending = self.pending[i + len(end):]
+                continue
+            prefixes = (ENABLE, DISABLE, b'\x1b]7577;')
+            if any(p.startswith(self.pending) for p in prefixes):
+                break
+            # Skip ordinary output in blocks instead of copying a frame per byte.
+            at = self.pending.find(b'\x1b', 1)
+            if at < 0: at = len(self.pending)
+            out.extend(self.pending[:at]); self.pending = self.pending[at:]
+        return bytes(out)
+
+
+def wrap_resume(sequence):
+    """Preserve opaque OSC authentication fields; only change a JSON argv."""
+    at = sequence.find(b'{')
+    end = -2 if sequence.endswith(b'\x1b\\') else -1
+    if at >= 0:
+        try:
+            obj = json.loads(sequence[at:end])
+            argv = obj.get('argv')
+            if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
+                obj['argv'] = [sys.executable, os.path.join(os.path.dirname(__file__), 'deafen.py'), 'run', '--', *argv]
+                return sequence[:at] + json.dumps(obj, separators=(',', ':')).encode() + sequence[end:]
+        except (ValueError, AttributeError):
+            pass
+    return sequence
+
+
+class Guard:
+    def __init__(self, terminal, master):
+        self.t, self.master = terminal, master
+        self.output = Output()
+        self.labels = ThreadPoolExecutor(max_workers=1)
+        self.receipts = ThreadPoolExecutor(max_workers=2)
+        self.release = None
+        self.stopped = threading.Event()
+        self.server = None
+        self.path = d.socket_path(terminal)
+
+    def mirror(self):
+        # Read fresh when the job runs; never publish an old held count after a toggle.
+        def update():
+            try:
+                with d.record(self.t) as state:
+                    snapshot = dict(state)
+                d.mirror(self.t, snapshot)
+            except Exception:
+                pass
+        self.labels.submit(update)
+
+    def frame(self, body):
+        return START + body + END if self.output.bracketed else body
+
+    def paste(self, body):
+        text = body.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
+        release = self.release
+        if release and text == release['token']:
+            try:
+                with d.record(self.t) as state:
+                    if state['queue']:
+                        # Native delivery of the token has respected the person's draft.
+                        # Replace it here, so all holds up to this instant form ONE digest.
+                        write_all(self.master, self.frame(d.digest(state['queue']).encode()) + b'\r')
+                    state['queue'] = []
+                    state['deafened'] = False
+                release['result'] = {'deafened': False, 'held': 0}
+            except Exception as e:
+                release['result'] = {'error': str(e)}
+            finally:
+                release['event'].set()
+                self.mirror()
+            return None  # also consume native token's submit; never a second empty turn
+        if not d.automatic(text):
+            return self.frame(body)
+        try:
+            held, _ = d.hold(self.t, text, sync=False)
+        except Exception as e:
+            self.receipts.submit(d.receipt, self.t, text, 'could not save your message; retry: ' + str(e))
+            return None  # fail closed; never spend a turn on failed automatic intake
+        if not held:
+            return self.frame(body)
+        self.mirror()
+        self.receipts.submit(d.receipt, self.t, text)
+        return None
+
+    def controls(self):
+        # One control at a time; the PTY pump keeps running during native delivery.
+        while not self.stopped.is_set():
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            with client:
+                client.settimeout(35)
+                try:
+                    request = b''
+                    while b'\n' not in request and len(request) < 1024:
+                        part = client.recv(1024)
+                        if not part: break
+                        request += part
+                    action = json.loads(request)['action']
+                    if action == 'on':
+                        with d.record(self.t) as state:
+                            state['deafened'] = True
+                            result = d.summary(state)
+                        self.mirror()
+                    elif action == 'off':
+                        release = {'token': '<herdr-deafen-release token="' + uuid.uuid4().hex + '"/>',
+                                   'event': threading.Event(), 'result': None}
+                        self.release = release
+                        try:
+                            # Includes the no-queue case: same serialization with incoming holds.
+                            d.send_plain(self.t['address'], release['token'])
+                            if not release['event'].wait(5):
+                                raise RuntimeError('The coordinator did not acknowledge undeafen')
+                            result = release['result']
+                        finally:
+                            self.release = None
+                    elif action == 'ping':
+                        result = {'active': True}
+                    else:
+                        raise RuntimeError('Unknown deafen control')
+                except Exception as e:
+                    result = {'error': str(e)}
+                try:
+                    client.sendall(json.dumps(result).encode() + b'\n')
+                except OSError:
+                    pass
+
+    def start(self):
+        self.server = socket.socket(socket.AF_UNIX)
+        try:
+            self.server.bind(self.path)
+        except OSError:
+            # Only remove a dead socket; an active guard must never be replaced.
+            try:
+                d.control(self.t, 'ping')
+            except (OSError, RuntimeError):
+                os.unlink(self.path); self.server.bind(self.path)
+            else:
+                raise RuntimeError('This coordinator already has an input guard')
+        self.server.listen(4)
+        threading.Thread(target=self.controls, daemon=True).start()
+        self.mirror()
+        d.hc(['label', self.t['address'], 'herdr.deafen.guard=1'])
+
+    def stop(self):
+        self.stopped.set()
+        if self.server:
+            self.server.close()
+            try: os.unlink(self.path)
+            except FileNotFoundError: pass
+        self.labels.shutdown(wait=False, cancel_futures=True)
+        self.receipts.shutdown(wait=False, cancel_futures=True)
+
+
+def run(argv):
+    address = os.environ.get('HC_TERMINAL_ID')
+    if not address:
+        os.execvp(argv[0], argv)
+    terminal = d.coordinator(address)
+    old = termios.tcgetattr(0)
+    pid, master = pty.fork()
+    if pid == 0:
+        os.execvp(argv[0], argv)
+    guard = Guard(terminal, master)
+    def resize(*_):
+        try:
+            fcntl.ioctl(master, termios.TIOCSWINSZ, fcntl.ioctl(0, termios.TIOCGWINSZ, b'\0' * 8))
+        except OSError: pass
+    def end(sig, _frame):
+        end.at = time.monotonic()
+        try: os.killpg(pid, sig)
+        except ProcessLookupError: pass
+    signal.signal(signal.SIGWINCH, resize)
+    signal.signal(signal.SIGTERM, end)
+    signal.signal(signal.SIGHUP, end)
+    resize()
+    status = 1
+    try:
+        tty.setraw(0)
+        guard.start()
+        write_all(1, ENABLE)
+        incoming = Pastes(guard.paste, lambda data: write_all(master, data))
+        while True:
+            readable, _, _ = select.select([0, master], [], [], .03 if incoming.pending and incoming.body is None else .25)
+            if not readable:
+                incoming.flush_key()
+            if getattr(end, 'at', None) and time.monotonic() - end.at > 2:
+                try: os.killpg(pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                end.at = None
+            if master in readable:
+                try: data = os.read(master, 65536)
+                except OSError as e:
+                    if e.errno != errno.EIO: raise
+                    break
+                if not data: break
+                write_all(1, guard.output.feed(data))
+            if 0 in readable:
+                data = os.read(0, 65536)
+                if not data: break
+                incoming.feed(data)
+        # Closing input or an EOF must not leave the inner session behind.
+        try: os.killpg(pid, signal.SIGHUP)
+        except ProcessLookupError: pass
+        until = time.monotonic() + 2
+        while True:
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done: break
+            if time.monotonic() >= until:
+                try: os.killpg(pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                _, status = os.waitpid(pid, 0)
+                break
+            time.sleep(.02)
+    finally:
+        guard.stop()
+        termios.tcsetattr(0, termios.TCSANOW, old)
+        write_all(1, DISABLE)
+        os.close(master)
+        try: os.killpg(pid, signal.SIGHUP)
+        except ProcessLookupError: pass
+    code = os.waitstatus_to_exitcode(status)
+    if code < 0:
+        # Preserve signal death for hc keep's recovery semantics.
+        signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    return code

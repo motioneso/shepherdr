@@ -228,7 +228,9 @@ const CODEX_VALUE = new Set(["-c", "--config", "-m", "--model", "-p", "--profile
 // or a first message.
 function kept(kind, argv) {
   const out = [];
-  const rest = argv.slice(1);
+  // A coordinator's foreground argv includes the PTY guard before the actual CLI.
+  const at = argv.findIndex((a) => String(a).split("/").pop() === kind);
+  const rest = argv.slice(at < 0 ? 1 : at + 1);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (kind === "claude") {
@@ -337,4 +339,11 @@ export function forkArgv(kind, argv, session) {
     })();
   const flags = [...kept(kind, argv), ...same];
   return kind === "claude" ? ["claude", ...flags, "--resume", session, "--fork-session"] : ["codex", "fork", ...flags, session];
+}
+
+// A coordinator's CLI lives behind the input guard, including one-off chosen settings.
+export function coordinatorCommand(command) {
+  const body = String(command).trim().replace(/^exec\s+/, "");
+  return /(?:^|\/)herdr-deafen["']?\s+run\b/.test(body) ? `exec ${body}`
+    : `exec "$HOME/.local/bin/herdr-deafen" run -- ${body}`;
 }

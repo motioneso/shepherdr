@@ -1,3 +1,4 @@
+import { coordinatorCommand } from "../core/agents.js";
 // New spaces from the web, and spaces without a Herdr window. With the window (Shepherdr's layout installed), a space
 // is the window's: it makes it (herdr-app do space.new), names it as New space does, and gives it its Coordinator (new
 // spaces get one). A web-only install has no window: its spaces are the service's own list (the shared document's
@@ -63,14 +64,15 @@ export async function newSpaceInfo(hub: Hub, machine: string | null, at: string 
  *  words: the template's own words (its first message), when read. */
 export async function execTemplate(hub: Hub, name: string, machine: string | null): Promise<{ name: string; words: string; done: () => void }> {
   const plain = { name, words: "", done: () => {} };
-  if (!machine) return plain;
+  const coordinator = name === "assistant" || name === "coordinator";
+  if (!machine && !coordinator) return plain;
   const DIR = 'dir="$HOME/.config/herdr-core/templates"; ';
   const src = (await exec(hub, ["sh", "-c", DIR + 'cat "$dir/$1.md"', "x", name], machine).catch(() => null))?.stdout ?? "";
   const head = /^---\n([\s\S]*?)\n---\n?/.exec(src);
   const cmd = /^command:[ \t]*(.+)$/m.exec(head?.[1] ?? "")?.[1]?.trim();
-  if (!head || !cmd || /^exec\s/.test(cmd)) return plain;
+  if (!head || !cmd || (!coordinator && /^exec\s/.test(cmd))) return plain;
   const one = `herdr-${name}-${Date.now().toString(36)}`;
-  const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: exec ${cmd}\n---\n${src.slice(head[0].length)}`;
+  const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: ${coordinator ? coordinatorCommand(cmd) : `exec ${cmd}`}\n---\n${src.slice(head[0].length)}`;
   const w = await exec(hub, ["sh", "-c", DIR + 'printf "%s" "$2" > "$dir/$1.md"', "x", one, file], machine).catch(() => null);
   if (w?.code !== 0) return plain;
   return { name: one, words: src.slice(head[0].length).trim(), done: () => void exec(hub, ["sh", "-c", DIR + 'rm -f "$dir/$1.md"', "x", one], machine).catch(() => null) };

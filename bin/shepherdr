@@ -73,10 +73,6 @@ LIVE_BLOCKS = ("tasks-thread-term", "artifacts-view-body")
 HOOKS = [  # (file under home, event, entry): the question and permission cards (the "needs" add-on)
     (".claude/settings.json", "SessionStart",
      {"matcher": "^(startup|resume|clear|compact)$", "hooks": [{"type": "command", "command": "sh '{app}/mods/chat/session-note.sh'", "timeout": 10}]}),
-    (".claude/settings.json", "UserPromptSubmit",
-     {"hooks": [{"type": "command", "command": "python3 '{app}/mods/chat/deafen.py' hook", "timeout": 30}]}),
-    (".codex/hooks.json", "UserPromptSubmit",
-     {"hooks": [{"type": "command", "command": "python3 '{app}/mods/chat/deafen.py' hook", "timeout": 30}]}),
     (".claude/settings.json", "PermissionRequest",
      {"hooks": [{"type": "command", "command": "sh '{app}/mods/chat/ask-hook.sh'", "timeout": 1800}]}),
     (".codex/hooks.json", "SessionStart",

@@ -72,7 +72,9 @@ fi
 if [ -n "${HERDR_RESTART_RESUME:-}" ] && [ -n "$argv" ]; then
   mapfile -t cmd < <(jq -r '.[]' <<<"$argv")
   [ ${#cmd[@]} -gt 0 ] || exit 1
-  new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" --label "herdr.agent=$(basename "${cmd[0]}")" -- "${cmd[@]}" | jq -r '.address // empty')
+  key=$(basename "${cmd[0]}")
+  [ "$role" = coordinator ] && cmd=("$HOME/.local/bin/herdr-deafen" run -- "${cmd[@]}")
+  new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" --label "herdr.agent=$key" -- "${cmd[@]}" | jq -r '.address // empty')
 elif [ -z "$argv" ] && [ "$role" = coordinator ]; then
   new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" assistant "$handoff" | jq -r .address)
 else
@@ -81,6 +83,7 @@ else
   key=$(basename "${cmd[0]}")
   # Codex runs its commands outside hc without --no-daemon.
   [ "$key" = codex ] && [[ " ${cmd[*]} " != *" --no-daemon "* ]] && cmd+=(--no-daemon)
+  [ "$role" = coordinator ] && cmd=("$HOME/.local/bin/herdr-deafen" run -- "${cmd[@]}")
   msg=$handoff
   if [ "$role" = coordinator ]; then
     body=$(awk 'f>=2 {print} /^---[[:space:]]*$/ {f++}' "$HOME/.config/herdr-core/templates/assistant.md")

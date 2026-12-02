@@ -1,6 +1,7 @@
 """The installer against scratch roots (--root): install, run again, update with a changed file,
 clashes, --adopt, uninstall. Never touches the real home."""
 import re
+from pathlib import Path
 import json
 import os
 import shutil
@@ -63,6 +64,9 @@ class Install(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.p(APP, "mods/tasks/bin/herdr-task")))
         self.assertTrue(os.path.isfile(self.p(APP, "layouts/shepherdr.json")))
         self.assertEqual(os.path.realpath(self.p(".local/bin/herdr-task")), os.path.realpath(self.p(APP, "mods/tasks/bin/herdr-task")))
+        self.assertEqual(os.path.realpath(self.p(".local/bin/herdr-deafen")), os.path.realpath(self.p(APP, "mods/chat/deafen.py")))
+        self.assertTrue(os.path.isfile(self.p(APP, "mods/chat/input_guard.py")))
+        self.assertIn("herdr-deafen run -- claude", Path(self.p(".config/herdr-core/templates/assistant.md")).read_text())
         # A key the person uses is kept (no terminal to ask in); free ones are added.
         keys = json.load(open(self.p(APP, "keys.json")))
         self.assertEqual(keys["global"]["ctrl-k"], "mine.open")
