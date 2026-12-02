@@ -149,6 +149,10 @@ def news_pass(report, folder=None):
                     # Persist the pause across service restarts; resume gets a fresh baseline.
                     mine[str(t["id"])] = {"restart_paused": t["restart_paused"]}
                     outbox[:] = [x for x in outbox if x["key"] != key]
+                    b = t.get("backup") or {}
+                    if s.write and b.get("state") == "started" and not b.get("told"):
+                        b["told"] = True  # a takeover during the hold is old news at unhold
+                        s.dirty = True
                     continue
                 live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] if t["state"] in ("running", "ready") else []
                 # The Coordinator's running or not, as the board's rule reads it (task["assistant"]); a task
@@ -184,6 +188,10 @@ def news_pass(report, folder=None):
                     mine[str(t["id"])] = {"on_hold": True, "status": v["status"], "stall": stall[0] if stall else None, "suppress": tell}
                     current[key] = {"status": "hold", "why": None, "stall": None, "tell": None}
                     outbox[:] = [x for x in outbox if x["key"] != key]
+                    hb = t.get("backup") or {}
+                    if s.write and hb.get("state") == "started" and not hb.get("told"):
+                        hb["told"] = True  # a takeover during the hold is old news at unhold
+                        s.dirty = True
                     continue
                 told = [] if cur_status_resets(v["status"]) else list((prev or {}).get("told") or [])
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "tell": tell}

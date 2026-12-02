@@ -548,9 +548,13 @@ def cmd_alert(args):
         slug, _, n = labels["herdr.task"].rpartition("#")
         try:
             with open(os.path.join(STORE, f"{slug}.json")) as f:
-                pre = json.load(f).get("prefix")
+                data = json.load(f)
+            pre = data.get("prefix")
         except (OSError, ValueError):
-            pre = None
+            data, pre = {}, None
+        if any(str(x.get("id")) == n and x.get("on_hold") for x in data.get("tasks") or []):
+            say(args, {"held": True}, "Its task is on hold, so no alert was sent.")
+            return
         ref = f"{pre}-{n}" if pre else None
     # The label holds what a toast shows (inbox.js cuts it again to fit).
     alert = {"id": secrets.token_hex(4), "at": now(), "title": title[:120], "body": body[:300],
@@ -680,11 +684,15 @@ HOLD_LABEL = "herdr.hold"
 
 
 def label_agents(s, t, on):
-    """Marks a task's live agent terminals as on hold (label herdr.hold) so every Herdr client, the window
-    and the web service alike, keeps their toasts and sounds quiet; unmarks them off hold."""
+    """Marks a task's live agent terminals as on hold (label herdr.hold) so our window and web service keep
+    their toasts and sounds quiet; unmarks them off hold. Returns the addresses it could not label."""
+    failed = []
     for k in live_agents(s.key(t)):
         if k.get("address"):
-            run(["hc", "label", k["address"], f"{HOLD_LABEL}={'1' if on else ''}"])
+            r = run(["hc", "label", k["address"], f"{HOLD_LABEL}={'1' if on else ''}"])
+            if getattr(r, "returncode", 0):
+                failed.append(k["address"])
+    return failed
 
 
 def cmd_hold(args, on=True):
@@ -703,13 +711,15 @@ def cmd_hold(args, on=True):
             s.dirty = True
         elif not on and was:
             t.pop("on_hold")
-            t["unheld_at"] = now()
             s.dirty = True
-        if on != was:
-            label_agents(s, t, on)
+        # Always re-apply the labels, so a repeat of the command repairs a half-done one.
+        failed = label_agents(s, t, on)
         v = view(s, t)
     word = "on hold" if on else "off hold"
-    say(args, v, f"{s.ref(t)} is {word}." if on != was else f"{s.ref(t)} was already {word}.")
+    text = f"{s.ref(t)} is {word}." if on != was else f"{s.ref(t)} was already {word}."
+    if failed:
+        text += f" Could not mark {', '.join(failed)}, so its toasts and sounds may still come. Run the command again to retry."
+    say(args, v, text)
 
 
 def cmd_unarchive(args):

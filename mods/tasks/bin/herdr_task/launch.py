@@ -451,6 +451,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     from .restart import active_run
     if active_run():
         raise Fail("The box is restarting. Try again after it is back.")
+    if task.get("on_hold"):
+        raise Fail(f"{s.ref(task)} is on hold, so no agent starts for it. Take it off hold first: herdr-task unhold {s.ref(task)}")
     key = s.key(task)
     cmd = list(resume or argv)
     if not role:

@@ -51,3 +51,9 @@ test("an agent's own alert, from its label", () => {
   const out = agentAlerts(terms, snap, (a) => (a === "t1" ? "sp1" : null), "/nonexistent");
   expect(out).toEqual([{ id: "x", at: 5, title: "tt-repo Coordinator · Can't wait", body: "Look now", chat: "sp1", place: "sp1", notify: true }]);
 });
+
+test("a held task's agent asks without a push", () => {
+  const snap = { places: [{ id: "sp1", name: "tt-repo", chat: "sp1" }], tasks: [{ id: "HERD-5", name: "x", status: "hold", place: "sp1" }],
+    needs: [{ id: "q2", chat: "HERD-5/worker", place: "sp1", task: "HERD-5" }], alerts: [] };
+  expect([...alertsOf(snap).values()]).toEqual([]);
+});

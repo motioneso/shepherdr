@@ -17,6 +17,8 @@ export function alertsOf(snap: any): Map<string, { title: string; body: string; 
   const now = new Map<string, { title: string; body: string; tag: string; waits?: true; url?: string }>();
   const who = (n: any) => n.task ? taskWho(snap, n.task) : T.assistantWho(snap.places?.find((p: any) => p.id === n.place)?.name);
   for (const n of snap.needs ?? []) {
+    // a held task's agent asks quietly: the card waits in the list, no push goes out
+    if (n.task && (snap.tasks ?? []).some((t: any) => t.id === n.task && t.status === "hold")) continue;
     if (snap.settings && !notifies(snap, { go: { place: n.place }, task: n.task ? true : undefined })) continue;
     now.set(`need:${n.chat}:${n.id}`, { title: T.toastTitle(who(n), T.NEEDS_YOU), body: T.needReason(n), tag: n.task ?? n.chat, waits: true });
   }

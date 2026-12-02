@@ -1510,7 +1510,6 @@ class HoldCommands(unittest.TestCase):
         self.assertEqual(self.agents.status_aside(t, [])[0], "hold")
         self.commands.cmd_hold(self.args(), False)
         self.assertNotIn("on_hold", t)
-        self.assertEqual(t["unheld_at"], 1000)
 
     def test_held_task_will_not_start_or_resume(self):
         t = self.store.data["tasks"][0]
@@ -1521,6 +1520,14 @@ class HoldCommands(unittest.TestCase):
         t["state"] = "todo"
         with self.assertRaises(self.commands.Fail) as e:
             self.commands.cmd_start(self.args(space=None, agent=None, argv=None, parent=None, prompt=None, here=False))
+        self.assertIn("on hold", str(e.exception))
+
+    def test_launch_refused_while_held(self):
+        import herdr_task.launch as launch
+        t = self.store.data["tasks"][0]
+        t["on_hold"] = 1
+        with self.assertRaises(launch.Fail) as e:
+            launch.launch(self.store, t, ["claude"], "sp1")
         self.assertIn("on hold", str(e.exception))
 
     def test_done_task_cannot_be_held(self):
