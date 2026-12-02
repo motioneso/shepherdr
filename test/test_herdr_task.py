@@ -1962,6 +1962,14 @@ class ProofTldr(unittest.TestCase):
                         {"type": "stats", "items": []}, {"type": "text", "md": "later"}]}
         self.assertEqual(self.proof.tldr_of(r), "One.\n\nTwo.")
 
+    def test_heading_form_with_list_and_callout(self):
+        r = {"blocks": [{"type": "heading", "text": "TL;DR"}, {"type": "text", "md": "Intro."},
+                        {"type": "list", "items": ["a", "b"]}, {"type": "callout", "title": "Next", "md": "Do it."},
+                        {"type": "heading", "text": "More"}, {"type": "text", "md": "no"}]}
+        self.assertEqual(self.proof.tldr_of(r), "Intro.\n\n- a\n- b\n\nDo it.")
+        r = {"blocks": [{"type": "heading", "text": "TL;DR"}, {"type": "list", "ordered": True, "items": ["a", "b"]}]}
+        self.assertEqual(self.proof.tldr_of(r), "1. a\n2. b")
+
     def test_none_without_tldr(self):
         for r in ({"blocks": [{"type": "text", "md": "hi"}]}, {"blocks": [{"type": "callout", "title": "Partly done", "md": "x"}]},
                   {"blocks": [{"type": "callout", "title": "TL;DR", "md": " "}]}, {}, None, {"blocks": "x"}):

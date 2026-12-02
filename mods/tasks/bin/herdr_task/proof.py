@@ -58,7 +58,7 @@ TLDR = re.compile(r"^\s*tl\s*;?\s*dr\b", re.I)
 
 def tldr_of(recipe):
     """The TL;DR a proof recipe opens with, as markdown: a callout titled TL;DR (its md), or a heading
-    titled TL;DR (the text blocks up to the next heading). None: it has none (or it is empty)."""
+    titled TL;DR (its text, callout and list blocks up to the next heading or other block, as markdown). None: it has none (or it is empty)."""
     blocks = recipe.get("blocks") if isinstance(recipe, dict) else None
     blocks = blocks if isinstance(blocks, list) else []
     for i, b in enumerate(blocks[:6]):
@@ -71,9 +71,15 @@ def tldr_of(recipe):
         if b.get("type") == "heading" and TLDR.match(str(b.get("text") or "")):
             parts = []
             for n in blocks[i + 1:]:
-                if not isinstance(n, dict) or n.get("type") != "text":
+                if not isinstance(n, dict) or n.get("type") == "heading":
                     break
-                parts.append(str(n.get("md") or "").strip())
+                if n.get("type") in ("text", "callout"):
+                    parts.append(str(n.get("md") or "").strip())
+                elif n.get("type") == "list" and isinstance(n.get("items"), list):
+                    mark = (lambda k: f"{k + 1}.") if n.get("ordered") else (lambda k: "-")
+                    parts.append("\n".join(f"{mark(k)} {x}" for k, x in enumerate(n["items"])))
+                else:
+                    break
             md = "\n\n".join(x for x in parts if x)
             if md:
                 return md
