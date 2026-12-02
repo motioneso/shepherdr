@@ -404,6 +404,7 @@ export class Compat {
       const key = keyOf.get(a.terminal);
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
+      if (task && tasks.find((x) => x.id === task)?.status === "hold") continue; // a held task asks quietly
       const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : places.find((p) => p.chat === key)?.id ?? "";
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, question: this.question(a, key) });
     }
@@ -412,6 +413,7 @@ export class Compat {
       const key = keyOf.get(a.address);
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
+      if (task && tasks.find((x) => x.id === task)?.status === "hold") continue;
       const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : places.find((p) => p.chat === key)?.id ?? "";
       needs.push({ id: `secret:${a.address}:${a.name}`, chat: key, place, ...(task ? { task } : {}), at: Date.now(), secret: this.secretAsk(a) });
     }

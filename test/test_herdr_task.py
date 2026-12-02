@@ -1167,6 +1167,24 @@ class BoardNews(unittest.TestCase):
             self.assertEqual(names.count("idle"), 1)
             self.assertNotIn("needs-you", names)
 
+    def test_held_task_makes_no_automation_events(self):
+        from herdr_task import automations
+        from herdr_task.output import view
+        task = self.task(assistant=True)
+        seen = {}
+        with self.mock.patch.object(automations, "live_agents", lambda key: self.live), \
+             self.mock.patch.object(automations, "now", lambda: self.clock):
+            self.live = self.working
+            automations.events_in(self.store, seen)
+            task["on_hold"] = self.clock
+            self.live = []
+            self.assertEqual(automations.events_in(self.store, seen), [])
+            self.live = self.idle
+            self.assertEqual(automations.events_in(self.store, seen), [])
+            self.assertEqual(view(self.store, task, live=self.live)["status"], "hold")
+            del task["on_hold"]
+            self.assertEqual(automations.events_in(self.store, seen), [])  # what was true at release is the baseline
+
     def test_automation_attention_is_not_failed(self):
         from herdr_task import automations
         task = self.task(assistant=True)

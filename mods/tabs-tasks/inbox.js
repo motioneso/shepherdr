@@ -290,15 +290,18 @@ async function json(cmd, args) {
 export function items() {
   const asks = shared("inbox.asks") ?? [];
   const asking = new Set(asks.map((a) => a.terminal));
-  const out = asks.map((a) => ({ key: `ask:${a.id}`, kind: "ask", id: a.id, terminal: a.terminal, at: Number(a.id.split(".")[1]) * 1000 || 0 }));
   const all = terminals();
+  // A held task's agent asks quietly: its card waits out of the list and the counts until it is off hold.
+  const held = new Set(all.filter((k) => k.labels?.["herdr.hold"]).map((k) => k.address));
+  const out = asks.filter((a) => !held.has(a.terminal))
+    .map((a) => ({ key: `ask:${a.id}`, kind: "ask", id: a.id, terminal: a.terminal, at: Number(a.id.split(".")[1]) * 1000 || 0 }));
   forgetUnblocked(all);
   for (const k of all)
     if (k.state === "live" && k.status === "blocked" && !asking.has(k.address) && !k.labels?.["herdr.hold"])
       out.push({ key: `blocked:${k.address}`, kind: "blocked", terminal: k.address, at: blockedSince(k.address) });
   const tasks = shared("inbox.tasks") ?? [];
   for (const x of tasks) if (x.kind !== "merge" && x.kind !== "asks") out.push({ key: `${x.kind}:${x.machine ?? ""}:${x.folder}:${x.ref}`, ...x });
-  for (const p of shared("inbox.provider") ?? []) if (!asking.has(p.terminal)) out.push({ key: `provider:${p.terminal}`, kind: "provider", ...p });
+  for (const p of shared("inbox.provider") ?? []) if (!asking.has(p.terminal) && !held.has(p.terminal)) out.push({ key: `provider:${p.terminal}`, kind: "provider", ...p });
   for (const a of shared("inbox.autos") ?? []) out.push({ key: `auto:${a.machine ?? ""}:${a.id}`, kind: "auto", ...a, at: a.error?.at ?? 0 });
   return out;
 }
