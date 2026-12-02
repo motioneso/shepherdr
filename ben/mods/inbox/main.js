@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
-import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextCommand, settings, run } from "herdr";
+import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextCommand, settings, run, layout } from "herdr";
 import { button, link, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
 import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
@@ -74,31 +74,45 @@ export default class Inbox extends View {
 
   // Grows the reply box to its wrapped text, one to eight rows, then it scrolls.
   sizeBox() {
-    const rows = boxRows(this.textH, this.lineH);
-    if (rows !== this.rows) { this.rows = rows; this.box.set_rows(rows); }
+    // One spare row (pulled back by a negative margin) keeps the words from overflowing the box.
+    const rows = boxRows(this.textH, this.lineH, Infinity);
+    const want = Math.min(rows, 8);
+    const spare = Boolean(this.lineH) && rows <= 8;
+    const key = `${want}|${spare}`;
+    if (key === this.boxKey) return;
+    this.boxKey = key;
+    this.spare = spare;
+    this.box.set_rows(spare ? want + 1 : want);
   }
 
   // The card's task name: that task's chat in the Tasks panel, or a coordinator's own chat.
   openChat(card) {
     const t = chatTarget(card, terminals());
     if (!t) return;
+    const has = (n, id) => Boolean(n && typeof n === "object") && (n.id === id || (n.children ?? []).some((c) => has(c, id)));
     if (t.kind === "agent") {
       const chat = t.terminal.labels?.["herdr.chat"];
-      const p = panes().find((x) => x.pane === chat) ?? panes().find((x) => x.terminal === t.address);
+      const all = panes();
+      const thread = Object.entries(shared("chat.threads") ?? {}).find(([p, v]) => v?.terminal === t.address && all.some((x) => x.pane === p))?.[0];
+      const p = all.find((x) => x.pane === chat && x.mod === "chat") ?? (thread && all.find((x) => x.pane === thread)) ?? all.find((x) => x.terminal === t.address);
       if (p) {
         const s = spaces().find((x) => x.tabs.some((b) => b.id === p.tab));
         if (s && !s.active) run("space.select", { id: s.id });
         run("tab.select", { id: p.tab });
         run("pane.focus", { pane: p.pane });
-        return;
-      }
+      } else run("terminal.peek", { terminal: t.address });
+      return;
     }
-    if (t.kind !== "list") {
+    if (!has(layout(), "tasks-thread")) {
+      if (t.address) run("terminal.peek", { terminal: t.address });
+      return;
+    }
+    if (t.kind === "task") {
       setShared("tasks.thread", { terminal: t.address, task: card.task || null, title: card.title, at: Date.now() });
     }
     run("layout.select", { stack: "panel-body", child: "tasks" });
     run("layout.select", { stack: "tasks", child: t.kind === "list" ? "tasks-list" : "tasks-thread" });
-    if (t.kind !== "list") run("layout.select", { stack: "tasks-thread-body", child: "tasks-thread-chat" });
+    if (t.kind === "task" && has(layout(), "tasks-thread-body")) run("layout.select", { stack: "tasks-thread-body", child: "tasks-thread-chat" });
     run("layout.show", { id: "panel" });
   }
 
@@ -247,12 +261,13 @@ export default class Inbox extends View {
 
   detail(c, t) {
     const isOpen = c.state === "open";
+    const dest = chatTarget(c, terminals());
     return v_flex().id("inbox-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
       .child(h_flex().gap(4).items_center().text_size(TEXT.label).text_color(t.dim)
         .child(KIND[c.kind] ?? c.kind)
-        .when(Boolean(chatTarget(c, terminals())), (el) => el.child("·")
+        .when(Boolean(dest), (el) => el.child("·")
           .child(link("inbox-task", c.task || "Open chat", () => this.openChat(c)).text_color(t.accent)))
-        .when(!chatTarget(c, terminals()) && Boolean(c.task), (el) => el.child(`· ${c.task}`))
+        .when(!dest && Boolean(c.task), (el) => el.child(`· ${c.task}`))
         .child(`· ${ago(c.created)}`))
       // The card's own full text, never a summary: markdown with clickable links and selectable text.
       .child(div().text_size(TEXT.body).text_color(t.foreground)
@@ -275,7 +290,8 @@ export default class Inbox extends View {
               .child(div().id("inbox-text-h").w_full().text_size(13)
                 .child(/\n$/.test(this.box.value()) || !this.box.value() ? `${this.box.value()} ` : this.box.value())
                 .on_size_change((size, cx) => { const h = size.height / this.zoom(); if (Math.abs(this.textH - h) > 0.1) { this.textH = h; this.sizeBox(); cx.notify(); } })))
-            .child(Textarea.new(this.box).w_full().text_size(13).text_color(t.foreground))))
+            .child(Textarea.new(this.box).w_full().text_size(13).text_color(t.foreground)
+              .when(Boolean(this.spare && this.lineH), (el) => el.mb(-this.lineH)))))
         .child(h_flex().gap(8)
           .child(button("inbox-send", this.sending ? "Sending…" : "Send", { kind: "primary", disabled: this.sending, onClick: (_e, cx) => this.send(c, this.box.value(), cx) }))
           .child(button("inbox-dismiss", "Dismiss", { kind: "plain", onClick: (_e, cx) => this.dismiss(c, cx) })))))
