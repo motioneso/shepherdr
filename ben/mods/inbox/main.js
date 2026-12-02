@@ -11,6 +11,7 @@ import { sendAsPerson } from "./person-send.js";
 import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
+let keysBound = false;
 const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
 const CLI = ["-c", '[ -x "$HOME/.local/bin/herdr-inbox" ] || exit 127; exec "$HOME/.local/bin/herdr-inbox" "$@"', "x"];
 const KEY = (m) => m ?? "";
@@ -220,6 +221,14 @@ export default class Inbox extends View {
 
   render(cx) {
     this.drawn = Date.now();
+    // The textarea keeps Enter for itself, so a binding turns it into Send in the reply box.
+    if (!keysBound) {
+      keysBound = true;
+      try {
+        cx.bind_keys(["Input", "TextArea", "Textarea"].map((ctx) =>
+          ({ keystroke: "enter", action: "inbox_send", context: `inbox_reply > ${ctx}` })));
+      } catch {}
+    }
     const t = theme();
     const cards = this.all();
     const card = this.openId && cards.find((c) => c.id === this.openId);
@@ -275,13 +284,10 @@ export default class Inbox extends View {
       .when(isOpen && c.options?.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap()
         .children(c.options.map((o, i) => button(`inbox-opt-${i}`, o, { kind: "secondary", disabled: this.sending, onClick: (_e, cx) => this.send(c, o, cx) })))))
       .when(isOpen, (el) => el.child(v_flex().gap(8)
-        // Enter sends, before the textarea makes it a new line; Shift+Enter stays a new line.
+        // Enter sends (inbox_send); Shift+Enter stays a new line.
         .child(div().id("inbox-composer").p(8).rounded(8).border_1().border_color(t.input)
-          .on_key_down((e, cx) => {
-            if (e.key !== "enter" || e.modifiers?.shift) return;
-            cx.stop_propagation();
-            this.send(c, this.box.value(), cx);
-          })
+          .key_context("inbox_reply")
+          .on_action("inbox_send", (_e, cx) => { cx.stop_propagation(); this.send(c, this.box.value(), cx); })
           .child(div().relative().w_full()
             // Measured, unseen: a line's height, and the reply wrapped at the box's width.
             .child(div().id("inbox-line-h").absolute().top(0).left(0).opacity(0).text_size(13).child("Xg")
