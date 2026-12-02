@@ -340,6 +340,8 @@ export class PanelHost {
     if (want?.at !== this.openAt) {
       this.openAt = want?.at;
       const open = want?.terminal;
+      // Another task opened from the list while a terminal shows: that terminal is the old task's, so back to Chat.
+      if (open && terminalShown() && find(layout(), TERM)?.content?.terminal !== open) cx.timer.after(0, () => showWorkerChat());
       if (open) cx.timer.after(250, (cx) => this.restore(open, cx));
     }
     // The task's record, again every 3 s while a worker shows (12 s on another machine).
