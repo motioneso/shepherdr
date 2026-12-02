@@ -55,7 +55,9 @@ function userName() {
     if (v) return v;
   } catch {}
   const v = "herdr-remote-" + crypto.randomBytes(18).toString("hex");
-  try { fs.writeFileSync(IDFILE, v + "\n", { mode: 0o600, flag: "wx" }); } catch {}
+  try { fs.writeFileSync(IDFILE, v + "\n", { mode: 0o600, flag: "wx" }); }
+  catch { if (!fs.readFileSync(IDFILE, "utf8").trim()) fs.writeFileSync(IDFILE, v + "\n", { mode: 0o600 }); }
+  try { fs.chmodSync(IDFILE, 0o600); } catch {}
   return fs.readFileSync(IDFILE, "utf8").trim();
 }
 const UID = userName();
@@ -116,7 +118,10 @@ function restore() {
   restored = true;
   try { out.write("\x1b_Ga=d,d=A,q=2\x1b\\\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?7h\x1b[?25h\x1b[?1049l"); } catch {}
 }
+let quitting = false;
 async function quit(code = 0) {
+  if (quitting) return;
+  quitting = true;
   restore();
   try { await Promise.race([closeSession(), sleepRaw(5000)]); } catch {}
   process.exit(code);
@@ -251,9 +256,12 @@ function setState(st, why = "") {
 const shownNow = () => { try { return Date.now() - fs.statSync(VIEW).mtimeMs < HIDE_MS; } catch { return false; } };
 
 // Closing the user's session closes its page, and camofox saves the sign-in as it does.
+let closeFailed = false;
 async function closeSession() {
   S.tab = null;
-  await api("DELETE", `/sessions/${encodeURIComponent(UID)}`, undefined, 8000);
+  Q.length = 0;
+  const r = await api("DELETE", `/sessions/${encodeURIComponent(UID)}`, undefined, 8000);
+  closeFailed = r.status === 0 || r.status >= 500;
 }
 
 const down = () => `Camofox isn't answering at ${BASE}. It is the user service camofox-browser; on another computer it needs to run there too.`;
@@ -268,8 +276,8 @@ async function setViewport() {
   const v = wantedView();
   S.resize = false;
   if (!S.tab || (v.w === S.viewW && v.h === S.viewH)) return;
-  S.viewW = v.w; S.viewH = v.h;
-  await api("POST", `/tabs/${S.tab}/viewport`, { width: v.w, height: v.h });
+  const r = await api("POST", `/tabs/${S.tab}/viewport`, { width: v.w, height: v.h });
+  if (r.status === 200) { S.viewW = v.w; S.viewH = v.h; }
 }
 
 // The session's own page when there is one (the viewer was restarted), else a new one.
@@ -297,7 +305,7 @@ async function frameStep() {
   const r = await api("GET", `/tabs/${S.tab}/screenshot`, undefined, 15000);
   if (r.status === 404) { S.tab = null; return; }   // the page was closed by camofox (idle): make another
   if (r.status !== 200 || !r.buf) {
-    if (++fails >= 3) { fails = 0; S.tab = null; if (r.status === 0) setState("error", down()); await nap(3000); }
+    if (++fails >= 3) { fails = 0; if (r.status !== 0) await closeSession(); S.tab = null; if (r.status === 0) setState("error", down()); await nap(3000); }
     else await nap(1000);
     return;
   }
@@ -325,8 +333,10 @@ async function main() {
   // The first page is sized to the terminal, so it waits a moment for the cell size.
   for (let i = 0; i < 20 && !S.cellW; i++) await sleepRaw(50);
   for (;;) {
+    if (quitting) { await sleepRaw(100); continue; }
     if (!shownNow()) {
       if (S.state !== "paused") { setState("paused"); await closeSession(); }
+      else if (closeFailed) await closeSession();
       await nap(1000);
       continue;
     }
