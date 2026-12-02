@@ -103,10 +103,12 @@ function restore() {
 async function quit(code = 0) {
   stopDriving("quit");
   restore();
+  // Remote: closing the browser comes first, and waits at most 5 s.
+  if (remote) { try { await Promise.race([ab("close"), sleep(5000)]); } catch {} }
   try { await waitTold(); } catch {}
-  if (remote) { try { await ab("close"); } catch {} }
   process.exit(code);
 }
+process.on("uncaughtException", () => quit(1));
 process.on("SIGTERM", () => quit(0));
 process.on("SIGHUP", () => quit(0));
 process.on("SIGINT", () => quit(0));
@@ -380,7 +382,7 @@ async function openBrowser(headed) {
   if (!wasLive) setState("opening");
   // Headed: the same session and profile relaunched with its window shown, on the page it was on.
   const r = await ab(...(headed ? ["--headed"] : []), "open", S.url || (remote ? REMOTE_URL : "about:blank"));
-  if (r.code !== 0) setState("error", (r.stderr || r.stdout).trim().split("\n")[0] || "The browser didn't start.");
+  if (r.code !== 0) { setState("error", (r.stderr || r.stdout).trim().split("\n")[0] || "The browser didn't start."); await sleep(20000); }
   else if (!wasLive) setState("checking");
 }
 

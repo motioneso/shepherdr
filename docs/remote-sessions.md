@@ -13,6 +13,7 @@ A tab that shows claude.ai/code, so a Claude Remote Control session can be picke
 - Profile folder `~/.herdr/browser/remote`, session `herdr-remote`. The person signs in once in the tab; the profile keeps it.
 - `bin/herdr-browser` refuses the name `remote` for every caller except the viewer (exit 4), including `snapshot`,
   `screenshot`, `get` and `--name`. The viewer passes `--own` and `HERDR_BROWSER_VIEWER=remote`.
+- The guard stops ordinary use and slips. An agent runs as the same user, so it could still read the folder or call agent-browser directly; the guard does not stop that.
 - Nothing copies or reads the profile's cookies or storage.
 
 ## Memory

@@ -113,6 +113,9 @@ class RemoteProfileIsGuarded(unittest.TestCase):
         r = self.call(["--own", "--task", "remote", "get", "url"], HERDR_BROWSER_VIEWER="remote")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_capital_spelling_is_refused(self):
+        self.assertEqual(self.call(["--own", "--task", "Remote", "get", "url"]).returncode, 4)
+
     def test_other_tasks_are_unchanged(self):
         self.assertEqual(self.call(["--own", "--task", "gene#88", "get", "url"]).returncode, 0)
 
