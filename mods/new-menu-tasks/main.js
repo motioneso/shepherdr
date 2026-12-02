@@ -35,12 +35,13 @@ export default class NewMenu extends View {
       cx.notify();
     });
   }
-  row(id, icon, name, action, hint = "", enabled = true) {
+  row(id, icon, name, action, hint = "", enabled = true, tip = "") {
     const t = theme();
     // lib/ui.js's menu row sizes (32, a 16 icon slot); its icon may be a picture, so drawn here.
     return h_flex().id(id).h(H.lg).px(8).gap(8).rounded(RADIUS.control).items_center().flex_none()
       .text_color(enabled ? t.foreground : t.dim).when(enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
       .on_click(() => { if (enabled) { closeOverlay(props().overlay); action(); } })
+      .when(Boolean(tip) && !enabled, el => el.tooltip(tip))
       .child(div().size(16).flex_none().flex().items_center().justify_center().child(icon))
       .child(div().flex_1().min_w(0).truncate().child(name)).child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child(hint));
   }
@@ -72,11 +73,17 @@ export default class NewMenu extends View {
       .child(this.row("terminal", svg("icons/shell.svg").size(14), NEW_MENU.terminal, () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
       // The Remote sessions tab: claude.ai/code in a small built-in browser (bin/herdr-browser-view --remote).
       .child(this.row("remote", svg("icons/shell.svg").size(14), "Remote sessions", () => {
-        const open = terminals().find(k => k.state === "live" && Array.isArray(k.argv) && k.argv.includes("--remote") && k.argv.some(a => String(a).endsWith("herdr-browser-view")));
+        const machine = space.machine ?? null;
+        const open = terminals().find(k => k.state === "live" && Array.isArray(k.argv) && k.argv.includes("--remote")
+          && k.argv.some(a => String(a).includes("herdr-browser-view")) && (String(k.address).includes("/") ? String(k.address).split("/")[0] : null) === machine);
         const tab = open ? panes().find(p => p.terminal === open.address)?.tab : null;
-        if (tab) run("tab.select", { id: tab });
-        else run("tab.new", { name: "Remote sessions", space: space?.id, argv: [`${appHome()}/bin/herdr-browser-view`, "--remote"] });
-      }, "", Boolean(space) && !space.machine))
+        if (tab) { run("tab.select", { id: tab }); return; }
+        // On another machine the viewer runs there, from that machine's own herdr-app folder.
+        const argv = machine
+          ? ["sh", "-c", 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "$HOME/.config/herdr-app/bin/herdr-browser-view" "$@"', "x", "--remote"]
+          : [`${appHome()}/bin/herdr-browser-view`, "--remote"];
+        run("tab.new", { name: "Remote sessions", space: space.id, argv });
+      }, "", Boolean(space), "Open a space first. Remote sessions opens in the current space, on that space's computer."))
       .child(this.row("coordinator", svg("mods/coordinator/network.svg").size(14), aRow.label, coordinate,
         aRow.hint, canCoordinate))
       .child(div().h(28).flex_none().px(8).flex().items_center().text_size(TEXT.label).font_medium().text_color(t.dim).child(NEW_MENU.agents))

@@ -17,13 +17,19 @@ import { panes, terminals, inRender } from "./live.js";
 // Remote sessions (bin/herdr-browser-view --remote): while its tab is the one on screen, remote.view
 // stays fresh. The viewer closes its browser when the file goes stale (the tab hidden, the window hidden).
 function remoteBeat() {
-  const t = terminals().find((k) => k.state === "live" && !String(k.address).includes("/") && Array.isArray(k.argv)
-    && k.argv.includes("--remote") && k.argv.some((a) => String(a).endsWith("herdr-browser-view")));
-  if (!t || window()?.visible === false) return;
-  const tab = panes().find((p) => p.terminal === t.address)?.tab;
+  const isViewer = (k) => k.state === "live" && Array.isArray(k.argv) && k.argv.includes("--remote")
+    && k.argv.some((a) => String(a).includes("herdr-browser-view"));
+  if (window()?.visible === false) return;
   const sp = hostSpaces().find((x) => x.active);
-  if (!tab || !sp?.tabs.some((x) => x.id === tab && x.active)) return;
-  exec("sh", ["-c", 'mkdir -p "$1" && touch "$1/remote.view"', "x", `${home()}/.herdr/browser`]).catch(() => {});
+  if (!sp) return;
+  const machine = sp.machine ?? null;
+  const t = terminals().find((k) => isViewer(k)
+    && (String(k.address).includes("/") ? String(k.address).split("/")[0] : null) === machine);
+  if (!t) return;
+  const tab = panes().find((p) => p.terminal === t.address)?.tab;
+  if (!tab || !sp.tabs.some((x) => x.id === tab && x.active)) return;
+  if (machine) exec("sh", ["-c", 'mkdir -p "$HOME/.herdr/browser" && touch "$HOME/.herdr/browser/remote.view"'], { on: machine }).catch(() => {});
+  else exec("sh", ["-c", 'mkdir -p "$1" && touch "$1/remote.view"', "x", `${home()}/.herdr/browser`]).catch(() => {});
 }
 
 function find(node, id) {

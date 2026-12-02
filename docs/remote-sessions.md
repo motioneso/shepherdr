@@ -4,7 +4,7 @@ A tab that shows claude.ai/code, so a Claude Remote Control session can be picke
 
 ## How it opens
 
-- New-tab menu, "Remote sessions" (this computer's spaces only). It opens a tab running `bin/herdr-browser-view --remote`,
+- New-tab menu, "Remote sessions" (from any space; on another machine the viewer runs there, from that machine's own herdr-app folder). It opens a tab running `bin/herdr-browser-view --remote`,
   or selects the one already open.
 - The viewer is the Task Browser's (`docs/parity/tasks.md`) pointed at the profile `remote`.
 
@@ -18,7 +18,7 @@ A tab that shows claude.ai/code, so a Claude Remote Control session can be picke
 
 ## Memory
 
-- Chrome runs only while the tab is on screen. `tabs-tasks` touches `~/.herdr/browser/remote.view` every 3 s while the tab is
+- Chrome runs only while the tab is on screen. `tabs-tasks` touches `~/.herdr/browser/remote.view` (on the space's machine when the space is on another) every 3 s while the tab is
   the shown tab of the shown space and the window is visible.
 - The viewer closes the browser once that file is 20 s stale ("Paused") and opens it again when it turns fresh.
 - The viewer closes the browser when it ends (tab closed).
