@@ -1,7 +1,7 @@
 // Coordinator views, by props().view:
 //   "close"         dialog: close a coordinator that has live workers ({ tab })
 //   "agents"        popup: restart an agent tab as another installed agent ({ terminal })
-//   "restart-confirm" / "restart-wait" / "restart-force" / "restart-after"
+//   "restart-confirm" / "restart-shutdown" / "restart-wait" / "restart-force" / "restart-after"
 //                   dialogs: the restart button's screens (restart.py has the run they show)
 //   "instructions"  pane: the coordinator template, editable, saved as you type
 // Starting, restarting and closing live in coordinator.js and the *.sh scripts beside it.
@@ -31,7 +31,11 @@ const NOTE = () => NOTES[props()?.role] ?? NOTES.coordinator;
 
 // The restart screens' words (the phone shows the same).
 const RESTART = {
-  confirmTitle: "Restart the box?",
+  confirmTitle: "Restart or shut down the box?",
+  shutdownNote: "Shut down does the same, then turns the box off. It stays off until someone switches it on.",
+  restart: "Restart", shutDown: "Shut down", goBack: "Go back",
+  shutdownTitle: "Shut down the box?",
+  shutdownConfirm: (m, k) => `This asks all ${m} agents in ${k} ${k === 1 ? "space" : "spaces"} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box turns itself OFF and stays off until someone switches it on by hand. Once it is back on, each agent wakes from its notes.`,
   confirm: (m, k) => `This asks all ${m} agents in ${k} ${k === 1 ? "space" : "spaces"} to finish what they're running, write down where they are, and stop. Nothing gets killed. When every agent has stopped, the box restarts by itself, logs back in, and wakes each agent from its notes.`,
   notNow: "Not now", start: "Start wind-down",
   waiting: (n, m) => `Winding down (${n} of ${m} stopped)`,
@@ -49,6 +53,15 @@ const RESTART = {
 const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 const label = (rec) => String(rec.where ?? rec.address).replace(" / ", " \u00b7 ");
 // One agent's line while winding down.
+// The words that change when the run ends in a power-off.
+const OFF = {
+  rebooting: "Shutting the box down", rebootFailed: "Shut down didn't happen", tryAgain: "Try again",
+  rebootFailedBody: "The box did not shut down. Try again, or cancel and the agents carry on where they stopped.",
+  force: "Shut down now anyway", forceTitle: "Shut down now anyway?", forceGo: "Shut down now",
+  forceBody: "These agents have not stopped. Shutting down now ends whatever they are still running.",
+  restartedAt: (t, n) => `Shut down at ${t}, then switched on again. ${n} ${n === 1 ? "agent" : "agents"} woke from their notes.`,
+};
+const words = (run) => (run?.power_off ? { ...RESTART, ...OFF } : RESTART);
 const windText = (rec) => rec.status === "running"
   ? RESTART.running((rec.runs ?? []).join(", "), Math.max(0, Math.floor((Date.now() - (rec.since_ms ?? Date.now())) / 60000)))
   : rec.status === "stopped" ? RESTART.stopped : rec.status === "silent" ? RESTART.silent : RESTART.writing;
@@ -64,7 +77,7 @@ export default class Coordinator extends View {
       this.stop = true;
       this.handle = cx.focus_handle();
       this.handle.focus();
-    } else if (view === "restart-confirm") {
+    } else if (view === "restart-confirm" || view === "restart-shutdown") {
       this.handle = cx.focus_handle();
       this.handle.focus();
       cx.spawn(async (cx) => {
@@ -176,6 +189,7 @@ export default class Coordinator extends View {
     if (view === "close") return this.closeDialog();
     if (view === "agents") return this.agentMenu();
     if (view === "restart-confirm") return this.restartConfirm();
+    if (view === "restart-shutdown") return this.restartShutdown();
     if (view === "restart-wait") return this.restartWait();
     if (view === "restart-force") return this.restartForce();
     if (view === "restart-after") return this.restartAfter();
@@ -248,9 +262,9 @@ export default class Coordinator extends View {
   }
 
   // Runs a restart command; a refusal shows in the footer's note.
-  async restartDo(cx, verb, then) {
+  async restartDo(cx, verb, then, shutdown = false) {
     try {
-      const result = await restartCommand(verb, this.machine, ...(verb === "start" ? ["--json"] : []));
+      const result = await restartCommand(verb, this.machine, ...(verb === "start" ? ["--json", ...(shutdown ? ["--shutdown"] : [])] : []));
       if (verb === "start") {
         setShared("restart.machine", this.machine);
         let id = null;
@@ -281,11 +295,27 @@ export default class Coordinator extends View {
     const t = theme();
     const go = (cx) => this.restartDo(cx, "start", () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); });
     const n = this.counts;
-    return this.restartFrame("restart-confirm", this.machine ? `Restart ${this.machine}?` : RESTART.confirmTitle,
-      div().flex_1().text_color(t.muted).child(n ? RESTART.confirm(n.agents, n.spaces) : ""),
+    const off = () => { closeOverlay(props().overlay); openRestart("restart-shutdown", this.machine); };
+    return this.restartFrame("restart-confirm", this.machine ? `Restart or shut down ${this.machine}?` : RESTART.confirmTitle,
+      v_flex().flex_1().gap(10).text_color(t.muted)
+        .child(div().child(n ? RESTART.confirm(n.agents, n.spaces) : ""))
+        .child(div().child(n ? RESTART.shutdownNote : "")),
       dialogFooter({ cancelLabel: RESTART.notNow, onCancel: () => closeOverlay(props().overlay), note: this.error ?? "", error: Boolean(this.error),
-        primary: { id: "restart-start", label: RESTART.start, disabled: !n, onClick: (_e, cx) => go(cx) } }),
+        secondary: { id: "restart-shutdown", label: RESTART.shutDown, disabled: !n, onClick: () => off() },
+        primary: { id: "restart-start", label: RESTART.restart, disabled: !n, onClick: (_e, cx) => go(cx) } }),
       (cx) => { if (n) go(cx); });
+  }
+
+  // The second look before a power-off. Enter does nothing here, so a stray key cannot switch the box off.
+  restartShutdown() {
+    const t = theme();
+    const n = this.counts;
+    const go = (cx) => this.restartDo(cx, "start", () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); }, true);
+    return this.restartFrame("restart-shutdown", this.machine ? `Shut down ${this.machine}?` : RESTART.shutdownTitle,
+      div().flex_1().text_color(t.muted).child(n ? RESTART.shutdownConfirm(n.agents, n.spaces) : ""),
+      dialogFooter({ cancelLabel: RESTART.goBack, onCancel: () => { closeOverlay(props().overlay); openRestart("restart-confirm", this.machine); },
+        note: this.error ?? "", error: Boolean(this.error),
+        primary: { id: "restart-shutdown-go", label: RESTART.shutDown, disabled: !n, onClick: (_e, cx) => go(cx) } }));
   }
 
   restartWait() {
@@ -297,18 +327,19 @@ export default class Coordinator extends View {
     const order = { running: 0, silent: 1, asked: 2, writing: 2, stopped: 3 };
     const rows = recs.filter((r) => winding || r.status === "held").sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2))
       .map((r) => [label(r), winding ? windText(r) : RESTART.held, r.status === "stopped"]);
-    const title = failed ? RESTART.rebootFailed : !run ? RESTART.waiting(0, 0) : winding ? RESTART.waiting(run.stopped, run.total)
-      : run.phase === "rebooting" ? RESTART.rebooting : RESTART.resuming;
+    const w = words(run);
+    const title = failed ? w.rebootFailed : !run ? w.waiting(0, 0) : winding ? w.waiting(run.stopped, run.total)
+      : run.phase === "rebooting" ? w.rebooting : w.resuming;
     const cancel = (cx) => this.restartDo(cx, "cancel", () => closeOverlay(props().overlay));
     const footer = failed
       ? dialogFooter({ cancelLabel: RESTART.cancel, onCancel: (_e, cx) => cancel(cx), note: this.error ?? "", error: Boolean(this.error),
-          primary: { id: "restart-retry", label: RESTART.tryAgain, onClick: (_e, cx) => this.restartDo(cx, "retry") } })
+          primary: { id: "restart-retry", label: w.tryAgain, onClick: (_e, cx) => this.restartDo(cx, "retry") } })
       : winding
         ? dialogFooter({ cancelLabel: RESTART.cancel, onCancel: (_e, cx) => cancel(cx), note: this.error ?? "", error: Boolean(this.error),
-            primary: { id: "restart-force", label: RESTART.force, disabled: !run, onClick: () => { closeOverlay(props().overlay); openRestart("restart-force", this.machine); } } })
+            primary: { id: "restart-force", label: w.force, disabled: !run, onClick: () => { closeOverlay(props().overlay); openRestart("restart-force", this.machine); } } })
         : div().h(H.lg).flex_none();
     return this.restartFrame("restart-wait", title,
-      failed ? div().flex_1().text_color(t.muted).child("The box did not restart. Try again, or cancel and the agents carry on where they stopped.")
+      failed ? div().flex_1().text_color(t.muted).child(w.rebootFailedBody ?? "The box did not restart. Try again, or cancel and the agents carry on where they stopped.")
         : this.restartRows(winding || run?.phase === "resuming" ? rows : []), footer);
   }
 
@@ -317,13 +348,14 @@ export default class Coordinator extends View {
     const run = this.run;
     const rows = unfinished(run ?? {}).map((r) => [label(r), (r.runs ?? []).join(", ") || RESTART.forceIdle, false]);
     const t = theme();
-    return this.restartFrame("restart-force", RESTART.forceTitle,
+    const w = words(run);
+    return this.restartFrame("restart-force", w.forceTitle,
       v_flex().flex_1().min_h(0).gap(10)
-        .child(div().text_color(t.muted).child(RESTART.forceBody))
+        .child(div().text_color(t.muted).child(w.forceBody))
         .child(this.restartRows(rows)),
       dialogFooter({ cancelLabel: RESTART.forceBack, onCancel: () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); },
         note: this.error ?? "", error: Boolean(this.error),
-        primary: { id: "restart-go", label: RESTART.forceGo, disabled: !run, onClick: (_e, cx) => this.restartDo(cx, "force", () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); }) } }));
+        primary: { id: "restart-go", label: w.forceGo, disabled: !run, onClick: (_e, cx) => this.restartDo(cx, "force", () => { closeOverlay(props().overlay); openRestart("restart-wait", this.machine); }) } }));
   }
 
   restartAfter() {
@@ -334,7 +366,7 @@ export default class Coordinator extends View {
     const text = (r) => r.status === "back" ? (r.blocked ? RESTART.blocked : RESTART.back) : r.status === "failed" ? RESTART.failed : r.status === "held" ? RESTART.held : RESTART.done;
     return this.restartFrame("restart-after", run?.done_ms ? RESTART.backAt(clock(run.done_ms)) : "",
       v_flex().flex_1().min_h(0).gap(10)
-        .child(div().text_color(t.muted).child(run?.reboot_ms ? RESTART.restartedAt(clock(run.reboot_ms), back) : ""))
+        .child(div().text_color(t.muted).child(run?.reboot_ms ? words(run).restartedAt(clock(run.reboot_ms), back) : ""))
         .child(this.restartRows(recs.map((r) => [label(r), text(r), false]))),
       dialogFooter({ cancelLabel: RESTART.done, onCancel: () => closeOverlay(props().overlay) }));
   }

@@ -81,8 +81,9 @@ test("header keeps the run's machine through focus changes and offline reads", a
 });
 
 function dialogHarness({ machine = "xbmx", available = true, view = "restart-confirm", startResult = JSON.stringify({ id: "run-1" }) } = {}) {
-  const calls = [], footers = [], state = new Map();
+  const calls = [], footers = [], state = new Map(), opened = [];
   const deps = {
+    closeOverlay: () => {}, openRestart: (v, m) => opened.push([v, m]),
     shared: (k) => state.get(k), setShared: (k, v) => state.set(k, v), INSTRUCTIONS: { notes: {} }, View: class {}, props: () => ({ view, machine }),
     restartStatus: async (m) => { calls.push(["poll", m]); return { id: "run-1", phase: "rebooting" }; },
     restartLast: async (m) => { calls.push(["last", m]); return { id: "run-1", phase: "done" }; },
@@ -92,7 +93,7 @@ function dialogHarness({ machine = "xbmx", available = true, view = "restart-con
     dialogFooter: (o) => { footers.push(o); return chain(); }, TEXT: {}, plainError: (e) => e.message,
   };
   const { Coordinator } = load("mods/coordinator/main.js", "Coordinator", deps);
-  return { Coordinator, calls, footers, state };
+  return { Coordinator, calls, footers, state, opened };
 }
 
 test("confirm refuses unsupported machines before enabling start", async () => {
@@ -115,9 +116,73 @@ test("confirm names its machine and commands retain it", async () => {
   await ready;
   view.restartFrame = (_id, heading) => { title = heading; };
   view.restartConfirm();
-  assert.equal(title, "Restart xbmx?");
+  assert.equal(title, "Restart or shut down xbmx?");
   await view.restartDo({ notify() {} }, "cancel");
   assert.deepEqual(h.calls.at(-1), ["cancel", "xbmx"]);
+});
+
+async function readyView(options) {
+  const h = dialogHarness(options);
+  const view = new h.Coordinator();
+  let ready;
+  // The waiting and force screens poll forever; their tests set the run by hand.
+  view.init({}, { focus_handle: () => ({ focus() {} }), spawn: (fn) => { if (!options?.view?.match(/wait|force/)) ready = fn({ notify() {} }); } });
+  await ready;
+  return { h, view };
+}
+
+test("confirm offers Restart and Shut down; only Restart starts, and without the shutdown flag", async () => {
+  const { h, view } = await readyView();
+  view.restartFrame = () => {};
+  view.restartConfirm();
+  const footer = h.footers[0];
+  assert.equal(footer.primary.label, "Restart");
+  assert.equal(footer.secondary.label, "Shut down");
+  await footer.primary.onClick({}, { notify() {} });
+  assert.deepEqual(h.calls.at(-1), ["start", "xbmx", "--json"]);
+});
+
+test("Shut down opens its own confirmation and starts nothing", async () => {
+  const { h, view } = await readyView();
+  view.restartFrame = () => {};
+  view.restartConfirm();
+  h.footers[0].secondary.onClick({}, { notify() {} });
+  assert.equal(h.calls.some((c) => c[0] === "start"), false);
+  assert.deepEqual(h.opened, [["restart-shutdown", "xbmx"]]);
+});
+
+test("the shut down confirmation names the power-off, ignores Enter, and starts with --shutdown", async () => {
+  const { h, view } = await readyView({ view: "restart-shutdown" });
+  let args;
+  view.restartFrame = (...a) => { args = a; };
+  view.restartShutdown();
+  assert.equal(args[1], "Shut down xbmx?");
+  assert.equal(args[4], undefined, "no Enter shortcut");
+  const footer = h.footers[0];
+  assert.equal(footer.primary.label, "Shut down");
+  await footer.primary.onClick({}, { notify() {} });
+  assert.deepEqual(h.calls.at(-1), ["start", "xbmx", "--json", "--shutdown"]);
+  assert.equal(h.state.get("restart.machine"), "xbmx");
+});
+
+test("a shut down run shows shut down words on the waiting and force screens", async () => {
+  const { h, view } = await readyView({ view: "restart-wait" });
+  const titles = [];
+  view.restartFrame = (_id, title) => { titles.push(title); };
+  view.run = { id: "r", phase: "rebooting", reboot_failed: true, power_off: true, agents: {} };
+  view.restartWait();
+  view.run = { id: "r", phase: "winding-down", stopped: 1, total: 2, power_off: true, agents: {} };
+  view.restartWait();
+  view.restartForce();
+  assert.equal(titles[0], "Shut down didn't happen");
+  assert.equal(h.footers[1].primary.label, "Shut down now anyway");
+  assert.equal(titles[2], "Shut down now anyway?");
+  assert.equal(h.footers[2].primary.label, "Shut down now");
+});
+
+test("an older herdr-task on a machine refuses the shutdown flag plainly", async () => {
+  const api = helpers(async () => ({ code: 2, stderr: "herdr-task: error: unrecognized arguments: --shutdown", stdout: "" }));
+  await assert.rejects(api.restartCommand("start", "xbmx", "--json", "--shutdown"), { message: "xbmx cannot shut down from here yet" });
 });
 
 test("dismissing a confirm never pins a machine without a run", async () => {

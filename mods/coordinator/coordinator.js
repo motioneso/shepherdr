@@ -575,6 +575,7 @@ export async function restartCommand(verb, machine, ...flags) {
   if (r.code) {
     const message = (r.stderr || r.stdout || "").trim();
     if (message.includes("invalid choice: 'restart'")) throw new Error(`${machine || "This machine"} does not have the restart button installed yet`);
+    if (message.includes("unrecognized arguments: --shutdown")) throw new Error(`${machine || "This machine"} cannot shut down from here yet`);
     throw new Error(message || "The restart command failed.");
   }
   return r.stdout;
@@ -602,5 +603,5 @@ export async function restartLast(machine) {
 
 // Opens a restart screen: "restart-confirm", "restart-wait", "restart-force" or "restart-after".
 export function openRestart(view, machine) {
-  openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height: view === "restart-confirm" ? 300 : 460, props: { view, machine } });
+  openOverlay({ mod: "coordinator", kind: "dialog", width: 520, height: view === "restart-confirm" ? 340 : view === "restart-shutdown" ? 360 : 460, props: { view, machine } });
 }

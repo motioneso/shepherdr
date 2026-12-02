@@ -55,7 +55,7 @@ async function restartOpen() {
     setShared("restart.machine", machine);
     if (run?.id) setShared("restart.run", run.id);
     restartScreen("restart-wait", 460, machine);
-  } else restartScreen("restart-confirm", 300, machine);
+  } else restartScreen("restart-confirm", 340, machine);
 }
 
 // The newest saved run on the selected machine, or null while it cannot be reached.

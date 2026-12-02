@@ -165,11 +165,13 @@ export function cardHeader(title, actions = []) {
 // A dialog's footer, 32 tall: an optional dim note at the left (`error` turns it red), then a
 // plain Cancel and the one solid primary. No "Esc" hint: Esc closing a dialog goes unsaid.
 // opts: { onCancel, primary: { id, label, onClick, disabled }, cancelLabel, note, error }.
-export function dialogFooter({ onCancel, primary, cancelLabel = "Cancel", note = "", error = false }) {
+export function dialogFooter({ onCancel, primary, secondary = null, cancelLabel = "Cancel", note = "", error = false }) {
   const t = theme();
   return h_flex().h(H.lg).w_full().flex_none().gap(8).items_center()
     .child(div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(error ? red() : t.dim).child(note || ""))
     .child(button("dialog-cancel", cancelLabel, { kind: "plain", size: "lg", onClick: onCancel }))
+    .when(Boolean(secondary), (el) => el.child(button(secondary.id ?? "dialog-secondary", secondary.label,
+      { kind: "secondary", size: "lg", disabled: secondary.disabled, onClick: secondary.onClick })))
     .when(Boolean(primary), (el) => el.child(button(primary.id ?? "dialog-primary", primary.label,
       { kind: "primary", size: "lg", disabled: primary.disabled, onClick: primary.onClick })));
 }
