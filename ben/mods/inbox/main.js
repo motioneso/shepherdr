@@ -4,11 +4,11 @@
 // All host calls run in timers or click handlers. A draw only reads fields and spaces() once.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { spaces, agents, exec, theme, shared, setShared, nextCommand } from "herdr";
-import { button, plainError, TEXT, RADIUS } from "./ui.js";
+import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
+import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextCommand, settings, run } from "herdr";
+import { button, link, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
-import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify } from "./cards.js";
+import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
 const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
@@ -34,7 +34,10 @@ export default class Inbox extends View {
     this.note = null;           // message under the reply box
     this.sending = false;
     this.gen = 0;               // bumps when a card is closed here, to drop older in-flight loads
-    this.box = InputState.new({ placeholder: "Your reply" });
+    this.box = TextareaState.new({ placeholder: "Your reply" });
+    this.box.set_rows(1);
+    this.lineH = 0;             // measured height of one line, layout px
+    this.textH = 0;             // measured height of the reply wrapped at the box's width
     this.box.on("change", (_e, cx) => cx.notify());
     // One load at a time, so a slow machine cannot stack calls or return an old list over a new one.
     this.load = skipWhileRunning(this.load.bind(this));
@@ -67,6 +70,36 @@ export default class Inbox extends View {
       this.box.set_value("");
       cx.notify();
     } catch {}
+  }
+
+  // Grows the reply box to its wrapped text, one to eight rows, then it scrolls.
+  sizeBox() {
+    const rows = boxRows(this.textH, this.lineH);
+    if (rows !== this.rows) { this.rows = rows; this.box.set_rows(rows); }
+  }
+
+  // The card's task name: that task's chat in the Tasks panel, or a coordinator's own chat.
+  openChat(card) {
+    const t = chatTarget(card, terminals());
+    if (!t) return;
+    if (t.kind === "agent") {
+      const chat = t.terminal.labels?.["herdr.chat"];
+      const p = panes().find((x) => x.pane === chat) ?? panes().find((x) => x.terminal === t.address);
+      if (p) {
+        const s = spaces().find((x) => x.tabs.some((b) => b.id === p.tab));
+        if (s && !s.active) run("space.select", { id: s.id });
+        run("tab.select", { id: p.tab });
+        run("pane.focus", { pane: p.pane });
+        return;
+      }
+    }
+    if (t.kind !== "list") {
+      setShared("tasks.thread", { terminal: t.address, task: card.task || null, title: card.title, at: Date.now() });
+    }
+    run("layout.select", { stack: "panel-body", child: "tasks" });
+    run("layout.select", { stack: "tasks", child: t.kind === "list" ? "tasks-list" : "tasks-thread" });
+    if (t.kind !== "list") run("layout.select", { stack: "tasks-thread-body", child: "tasks-thread-chat" });
+    run("layout.show", { id: "panel" });
   }
 
   async run(machine, args) {
@@ -184,6 +217,8 @@ export default class Inbox extends View {
       .child(body);
   }
 
+  zoom() { const z = Number(settings()?.zoom); return Number.isFinite(z) && z > 0 ? z : 1; }
+
   list(cards, t) {
     const open = openCards(cards);
     const done = doneCards(cards);
@@ -213,14 +248,34 @@ export default class Inbox extends View {
   detail(c, t) {
     const isOpen = c.state === "open";
     return v_flex().id("inbox-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
-      .child(div().text_size(TEXT.label).text_color(t.dim).child(`${KIND[c.kind] ?? c.kind}${c.task ? ` · ${c.task}` : ""} · ${ago(c.created)}`))
+      .child(h_flex().gap(4).items_center().text_size(TEXT.label).text_color(t.dim)
+        .child(KIND[c.kind] ?? c.kind)
+        .when(Boolean(chatTarget(c, terminals())), (el) => el.child("·")
+          .child(link("inbox-task", c.task || "Open chat", () => this.openChat(c)).text_color(t.accent)))
+        .when(!chatTarget(c, terminals()) && Boolean(c.task), (el) => el.child(`· ${c.task}`))
+        .child(`· ${ago(c.created)}`))
       // The card's own full text, never a summary: markdown with clickable links and selectable text.
       .child(div().text_size(TEXT.body).text_color(t.foreground)
         .child(TextView.markdown(`inbox-body-${c.id}`, linkify(c.body) || " ").selectable(true)))
       .when(isOpen && c.options?.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap()
         .children(c.options.map((o, i) => button(`inbox-opt-${i}`, o, { kind: "secondary", disabled: this.sending, onClick: (_e, cx) => this.send(c, o, cx) })))))
       .when(isOpen, (el) => el.child(v_flex().gap(8)
-        .child(div().p(8).rounded(8).border_1().border_color(t.input).child(Input.new(this.box).w_full().text_size(13).text_color(t.foreground)))
+        // Enter sends, before the textarea makes it a new line; Shift+Enter stays a new line.
+        .child(div().id("inbox-composer").p(8).rounded(8).border_1().border_color(t.input)
+          .on_key_down((e, cx) => {
+            if (e.key !== "enter" || e.modifiers?.shift) return;
+            cx.stop_propagation();
+            this.send(c, this.box.value(), cx);
+          })
+          .child(div().relative().w_full()
+            // Measured, unseen: a line's height, and the reply wrapped at the box's width.
+            .child(div().id("inbox-line-h").absolute().top(0).left(0).opacity(0).text_size(13).child("Xg")
+              .on_size_change((size, cx) => { const h = size.height / this.zoom(); if (Math.abs(this.lineH - h) > 0.1) { this.lineH = h; this.sizeBox(); cx.notify(); } }))
+            .child(div().absolute().top(0).left(0).right(0).h(0).overflow_hidden().opacity(0)
+              .child(div().id("inbox-text-h").w_full().text_size(13)
+                .child(/\n$/.test(this.box.value()) || !this.box.value() ? `${this.box.value()} ` : this.box.value())
+                .on_size_change((size, cx) => { const h = size.height / this.zoom(); if (Math.abs(this.textH - h) > 0.1) { this.textH = h; this.sizeBox(); cx.notify(); } })))
+            .child(Textarea.new(this.box).w_full().text_size(13).text_color(t.foreground))))
         .child(h_flex().gap(8)
           .child(button("inbox-send", this.sending ? "Sending…" : "Send", { kind: "primary", disabled: this.sending, onClick: (_e, cx) => this.send(c, this.box.value(), cx) }))
           .child(button("inbox-dismiss", "Dismiss", { kind: "plain", onClick: (_e, cx) => this.dismiss(c, cx) })))))

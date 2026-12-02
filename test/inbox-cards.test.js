@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mergeCards, badgeCount, openCards, addressOf, fallbackTarget } from "../ben/mods/inbox/cards.js";
+import { mergeCards, badgeCount, openCards, addressOf, fallbackTarget, chatTarget, boxRows } from "../ben/mods/inbox/cards.js";
 
 describe("inbox cards merge and local support", () => {
   test("reads local cards and deduplicates remote loopback pointing at same box", () => {
@@ -28,5 +28,30 @@ describe("inbox cards merge and local support", () => {
     ];
     expect(fallbackTarget(agents, null, card)).toBe("t29h");
     expect(fallbackTarget(agents, "xbmx-1", card)).toBe("xbmx-1/t29h");
+  });
+});
+
+describe("task name and reply box", () => {
+  const terms = [
+    { address: "w1", labels: { "herdr.task": "1" } },
+    { address: "c1", labels: { "herdr.role": "coordinator" } },
+    { address: "vm/w2", labels: { "herdr.task": "2" } },
+  ];
+  test("a task worker opens its task view", () => {
+    expect(chatTarget({ terminal: "w1", task: "GENE-1" }, terms).kind).toBe("task");
+    expect(chatTarget({ terminal: "w2", task: "T-2", machine: "vm" }, terms)).toMatchObject({ kind: "task", address: "vm/w2" });
+  });
+  test("a coordinator card with no task opens the coordinator", () => {
+    expect(chatTarget({ terminal: "c1", task: "" }, terms)).toMatchObject({ kind: "agent", address: "c1" });
+  });
+  test("an ended agent opens the list only when a task is named", () => {
+    expect(chatTarget({ terminal: "gone", task: "GENE-1" }, terms).kind).toBe("list");
+    expect(chatTarget({ terminal: "gone", task: "" }, terms)).toBeNull();
+  });
+  test("box rows follow the wrapped text and stop at the cap", () => {
+    expect(boxRows(0, 16)).toBe(1);
+    expect(boxRows(16, 16)).toBe(1);
+    expect(boxRows(48, 16)).toBe(3);
+    expect(boxRows(400, 16)).toBe(8);
   });
 });

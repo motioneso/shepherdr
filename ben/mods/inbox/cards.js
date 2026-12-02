@@ -67,3 +67,18 @@ export const linkify = (text) =>
     while (clean.length && /[.,;:!?]$/.test(clean)) { tail = clean.slice(-1) + tail; clean = clean.slice(0, -1); }
     return `[${clean}](${clean})${tail}`;
   });
+
+// Where a card's task name leads. `terminals` is herdr's terminal list. A task worker opens in
+// the Tasks panel's task view ("task"), a coordinator or other agent in its own chat ("agent"),
+// and a card whose agent has ended opens the Tasks list ("list") when it names a task, else
+// nothing (null).
+export const chatTarget = (card, terminals) => {
+  const address = addressOf(card.machine, card);
+  const k = address ? (terminals ?? []).find((x) => x.address === address) : null;
+  if (k) return { kind: k.labels?.["herdr.task"] ? "task" : "agent", address, terminal: k };
+  return card.task ? { kind: "list", address: null, terminal: null } : null;
+};
+
+// Rows a reply box needs for `textH` px of wrapped words at `lineH` px a line, capped at `cap`.
+export const boxRows = (textH, lineH, cap = 8) =>
+  lineH && textH ? Math.min(cap, Math.max(1, Math.round(textH / lineH))) : 1;
