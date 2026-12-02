@@ -148,7 +148,7 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
   };
   const done = () => ({ list, task, live, status, section, needs, why, aside });
   // The person's hold (herdr-task hold): its own group, whatever it was doing; it tells nothing.
-  if (task.on_hold && st !== "done") return { list, task, live, status, section: "hold", needs: null, why: REASONS.hold, aside: null };
+  if (task.on_hold && st !== "done") return { list, task, live, status, section: "hold", needs: null, why: task.hold_why ? `${REASONS.hold}: ${fit(task.hold_why)}` : REASONS.hold, aside: null };
   if (task.restart_paused) return { list, task, live, status, section: "queued", needs: null, why: REASONS.paused, aside: null };
   if (section) return done();
   // Cut off by its model's provider (herdr-task tick): Working while Herdr waits to tell it to

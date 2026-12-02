@@ -195,12 +195,18 @@ def cmd_show(args):
         text.append(f"needs the person: {v['why']}")
     if v.get("proof"):
         text.append(f"proof: {v['proof']['title']} ({v['proof']['id']})")
+    if v.get("hold_why") and v.get("on_hold"):
+        text.append(f"on hold because: {v['hold_why']}")
     if v.get("archived"):
         text.append(f"archived: {time.strftime('%Y-%m-%d %H:%M', time.localtime(v['archived'] / 1000))} (still kept; writing to it brings it back)")
     for k in v["live"]:
         text.append(f"agent: {k['address']} {k['status'] or ''}")
     if v.get("prompt"):
         text.append("\n" + v["prompt"].strip())
+    if v.get("notes"):
+        text.append("\nNotes:")
+        for n in v["notes"]:
+            text.append(f"- {time.strftime('%Y-%m-%d %H:%M', time.localtime(n['at'] / 1000))} {n.get('by') or 'person'}: {n['text']}")
     text.append("\n" + block)
     say(args, v, "\n".join(text))
 
@@ -703,6 +709,7 @@ def cmd_hold(args, on=True):
         if t["state"] == "done" or t.get("archived"):
             raise Fail(f"{s.ref(t)} is done: there is nothing to hold.")
         was = bool(t.get("on_hold"))
+        why = " ".join(str(getattr(args, "why", None) or "").split())[:NOTE_MAX]
         if on and not was:
             t["on_hold"] = now()
             # Old reasons and lines waiting to be told are dropped; the held task tells nothing meanwhile.
@@ -711,7 +718,11 @@ def cmd_hold(args, on=True):
             s.dirty = True
         elif not on and was:
             t.pop("on_hold")
+            t.pop("hold_why", None)
             s.dirty = True
+        if on and why and t.get("hold_why") != why:
+            t["hold_why"] = why
+            add_note(s, t, f"On hold: {why}", args)
         # Always re-apply the labels, so a repeat of the command repairs a half-done one.
         failed = label_agents(s, t, on)
         v = view(s, t)
@@ -720,6 +731,42 @@ def cmd_hold(args, on=True):
     if failed:
         text += f" Could not mark {', '.join(failed)}, so its toasts and sounds may still come. Run the command again to retry."
     say(args, v, text)
+
+
+NOTE_MAX = 1000
+
+
+def note_author(args):
+    """Who is adding a note: --by, else the caller's role (a coordinator, a task's agent), else the person."""
+    by = " ".join(str(getattr(args, "by", None) or "").split())
+    if by:
+        return by[:60]
+    try:
+        labels = caller_labels()
+    except Exception:
+        labels = {}
+    if labels.get("herdr.coordinator.space"):
+        return "coordinator"
+    if labels.get("herdr.task.space"):
+        return "task agent"
+    return "person"
+
+
+def add_note(s, t, text, args):
+    t.setdefault("notes", []).append({"at": now(), "by": note_author(args), "text": text})
+    s.dirty = True
+
+
+def cmd_note(args):
+    """Adds a short note to a task in any state: kept on the task with the time and who added it."""
+    text = " ".join(str(args.text or "").split())[:NOTE_MAX]
+    if not text:
+        raise Fail("Write the note: herdr-task note <id> \"On hold until the terrain fix lands\"")
+    with open_store(args) as s:
+        t = s.find(args.id)
+        add_note(s, t, text, args)
+        v = view(s, t)
+    say(args, {**v, "noted": True}, f"{s.ref(t)}: note added ({len(t['notes'])} on it).")
 
 
 def cmd_unarchive(args):
@@ -1124,7 +1171,8 @@ def cmd_comment(args):
     with open_store(args, write=False) as s:
         t = s.find(args.id)
         if t["state"] != "ready":
-            raise Fail(f"{s.ref(t)} isn't ready ({t['state']}); only a Ready task can be commented on here.")
+            raise Fail(f"{s.ref(t)} isn't ready ({t['state']}); only a Ready task can be commented on here. "
+                       f"To leave a note on the task in any state, run: herdr-task note {s.ref(t)} \"...\"")
         ref, title = s.ref(t), t["title"]
         to, delivery = tell_coordinator(s, t, f'Comment on Ready task {ref} ("{title}"):\n{text}')
         if not delivery:

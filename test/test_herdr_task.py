@@ -1665,6 +1665,56 @@ class HoldCommands(unittest.TestCase):
         with self.assertRaises(self.commands.Fail):
             self.commands.cmd_hold(self.args())
 
+    def test_note_on_every_state(self):
+        from unittest import mock
+        t = self.store.data["tasks"][0]
+        with mock.patch.object(self.commands, "caller_labels", lambda: {}):
+            for state in ("todo", "queued", "running", "ready", "done"):
+                t["state"] = state
+                self.commands.cmd_note(self.args(text="  On hold  until\nthe fix lands ", by=None))
+        self.assertEqual([n["text"] for n in t["notes"]], ["On hold until the fix lands"] * 5)
+        self.assertEqual(t["notes"][0], {"at": 1000, "by": "person", "text": "On hold until the fix lands"})
+        t["on_hold"] = 1
+        self.commands.cmd_note(self.args(text="while held", by=None))
+        self.assertEqual(t["notes"][-1]["text"], "while held")
+
+    def test_note_author_follows_the_caller(self):
+        from unittest import mock
+        t = self.store.data["tasks"][0]
+        with mock.patch.object(self.commands, "caller_labels", lambda: {"herdr.coordinator.space": "sp"}):
+            self.commands.cmd_note(self.args(text="a", by=None))
+        with mock.patch.object(self.commands, "caller_labels", lambda: {"herdr.task.space": "sp"}):
+            self.commands.cmd_note(self.args(text="b", by=None))
+        self.commands.cmd_note(self.args(text="c", by="Ben"))
+        self.assertEqual([n["by"] for n in t["notes"]], ["coordinator", "task agent", "Ben"])
+
+    def test_empty_note_refused(self):
+        with self.assertRaises(self.commands.Fail):
+            self.commands.cmd_note(self.args(text="  ", by=None))
+
+    def test_hold_why_saves_a_note_and_the_marker(self):
+        from unittest import mock
+        t = self.store.data["tasks"][0]
+        with mock.patch.object(self.commands, "caller_labels", lambda: {}):
+            self.commands.cmd_hold(self.args(why="waiting on the terrain fix"))
+            self.assertEqual(t["hold_why"], "waiting on the terrain fix")
+            self.assertEqual(t["notes"][-1]["text"], "On hold: waiting on the terrain fix")
+            self.commands.cmd_hold(self.args(why="waiting on the terrain fix"))  # a repeat adds nothing
+            self.assertEqual(len(t["notes"]), 1)
+            self.commands.cmd_hold(self.args(), False)
+        self.assertNotIn("hold_why", t)
+        self.assertEqual(len(t["notes"]), 1)  # the note stays as history
+
+    def test_hold_without_why_adds_no_note(self):
+        t = self.store.data["tasks"][0]
+        self.commands.cmd_hold(self.args())
+        self.assertNotIn("notes", t)
+
+    def test_comment_on_a_working_task_points_to_note(self):
+        with self.assertRaises(self.commands.Fail) as e:
+            self.commands.cmd_comment(self.args(text="hello"))
+        self.assertIn("herdr-task note SHEP-7", str(e.exception))
+
 
 class Store:
     """Enough of herdr_task.store.Store for the commands, in memory."""

@@ -96,6 +96,7 @@ herdr-task list --folder "$REPO" --json         # every task here: ref (HAT-1), 
 # status is what the person sees: todo, queued, hold, working, needs (Needs you, `why` says what), ready, merging, done
 # hold (on_hold is set): the person's hold. Leave it alone: never start, resume, nudge, restart or report on it, and skip it in every watch, until they take it off hold.
 herdr-task hold HAT-4                           # only when the person asks; unhold HAT-4 takes it off hold
+herdr-task note HAT-4 "Waiting on the terrain fix"   # a short note on a task in any state; `hold HAT-4 --why "..."` saves the reason as a note
 herdr-task start HAT-4 --space "$SPACE" --parent "$HC_TERMINAL_ID" --json   # start one that waits (--now: skip the queue, only if asked)
 herdr-task accept HAT-1 --json                  # the person's Accept on a Ready task: merges first if there's something to merge, then done
 herdr-task merge HAT-1 --json                   # merge it (in a GitHub repo: squash-merges its pull request); it becomes done
