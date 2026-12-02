@@ -50,9 +50,10 @@ def status_of(task, live):
 # What people see a task as: one of seven, derived, never stored. From the task's record (todo,
 # queued, ready, done, attention, a merge asked for or waiting on checks) and its agents' own
 # Herdr status (working, blocked, idle/done), which agents report as always.
-STATUSES = {"todo": "To do", "queued": "Queued", "working": "Working", "needs": "Needs you",
+STATUSES = {"todo": "To do", "queued": "Queued", "hold": "On hold", "working": "Working", "needs": "Needs you",
             "ready": "Ready", "merging": "Merging", "done": "Done"}
 PAUSED = "Paused for a box restart"
+ON_HOLD = "On hold"
 
 
 # An idle agent counts as busy while a background run of its own was seen this recently (bg_busy),
@@ -107,6 +108,10 @@ def status_aside(task, live):
     must do (an agent asking, a flagged question, signed out); with no running
     Coordinator (the news pass stamps task["assistant"]; a task never stamped counts as having none,
     the safe side) an aside is Needs you again, with the kind it had before asides. Same rules as core/tasks.js place()."""
+    # The person's hold (herdr-task hold): its own status, whatever state it is in, and nothing it does
+    # is a stop to tell anyone about.
+    if task.get("on_hold") and task["state"] != "done":
+        return "hold", None, ON_HOLD, None
     if task.get("restart_paused"):
         return "queued", None, PAUSED, None
     st = task["state"]

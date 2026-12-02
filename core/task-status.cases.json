@@ -597,6 +597,67 @@
     "needs": "question",
     "aside": null
    }
+  },
+  {
+   "name": "on_hold_stopped",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "assistant": true,
+    "on_hold": 1799999500000
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "idle",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "hold",
+    "needs": null,
+    "aside": null
+   }
+  },
+  {
+   "name": "on_hold_beats_blocked",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "assistant": true,
+    "on_hold": 1799999500000
+   },
+   "live": [
+    {
+     "address": "t1",
+     "status": "blocked",
+     "role": "worker"
+    }
+   ],
+   "expect": {
+    "section": "hold",
+    "needs": null,
+    "aside": null
+   }
+  },
+  {
+   "name": "on_hold_beats_paused_for_restart",
+   "task": {
+    "id": 1,
+    "state": "running",
+    "started": 1799999400000,
+    "assistant": true,
+    "on_hold": 1799999500000,
+    "restart_paused": "r1"
+   },
+   "live": [],
+   "expect": {
+    "section": "hold",
+    "needs": null,
+    "aside": null
+   }
   }
  ]
 }

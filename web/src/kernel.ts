@@ -316,7 +316,7 @@ function tabOf(t: string | null): UI['tab'] {
 }
 
 const TASK_FILTER = 'shepherdr.taskFilter'
-const FILTERS = ['all', 'needs', 'working', 'merging', 'ready', 'queued', 'todo', 'done', 'automations']
+const FILTERS = ['all', 'needs', 'working', 'merging', 'ready', 'queued', 'todo', 'hold', 'done', 'automations']
 function loadTaskFilter(): string {
   try {
     const v = localStorage.getItem(TASK_FILTER) ?? 'all'

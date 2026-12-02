@@ -1024,6 +1024,29 @@ class BoardNews(unittest.TestCase):
         self.settle(3)
         self.assertEqual(len([x for x in self.lines() if 'event="idle"' in x]), 2)
 
+    def test_hold_tells_nothing_and_unhold_has_no_backlog(self):
+        task = self.task()
+        self.live = self.working
+        self.pass_news()
+        task["on_hold"] = self.clock
+        self.live = self.idle
+        self.settle(4)
+        self.live = []
+        self.settle(3)
+        self.assertEqual(self.lines(), [])  # held: nothing told, however the agent stops
+        self.live = self.idle
+        self.settle(2)
+        del task["on_hold"]
+        self.settle(3)
+        self.assertEqual(self.lines(), [])  # unheld while stopped: the old stop is not dumped
+        self.live = self.working
+        self.settle()
+        self.live = self.idle
+        self.settle(3)
+        lines = self.lines()
+        self.assertEqual(len(lines), 1)  # it worked again and stopped again: that is told
+        self.assertIn('event="idle"', lines[0])
+
     def test_no_assistant_stamps_and_falls_back(self):
         task = self.task()
         self.live = self.working
@@ -1452,6 +1475,58 @@ class TodoOrder(unittest.TestCase):
         herdr("order", "1", "--before", "1", ok=False)
         herdr("done", "2")
         herdr("order", "2", "1", ok=False)
+
+
+class HoldCommands(unittest.TestCase):
+    """hold / unhold, and what a held task refuses."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import herdr_task.commands as commands
+        import herdr_task.agents as agents
+        self.commands, self.agents = commands, agents
+        self.store = Store([{"id": 7, "title": "Work", "state": "running", "started": 1, "agents": [], "retry": {"n": 1}}])
+        self.ran = []
+        for mod, name, value in ((commands, "open_store", lambda args, write=True: self.store),
+                                 (commands, "view", lambda s, t, live=None: dict(t)),
+                                 (commands, "say", lambda args, v, text: None),
+                                 (commands, "now", lambda: 1000),
+                                 (commands, "live_agents", lambda key: []),
+                                 (commands, "run", lambda *a, **k: self.ran.append(a))):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def args(self, **more):
+        import argparse
+        return argparse.Namespace(id="SHEP-7", json=True, folder=None, **more)
+
+    def test_hold_then_unhold(self):
+        t = self.store.data["tasks"][0]
+        self.commands.cmd_hold(self.args())
+        self.assertEqual(t["on_hold"], 1000)
+        self.assertNotIn("retry", t)
+        self.assertEqual(self.agents.status_aside(t, [])[0], "hold")
+        self.commands.cmd_hold(self.args(), False)
+        self.assertNotIn("on_hold", t)
+        self.assertEqual(t["unheld_at"], 1000)
+
+    def test_held_task_will_not_start_or_resume(self):
+        t = self.store.data["tasks"][0]
+        t["on_hold"] = 1
+        with self.assertRaises(self.commands.Fail) as e:
+            self.commands.cmd_resume(self.args(space=None, agent=None, argv=None, parent=None))
+        self.assertIn("on hold", str(e.exception))
+        t["state"] = "todo"
+        with self.assertRaises(self.commands.Fail) as e:
+            self.commands.cmd_start(self.args(space=None, agent=None, argv=None, parent=None, prompt=None, here=False))
+        self.assertIn("on hold", str(e.exception))
+
+    def test_done_task_cannot_be_held(self):
+        self.store.data["tasks"][0]["state"] = "done"
+        with self.assertRaises(self.commands.Fail):
+            self.commands.cmd_hold(self.args())
 
 
 class Store:

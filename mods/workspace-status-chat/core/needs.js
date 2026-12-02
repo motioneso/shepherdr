@@ -6,7 +6,7 @@ import { words } from "./asks.js";
 // At most this many characters, as Shepherdr's status lines (herdr-task's LINE_MAX).
 export const LINE_MAX = 40;
 export const REASONS = { plan: "Plan to approve", permission: "Asks permission", question: "Question for you",
-  reply: "Waits for your reply", flagged: "Question for you", signedOut: "Signed out", stopped: "Agent stopped", paused: "Paused for a box restart" };
+  reply: "Waits for your reply", flagged: "Question for you", signedOut: "Signed out", stopped: "Agent stopped", hold: "On hold", paused: "Paused for a box restart" };
 
 // One line of at most n characters, cut at a word ("…" at the end) when longer (herdr-task's fit()).
 export function fit(text, n = LINE_MAX) {
@@ -39,7 +39,7 @@ export function reportReason(msg) {
 // even with its attention line still on the record. With no Coordinator the task has no aside and its
 // old kind counts again.
 export function needKind(x) {
-  if (x.aside) return null;
+  if (x.aside || x.on_hold) return null;
   if (x.needs === "question") return "waiting";
   return x.attention ? "check" : x.state === "ready" ? (x.status === "ready" ? "merge" : null)
     : x.needs === "stopped" || x.status === "stopped" ? "stopped" : x.needs === "reply" || x.needs === "provider" ? "waiting"

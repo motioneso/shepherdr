@@ -24,3 +24,9 @@ test("tasks always notify; a Coordinator by its space's level", () => {
   expect(notifiesBy({}, asst, "message")).toBe(false);
   expect(notifiesBy(withEverywhere({}, "All"), asst, "message")).toBe(true);
 });
+
+test("a terminal labelled herdr.hold never notifies", () => {
+  const k = { address: "t2", labels: { "herdr.task": "x#1", "herdr.space": "sp1", "herdr.hold": "1" } };
+  expect(notifiesBy({}, k, "need")).toBe(false);
+  expect(notifiesBy({}, { ...k, labels: { ...k.labels, "herdr.hold": undefined } }, "need")).toBe(true);
+});

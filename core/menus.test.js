@@ -23,6 +23,8 @@ test("the sidebar's other menus and a task row's", () => {
   expect(words(taskMenu({ place: { at: 1, of: 3 } }))).toEqual(["Pin", "Move down", "Move to bottom"]);
   expect(words(taskMenu({ place: { at: 2, of: 3 } }))).toEqual(["Pin", "Move to top", "Move up", "Move down", "Move to bottom"]);
   expect(words(taskMenu({ place: { at: 3, of: 3 } }))).toEqual(["Pin", "Move to top", "Move up"]);
+  expect(words(taskMenu({ hold: "hold" }))).toEqual(["Pin", "Hold"]);
+  expect(words(taskMenu({ hold: "unhold" }))).toEqual(["Pin", "Take off hold"]);
   expect(machineLabel(null)).toBe("This computer");
   expect(machineLabel("vm", "Build box")).toBe("Build box");
 });

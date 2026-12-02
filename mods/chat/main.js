@@ -651,6 +651,7 @@ export default class Chat extends View {
     const looking = Boolean(mine) && focused()?.pane === mine && window()?.active;
     const k = terminals().find((x) => x.address === this.addr);
     if (assistant(k) && !notifies(k, "need")) return;
+    if (k?.labels?.["herdr.hold"]) return;
     if (settings()?.sounds?.enabled !== false) playSound("blocked");
     if (looking) return;
     const tab = mine && panes().find((p) => p.pane === mine)?.tab;
@@ -952,6 +953,7 @@ export default class Chat extends View {
     const k = terminals().find((x) => x.address === card.addr);
     const task = this.workerTasks().get(card.addr);
     if (card.addr === this.addr && assistant(k) && !notifies(k, "need")) return;
+    if (k?.labels?.["herdr.hold"]) return;
     if (settings()?.sounds?.enabled !== false) playSound("blocked");
     const mine = this.myPane();
     if (Boolean(mine) && focused()?.pane === mine && window()?.active) return;
@@ -4017,6 +4019,8 @@ export default class Chat extends View {
     this.lastStatus = st;
     if (!parked || before === undefined || before === st || !mine) return;
     if (st !== "blocked" && !(st === "done" && !looking)) return;
+    // A task on hold makes no sound and no toast.
+    if (k?.labels?.["herdr.hold"]) return;
     // A Coordinator follows its space's Notify (notify.js): a new reply only on All, nothing on Off.
     if (assistant(k) && !notifies(k, st === "done" ? "message" : "need")) return;
     if (settings()?.sounds?.enabled !== false) playSound(st);

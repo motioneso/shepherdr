@@ -10,6 +10,7 @@ describe("which tasks count as Needs you in the inbox", () => {
   });
   test("an aside with a leftover attention line adds no row", () => {
     expect(needKind(task({ aside: "attention", attention: "Looks stuck" }))).toBeNull();
+    expect(needKind(task({ on_hold: 1, status: "needs", needs: "asks" }))).toBeNull();
   });
   test("stopped and provider asides add no row", () => {
     expect(needKind(task({ aside: "stopped" }))).toBeNull();

@@ -7,10 +7,10 @@ import { REASONS, fit } from "./needs.js";
 
 // An agent's own status, most urgent first.
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
-export const STATUS = { needs: "Needs you", working: "Working", merging: "Merging", ready: "Ready", queued: "Queued", todo: "To do", done: "Done" };
-export const RANK_OF = Object.fromEntries(["needs", "ready", "merging", "working", "queued", "todo", "done"].map((id, i) => [id, i]));
+export const STATUS = { needs: "Needs you", working: "Working", merging: "Merging", ready: "Ready", queued: "Queued", todo: "To do", hold: "On hold", done: "Done" };
+export const RANK_OF = Object.fromEntries(["needs", "ready", "merging", "working", "queued", "todo", "hold", "done"].map((id, i) => [id, i]));
 // The list's order: its groups, and the filter row's chips.
-export const ORDER = ["needs", "ready", "merging", "working", "queued", "todo", "done", "automations"];
+export const ORDER = ["needs", "ready", "merging", "working", "queued", "todo", "hold", "done", "automations"];
 // How the list can be grouped (the ⋯ menu's Group by; Shepherdr's GROUP_WORDS). "folder" was Space's old key.
 export const GROUP_BY = ["status", "space", "machine", "machine-space"];
 export const groupBy = (v) => (v === "folder" ? "space" : GROUP_BY.includes(v) ? v : "status");
@@ -147,6 +147,8 @@ export function place(list, task, { live = [], loaded = true, now = Date.now() }
     else { section = "working"; aside = kind; why = asideText; }
   };
   const done = () => ({ list, task, live, status, section, needs, why, aside });
+  // The person's hold (herdr-task hold): its own group, whatever it was doing; it tells nothing.
+  if (task.on_hold && st !== "done") return { list, task, live, status, section: "hold", needs: null, why: REASONS.hold, aside: null };
   if (task.restart_paused) return { list, task, live, status, section: "queued", needs: null, why: REASONS.paused, aside: null };
   if (section) return done();
   // Cut off by its model's provider (herdr-task tick): Working while Herdr waits to tell it to

@@ -227,6 +227,8 @@ def cmd_start(args):
             raise Fail(f"{s.ref(t)} is already running ({live[0]['address']}). Use switch or resume.")
         if t["state"] == "done":
             raise Fail(f"{s.ref(t)} is done. Reopen it first.")
+        if t.get("on_hold"):
+            raise Fail(f"{s.ref(t)} is on hold, so it won't start. Take it off hold first: herdr-task unhold {s.ref(t)}")
         if args.here:
             t["mode"] = "here"
         elif args.worktree and worktrees_on(s):
@@ -530,10 +532,17 @@ def cmd_alert(args):
     if not me:
         raise Fail("Run it from an agent's own terminal (there's no HC_TERMINAL_ID here).")
     labels = caller_labels()
+    if labels.get("herdr.hold"):
+        say(args, {"held": True}, "Its task is on hold, so no alert was sent.")
+        return
     ref = None
     if args.task:
         with open_store(argparse.Namespace(folder=args.folder, id=args.task), write=False) as s:
-            ref = s.ref(s.find(args.task))
+            t = s.find(args.task)
+            if t.get("on_hold"):
+                say(args, {"held": True}, f"{s.ref(t)} is on hold, so no alert was sent.")
+                return
+            ref = s.ref(t)
     elif labels.get("herdr.task"):
         # Its own task: "<slug>#<n>" -> HERD-44, from that list's prefix.
         slug, _, n = labels["herdr.task"].rpartition("#")
@@ -665,6 +674,42 @@ def cmd_state(args, state):
         s.dirty = True
         v = view(s, t)
     say(args, v, f"{s.ref(t)} is done." if state == "done" else f"{s.ref(t)} is {state}.")
+
+
+HOLD_LABEL = "herdr.hold"
+
+
+def label_agents(s, t, on):
+    """Marks a task's live agent terminals as on hold (label herdr.hold) so every Herdr client, the window
+    and the web service alike, keeps their toasts and sounds quiet; unmarks them off hold."""
+    for k in live_agents(s.key(t)):
+        if k.get("address"):
+            run(["hc", "label", k["address"], f"{HOLD_LABEL}={'1' if on else ''}"])
+
+
+def cmd_hold(args, on=True):
+    """The person's hold: a held task sends no stopped, needs-you or failed alerts and nothing starts, nudges
+    or restarts it, until it is taken off hold. It keeps its state, so off hold it is as it was."""
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if t["state"] == "done" or t.get("archived"):
+            raise Fail(f"{s.ref(t)} is done: there is nothing to hold.")
+        was = bool(t.get("on_hold"))
+        if on and not was:
+            t["on_hold"] = now()
+            # Old reasons and lines waiting to be told are dropped; the held task tells nothing meanwhile.
+            for k in ("retry",):
+                t.pop(k, None)
+            s.dirty = True
+        elif not on and was:
+            t.pop("on_hold")
+            t["unheld_at"] = now()
+            s.dirty = True
+        if on != was:
+            label_agents(s, t, on)
+        v = view(s, t)
+    word = "on hold" if on else "off hold"
+    say(args, v, f"{s.ref(t)} is {word}." if on != was else f"{s.ref(t)} was already {word}.")
 
 
 def cmd_unarchive(args):
@@ -811,6 +856,8 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
 def cmd_resume(args):
     with open_store(args) as s:
         t = s.find(args.id)
+        if t.get("on_hold"):
+            raise Fail(f"{s.ref(t)} is on hold, so it won't resume. Take it off hold first: herdr-task unhold {s.ref(t)}")
         live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)]
         if live:
             raise Fail(f"{s.ref(t)} still has an agent ({live[0]['address']}). Use switch to replace it.")

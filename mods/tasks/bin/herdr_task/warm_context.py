@@ -832,7 +832,7 @@ def handoff_tasks(cfg, state, report, now_ms=None, only_addrs=None, only_folder=
 
         # Phase 1: read-only eligibility scan (NO write lock held across hc/typing I/O)
         for t in d.get("tasks") or []:
-            if t.get("state") not in ("running", "ready"):
+            if t.get("state") not in ("running", "ready") or t.get("on_hold"):
                 continue
             if t.get("retry") or t.get("merge_requested") or (t.get("pr") or {}).get("news"):
                 continue

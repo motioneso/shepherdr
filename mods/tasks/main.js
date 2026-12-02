@@ -428,6 +428,12 @@ export default class Tasks extends View {
       this.orderAt = oq.at;
       if (Date.now() - oq.at < 10000) cx.spawn(async (cx) => this.moveTask(oq.key, oq.how, cx));
     }
+    // A pick of Hold / Take off hold in a row's menu (mods/tasks-menu), with the same staleness rule.
+    const hq = shared("tasks.holdreq");
+    if (hq?.at && hq.at !== this.holdAt) {
+      this.holdAt = hq.at;
+      if (Date.now() - hq.at < 10000) cx.spawn(async (cx) => this.holdTask(hq.key, hq.on, cx));
+    }
     // Prune pins against ALL loaded non-archived tasks across every space so toggling All off or
     // narrowing by space never drops pins for tasks in hidden spaces.
     this.prunePins(cx);
@@ -1323,7 +1329,8 @@ export default class Tasks extends View {
       provider: section === "working" ? providerOf(task) : null,
       dim: section === "done", selected: focused, where: this.whereOf(list.machine, placeName(list), whereNames),
       action: section === "ready" ? this.acceptButton(p, t) : null,
-      pin: this.shelved(p) ? null : { key, on: this.pins().has(key), place: section === "todo" ? this.todoPlace(list, task) : null },
+      pin: this.shelved(p) ? null : { key, on: this.pins().has(key), place: section === "todo" ? this.todoPlace(list, task) : null,
+        hold: task.state === "done" ? null : task.on_hold ? "unhold" : "hold" },
     }, t);
   }
 
@@ -1398,6 +1405,18 @@ export default class Tasks extends View {
     await this.load(cx, machine);
   }
 
+  // Hold / Take off hold: runs `herdr-task hold|unhold` on the machine that holds the list, then reads it again.
+  async holdTask(key, on, cx) {
+    const hash = key.lastIndexOf("#"), colon = key.indexOf(":");
+    const machine = key.slice(0, colon) || null, folder = key.slice(colon + 1, hash), id = Number(key.slice(hash + 1));
+    const list = this.lists.find((l) => (l.machine ?? null) === machine && l.folder === folder);
+    const task = list?.tasks.find((x) => x.id === id);
+    if (!task) return;
+    try { await cli(machine, [on ? "hold" : "unhold", refOf(list, task)], folder); }
+    catch (e) { this.error = `Couldn't ${on ? "hold" : "take off hold"} ${refOf(list, task)}: ${e?.message ?? e}`; cx.notify(); }
+    await this.load(cx, machine);
+  }
+
   // The person's pinned tasks (shared "tasks.pinned": task keys), once a render.
   pins() {
     const f = this.activeFrame();
@@ -1439,7 +1458,7 @@ export default class Tasks extends View {
     // Pin, then the Move items a To do task gets (core/menus.js taskMenu: two when it is at the
     // top or bottom of two or more, else four).
     const pl = pin.place, moves = pl && pl.of > 1 ? (pl.at > 1 ? 2 : 0) + (pl.at < pl.of ? 2 : 0) : 0;
-    openOverlay({ mod: "tasks-menu", kind: "popup", at: "pointer", width: 160, height: 8 + 32 * (1 + moves), props: { menu: "row", key: pin.key, on: pin.on, place: pl } });
+    openOverlay({ mod: "tasks-menu", kind: "popup", at: "pointer", width: 160, height: 8 + 32 * (1 + moves + (pin.hold ? 1 : 0)), props: { menu: "row", key: pin.key, on: pin.on, place: pl, hold: pin.hold } });
   }
 
   // Ready = "looks done, your call": Accept is the person's one action here, one solid 20 button

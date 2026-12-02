@@ -732,6 +732,16 @@
       transform: rotate(-45deg);
     }
   }
+  /* hold: the grey ring with a pause bar */
+  .dot.hold::after {
+    content: "";
+    position: absolute;
+    left: calc(50% - 0.75px);
+    top: 3px;
+    bottom: 3px;
+    width: 0;
+    border-left: 1.5px solid var(--muted);
+  }
   /* queued: the grey ring with a clock's two hands, at twelve and three */
   .dot.queued::after {
     content: "";

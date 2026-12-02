@@ -360,7 +360,9 @@ def events_in(s, seen):
         live = [k for k in live_agents(s.key(t))] if t["state"] in ("running", "ready") else []
         working_ones = [k for k in live if agent_running(k)]
         status = status_of(t, working_ones) if t["state"] == "running" else t["state"]
-        st_, needs, _, aside = status_aside(t, working_ones)
+        # On hold it is read as if it were not, and tells nothing: what is true on release is the baseline.
+        held = bool(t.get("on_hold"))
+        st_, needs, _, aside = status_aside({k: x for k, x in t.items() if k != "on_hold"} if held else t, working_ones)
         # What Autopilot and saved automations hear: "needs-you" for what the person must do (and with no
         # Coordinator, every stop), "failed" for a stopped agent or a provider that gave up.
         signed_out = needs == "provider" and bool(t.get("assistant"))
@@ -371,6 +373,10 @@ def events_in(s, seen):
                "quiet": (prev or {}).get("quiet"), "stalled": (prev or {}).get("stalled")}
         # Quiet since: a running task whose agents aren't working.
         cur["quiet"] = None if status in ("working",) or t["state"] != "running" else (cur["quiet"] or now())
+        if held:
+            cur["stalled"] = bool(t["state"] == "running" and ((status == "stopped" and not starting(t)) or (cur["quiet"] and now() - cur["quiet"] >= STALL_MS)))
+            seen[key] = cur
+            continue
         if prev is None:
             if not first and not t.get("automation") and t["state"] != "done":
                 out.append(("added", t))

@@ -16,6 +16,7 @@ export const GROUPS: [Task['status'], string][] = [
   ['work', 'Working'],
   ['queued', 'Queued'],
   ['todo', 'To do'],
+  ['hold', 'On hold'],
   ['done', 'Done'],
 ]
 

@@ -196,6 +196,8 @@ def tick_store(s, report):
     from .restart import active_run
     table = None
     for t in s.data["tasks"]:
+        if t.get("on_hold"):
+            continue  # on hold: nothing is done for it until it is taken off hold
         if t["state"] == "running" and os.path.isdir("/proc") and live_agents(s.key(t)):
             table = table if table is not None else proc_table()
             bg_pass(s, t, table)
@@ -214,7 +216,7 @@ def tick_store(s, report):
                 if not merge_now(s, t):
                     report["done"].append(t["id"])
             t.pop("_pr_fresh", None)
-    queued = sorted((t for t in s.data["tasks"] if t["state"] == "queued"), key=lambda t: t.get("queued_at") or 0)
+    queued = sorted((t for t in s.data["tasks"] if t["state"] == "queued" and not t.get("on_hold")), key=lambda t: t.get("queued_at") or 0)
     n = running_count(s) if queued else 0
     budget = [3]  # other machines asked this pass, at most
     for t in queued:
@@ -439,7 +441,7 @@ def retry_pass(report):
             continue
         with Store(locate(d["folder"])) as s:
             for t in s.data["tasks"]:
-                if t["state"] != "running":
+                if t["state"] != "running" or t.get("on_hold"):
                     if t.pop("retry", None):
                         s.dirty = True
                     continue

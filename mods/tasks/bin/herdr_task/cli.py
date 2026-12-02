@@ -15,7 +15,7 @@ from .launch import cmd_allow, name_tabs
 from .commands import (
     cmd_accept, cmd_add, cmd_alert, cmd_ask, cmd_comment, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_order,
     cmd_ready, cmd_reject, cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state,
-    cmd_status, cmd_switch, cmd_unarchive, cmd_where,
+    cmd_status, cmd_switch, cmd_unarchive, cmd_where, cmd_hold,
 )
 from .tick import cmd_tick
 from .backups import cmd_backup, cmd_restore_spaces
@@ -264,6 +264,8 @@ def main():
     c = cmd("reject", cmd_reject, "reject a Ready task: moves it back to Working and tells the space's Coordinator changes are required")
     c.add_argument("reason", nargs="?", help="optional comment explaining what changes are required")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued task goes back to to do")
+    cmd("hold", cmd_hold, "put a task on hold: no stopped, needs-you or failed alerts, and nothing starts, nudges or restarts it, until unhold")
+    cmd("unhold", lambda a: cmd_hold(a, False), "take a task off hold: it returns to how it was, and alerts resume from then on")
     cmd("unarchive", cmd_unarchive, "bring an archived task back into its list (only when the person asks; writing to it does too)")
     c = cmd("edit", cmd_edit, "change a task")
     c.add_argument("--title")

@@ -17,6 +17,14 @@ describe("a task's status (as herdr-task's task_status)", () => {
     }
     expect(REASONS.paused).toBe("Paused for a box restart");
   });
+  test("a held task sits in its own section, whatever its agent does", () => {
+    for (const live of [[], [{ address: "t1", status: "blocked" }], [{ address: "t1", status: "idle" }]]) {
+      expect(at({ id: 1, state: "running", on_hold: NOW, restart_paused: "r1", attention: "Checks failing" }, live))
+        .toMatchObject({ section: "hold", needs: null, why: "On hold" });
+    }
+    expect(at({ id: 1, state: "done", on_hold: NOW }).section).toBe("done");
+    expect(REASONS.hold).toBe("On hold");
+  });
   test("todo, queued and done come from the record", () => {
     for (const s of ["todo", "queued", "done"]) expect(at({ id: 1, state: s }).section).toBe(s);
   });

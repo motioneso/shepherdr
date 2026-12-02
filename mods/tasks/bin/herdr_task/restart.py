@@ -271,6 +271,9 @@ def _discover(run, now_ms):
         address = term["address"]
         if run.get("only") and address not in run["only"]:
             continue
+        # A task on hold (herdr-task hold) is not wound down or brought back: it waits to be taken off hold.
+        if (term.get("labels") or {}).get("herdr.hold"):
+            continue
         if address in run["agents"] and not run["agents"][address].get("snapshot_pending"):
             continue
         details = base.hc_json("get", address)

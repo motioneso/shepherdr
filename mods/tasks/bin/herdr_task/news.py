@@ -163,7 +163,9 @@ def news_pass(report, folder=None):
                         else:
                             t.pop("assistant", None)
                         s.dirty = True
-                v, event, stall = news_state(s, t, live)
+                # On hold: read as if it were not, so what is true now is the baseline it comes back to.
+                held = bool(t.get("on_hold"))
+                v, event, stall = news_state(s, {k: x for k, x in t.items() if k != "on_hold"} if held else t, live)
                 # The Tasks panel reads the store, not the log: why its agent waits (its own status
                 # line, its question, its last words), as `list` says it, it shows from here.
                 waits = v["why"] if v.get("needs") in ("reply", "asks") else None
@@ -176,12 +178,23 @@ def news_pass(report, folder=None):
                 # The reason last told, until the task reaches ready or done: the same reason is told once,
                 # however often the task flips back. Told marks are kept on first looks too.
                 tell = f"{event}:{v.get('why')}" if event in TOLD_EVENTS else None
+                if held:
+                    # Tells nothing while held, and forgets what it told: the reason it is in when taken off
+                    # hold is suppressed until it changes (below), a stop after it working again is news.
+                    mine[str(t["id"])] = {"on_hold": True, "status": v["status"], "stall": stall[0] if stall else None, "suppress": tell}
+                    current[key] = {"status": "hold", "why": None, "stall": None, "tell": None}
+                    outbox[:] = [x for x in outbox if x["key"] != key]
+                    continue
                 told = [] if cur_status_resets(v["status"]) else list((prev or {}).get("told") or [])
                 cur = {"status": v["status"], "why": v.get("why"), "stall": stall[0] if stall else None, "tell": tell}
                 current[key] = cur
                 mine[str(t["id"])] = {"status": cur["status"], "stall": cur["stall"] or (prev or {}).get("stall")}
                 if told:
                     mine[str(t["id"])]["told"] = told  # reasons delivered so far; news_pass adds on delivery
+                # The reason it was in when taken off hold: not told while it is still that one.
+                if tell and tell == (prev or {}).get("suppress"):
+                    mine[str(t["id"])]["suppress"] = tell
+                    event = None
                 # Its backup took over (takeover()): told once; on a first look, old news.
                 b = t.get("backup") or {}
                 backup = s.write and b.get("state") == "started" and not b.get("told")

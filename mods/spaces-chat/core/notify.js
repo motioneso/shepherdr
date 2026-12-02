@@ -53,6 +53,8 @@ export function spaceOfTerminal(k) {
 // Does something from this agent reach the person: a task's always; else by its space's Notify.
 // kind: "message" (a new reply: only All) or "need" (a question, a permission, an alert).
 export function notifiesBy(s, k, kind) {
+  // A task on hold (herdr-task hold labels its agents herdr.hold) alerts nobody.
+  if (k?.labels?.["herdr.hold"]) return false;
   if (k?.labels?.["herdr.task"]) return true;
   const space = spaceOfTerminal(k);
   const n = space ? spaceLevel(s, space) : everywhereOf(s);

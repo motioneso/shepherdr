@@ -534,6 +534,7 @@ const STATUS_WORD: Record<Status, string> = {
   idle: 'Stopped',
   queued: 'Queued',
   todo: 'To do',
+  hold: 'On hold',
   done: 'Done',
   off: "Can't reach",
 }

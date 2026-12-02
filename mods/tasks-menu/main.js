@@ -31,8 +31,9 @@ let spaceReqSeq = 0;
 function sections(selectedSpaces = null) {
   const p = props() ?? {};
   if (p.menu === "row") return [{ title: null, checks: false, current: null,
-    items: taskMenu({ pinned: p.on, place: p.place }).map((it) => ({ key: it.id, label: it.label, icon: it.icon ? `mods/workspace-chrome/${it.icon}.svg` : null })),
+    items: taskMenu({ pinned: p.on, place: p.place, hold: p.hold }).map((it) => ({ key: it.id, label: it.label, icon: it.icon ? `mods/workspace-chrome/${it.icon}.svg` : null })),
     pick: (key) => {
+      if (key === "hold" || key === "unhold") return setShared("tasks.holdreq", { key: p.key, on: key === "hold", at: Date.now() });
       if (key.startsWith("move-")) return setShared("tasks.orderreq", { key: p.key, how: key, at: Date.now() });
       const v = shared("tasks.pinned");
       const rest = (Array.isArray(v) ? v : []).filter((k) => k !== p.key);
