@@ -21,7 +21,7 @@ A tab that shows claude.ai/code, so a Claude Remote Control session can be picke
 - Agents reach camofox through its MCP tools, and each of those uses a user name of its own (`mcp-<uuid>` by
   default). No agent is given this one, so nothing selects the sign-in by accident.
 - Limits. camofox has no login. The name is in `remote.camofox`, in `~/.camofox/profiles/<hash>/meta.json` (beside the
-  saved cookies) and in camofox's request log (`journalctl --user -u camofox-browser`). Any process running as the same
+  saved cookies) and in camofox's request log (`journalctl --user -u camofox-browser`), once per picture request. Any other camofox client that knows the name can also read its cookies and saved state. Any process running as the same
   user that goes looking can find it and drive or read the sign-in. This stops slips, not that.
 - `bin/herdr-browser` still refuses the name `remote` (exit 4) for agent-browser, so an agent cannot make a Chrome
   profile by that name.
