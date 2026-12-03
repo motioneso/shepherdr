@@ -419,7 +419,7 @@ test('AcceptCard shows the proof TL;DR in place of the summary, unboxed, and the
 async function typeComment(text: string) {
   const box = document.querySelector('textarea') as HTMLTextAreaElement
   const set = Object.getOwnPropertyDescriptor(browser.HTMLTextAreaElement.prototype, 'value')!.set!
-  await act(async () => { set.call(box, text); box.dispatchEvent(new browser.Event('input', { bubbles: true })) })
+  await act(async () => { set.call(box, text); box.dispatchEvent(new browser.Event('input', { bubbles: true }) as never) })
 }
 const press = async (label: string) => {
   const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === label) as HTMLButtonElement

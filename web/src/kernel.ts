@@ -1106,6 +1106,16 @@ export function pinTask(t: Task, on: boolean) {
   return act({ type: 'pin', chat: t.agent?.chat ?? `${t.id}/Agent`, on })
 }
 
+/** put a task on hold (no alerts, nothing starts or restarts it), or take it off hold */
+export function holdTask(t: Task, on: boolean) {
+  return act({ type: 'task-hold', task: t.id, on })
+}
+
+/** a To do task's place in its list: 'first', 'last' or a number (1 is the top) */
+export function moveTask(t: Task, to: 'first' | 'last' | number) {
+  return act({ type: 'task-move', task: t.id, to })
+}
+
 /** pause a working task: its agent is interrupted and the task is To do until written to */
 export function pauseTask(t: Task) {
   return act({ type: 'pause', chat: t.agent?.chat ?? `${t.id}/Agent` })

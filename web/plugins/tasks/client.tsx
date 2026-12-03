@@ -3,7 +3,7 @@
 // (tasks and what any agent asks), then by the header's Group by (Status, Space, Machine, Machine › Space; kept on this
 // device). A filter row picks one status (All statuses, Needs you, Working, Ready, the rest under More). Each heading
 // folds what is under it away. A row says where its task is, as far as the grouping doesn't; a Ready row has Accept. A
-// row's menu only pins it (core/menus.js taskMenu, the window's too); the Coordinator does the rest. Done tasks archive
+// row's menu pins it, moves a To do one and holds it (core/menus.js taskMenu, the window's too). Done tasks archive
 // themselves: the Archived row at the bottom opens them.
 import clsx from 'clsx'
 import { openAccept, useAccepting } from '@client/screens/Accept.tsx'
@@ -31,6 +31,8 @@ import {
   panesHere,
   splitClick,
   pinTask,
+  holdTask,
+  moveTask,
   placeOf,
   registry,
   setFilter,
@@ -65,6 +67,8 @@ import {
   Meta,
   MoreIcon,
   NextIcon,
+  PauseIcon,
+  UpIcon,
   PinTaskIcon,
   RoundButton,
   rowClass,
@@ -251,12 +255,34 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
   )
 }
 
-/** A task's one menu, in its row's ⋯ and its chat's, as 3.0's (core/menus.js taskMenu): Pin or Unpin */
+/** A task's one menu, in its row's ⋯ and its chat's, as 3.0's (core/menus.js taskMenu): Pin or Unpin, a To do task's
+ *  Move to top, up, down and bottom, and Hold or Take off hold */
 function TaskActions({ task: t, close }: { task: Task; close: () => void }) {
+  const hold = t.status === 'done' || t.archived ? null : t.status === 'hold' ? 'unhold' : 'hold'
+  const items = (MN.taskMenu as (o: object) => { id: string; label: string }[])({ pinned: !!t.pinned, place: t.status === 'todo' ? t.slot : null, hold })
+  // the new place of a To do task, from the one it has now
+  const at = t.slot?.at ?? 1
+  const move: Record<string, () => Promise<unknown>> = {
+    'move-top': () => moveTask(t, 'first'),
+    'move-up': () => moveTask(t, at - 1),
+    'move-down': () => moveTask(t, at + 1),
+    'move-bottom': () => moveTask(t, 'last'),
+  }
+  const icons: Record<string, ReactNode> = {
+    pin: <PinTaskIcon className={ic} />, unpin: <UnpinIcon className={ic} />,
+    'move-top': <UpIcon className={ic} />, 'move-up': <UpIcon className={ic} />,
+    'move-down': <DownIcon className={ic} />, 'move-bottom': <DownIcon className={ic} />,
+    hold: <PauseIcon className={ic} />, unhold: <PauseIcon className={ic} />,
+  }
+  const run = (id: string) => {
+    close()
+    const call = id === 'pin' || id === 'unpin' ? pinTask(t, id === 'pin') : id === 'hold' || id === 'unhold' ? holdTask(t, id === 'hold') : move[id]?.()
+    void Promise.resolve(call).catch(() => undefined)
+  }
   return (
     <>
-      {(MN.taskMenu as (o: object) => { label: string; icon: string }[])({ pinned: !!t.pinned }).map((it) => (
-        <MenuItem key={it.label} icon={t.pinned ? <UnpinIcon className={ic} /> : <PinTaskIcon className={ic} />} onClick={() => { close(); void pinTask(t, !t.pinned).catch(() => undefined) }}>
+      {items.map((it) => (
+        <MenuItem key={it.id} icon={icons[it.id]} onClick={() => run(it.id)}>
           {it.label}
         </MenuItem>
       ))}

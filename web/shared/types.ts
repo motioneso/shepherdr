@@ -1300,6 +1300,16 @@ export type Action =
   | { type: 'inbox-reply'; id: string; text: string; machine?: string | null }
   /** dismiss / mark an inbox card read (herdr-inbox done without a reply) */
   | { type: 'inbox-dismiss'; id: string; machine?: string | null }
+  /** the person's calls on a task (herdr-task): a comment to its Coordinator (Ready), a rejection with its reason, a note, a new description */
+  | { type: 'task-comment' | 'task-reject' | 'task-note' | 'task-edit'; task: string; text?: string }
+  /** put a task on hold, or take it off */
+  | { type: 'task-hold'; task: string; on: boolean }
+  /** a To do task's place: first, last or a number (1 is the top) */
+  | { type: 'task-move'; task: string; to: 'first' | 'last' | number }
+  /** a task's description and notes */
+  | { type: 'task-show'; task: string }
+  /** a new task in a space: its title and words */
+  | { type: 'task-add'; place: string; title: string; prompt?: string }
 
 /** an agent's terminal as herdr draws it: its recent lines (ANSI), and the pane's size in cells (none from an older
  *  machine) */
