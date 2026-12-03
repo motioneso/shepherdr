@@ -760,6 +760,14 @@ def add_note(s, t, text, args):
     s.dirty = True
 
 
+def keep_comment(s, t, label, text, args):
+    """Keeps what the person told the Coordinator about a task (a comment, a rejection's reason, an accept's
+    comment) as a note on it, so the window's Description and the web app's Comments list it afterwards."""
+    text = " ".join(str(text or "").split())
+    if text:
+        add_note(s, t, f"{label}: {text}"[:NOTE_MAX], args)
+
+
 def cmd_note(args):
     """Adds a short note to a task in any state: kept on the task with the time and who added it."""
     text = " ".join(str(args.text or "").split())[:NOTE_MAX]
@@ -1086,6 +1094,7 @@ def cmd_accept(args):
     request is squash-merged on GitHub (or merges once its checks pass); a local branch is
     fast-forwarded when it can be, else its agent merges it (rebase, checks) and marks it done."""
     error, how, sent, started, back = None, "done", None, False, False
+    comment = str(getattr(args, "comment", None) or "").strip()[:4000]
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] != "ready":
@@ -1134,11 +1143,12 @@ def cmd_accept(args):
             how = "agent"
             t["merge_requested"] = now()
             sent, started = tell(s, t, local_merge_msg(s, t), args)
+        if not error:
+            keep_comment(s, t, "Accepted with comment", comment, args)
         v = view(s, t)
     if error:
         say(args, {**v, "error": error}, None) if args.json else print(f"herdr-task: {error}", file=sys.stderr)
         sys.exit(1)
-    comment = str(getattr(args, "comment", None) or "").strip()[:4000]
     to, delivery = (None, None)
     if comment:
         to, delivery = tell_coordinator(s, t, f'Accepted {s.ref(t)} ("{t["title"]}") with comment:\n{comment}')
@@ -1171,7 +1181,7 @@ def cmd_comment(args):
     text = str(args.text or "").strip()[:4000]
     if not text:
         raise Fail("Write a comment to send to the Coordinator.")
-    with open_store(args, write=False) as s:
+    with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] != "ready":
             raise Fail(f"{s.ref(t)} isn't ready ({t['state']}); only a Ready task can be commented on here. "
@@ -1180,6 +1190,7 @@ def cmd_comment(args):
         to, delivery = tell_coordinator(s, t, f'Comment on Ready task {ref} ("{title}"):\n{text}')
         if not delivery:
             raise Fail("No Coordinator is running in this space to receive the comment.")
+        keep_comment(s, t, "Comment", text, args)
         v = view(s, t)
     say(args, {**v, "commented": True, "coordinator": to, "delivery": delivery}, f"{ref}: comment {delivery} to {to}.")
 
@@ -1199,6 +1210,7 @@ def cmd_reject(args):
         msg = (f'Rejected Ready task {ref} ("{title}") — changes required:\n{reason}'
                if reason else f'Rejected Ready task {ref} ("{title}") — changes required. Please follow up with the worker.')
         to, delivery = tell_coordinator(s, t, msg)
+        keep_comment(s, t, "Rejected", reason, args)
         v = view(s, t)
     note = f"; told {to}" if delivery else "; no Coordinator is running in this space"
     say(args, {**v, "rejected": True, "coordinator": to, "delivery": delivery}, f"{ref} rejected (changes requested){note}.")

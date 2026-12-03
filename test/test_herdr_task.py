@@ -1719,6 +1719,36 @@ class HoldCommands(unittest.TestCase):
             self.commands.cmd_comment(self.args(text="hello"))
         self.assertIn("herdr-task note SHEP-7", str(e.exception))
 
+    def test_comment_and_reject_are_kept_as_notes(self):
+        from unittest import mock
+        t = self.store.data["tasks"][0]
+        t["state"] = "ready"
+        with mock.patch.object(self.commands, "caller_labels", lambda: {}), \
+                mock.patch.object(self.commands, "tell_coordinator", lambda s, t, text: ("coord", "sent")), \
+                mock.patch.object(self.commands, "back_to_work", lambda *a, **k: None):
+            self.commands.cmd_comment(self.args(text="  Looks\ngood  "))
+            self.commands.cmd_reject(self.args(reason="Fix the\nspacing"))
+        self.assertEqual([(n["by"], n["text"]) for n in t["notes"]],
+                         [("person", "Comment: Looks good"), ("person", "Rejected: Fix the spacing")])
+
+    def test_a_comment_nobody_receives_is_not_kept(self):
+        from unittest import mock
+        t = self.store.data["tasks"][0]
+        t["state"] = "ready"
+        with mock.patch.object(self.commands, "tell_coordinator", lambda s, t, text: (None, None)):
+            with self.assertRaises(self.commands.Fail):
+                self.commands.cmd_comment(self.args(text="hello"))
+        self.assertNotIn("notes", t)
+
+    def test_a_reject_with_no_reason_keeps_no_note(self):
+        from unittest import mock
+        t = self.store.data["tasks"][0]
+        t["state"] = "ready"
+        with mock.patch.object(self.commands, "tell_coordinator", lambda s, t, text: ("coord", "sent")), \
+                mock.patch.object(self.commands, "back_to_work", lambda *a, **k: None):
+            self.commands.cmd_reject(self.args(reason=None))
+        self.assertNotIn("notes", t)
+
 
 class Store:
     """Enough of herdr_task.store.Store for the commands, in memory."""
