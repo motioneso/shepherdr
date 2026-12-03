@@ -72,7 +72,7 @@ export class Secrets {
   async dismiss(name: string, card: { address: string }) {
     if (!NAME.test(name)) throw new Error("Name it like an environment variable: GITHUB_TOKEN.");
     if ((await hc(["label", card.address, `${ASK}${name}=`])) !== 0) throw new Error("Couldn't close that request. Try again.");
-    await this.hub.send(card.address, dismissedLine(name));
+    await this.hub.send(card.address, dismissedLine(name)); // best effort: the label is already cleared
   }
 
   /** Keeps a value (or removes it: null), then tells each agent that asked for it there, by name. */

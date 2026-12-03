@@ -222,6 +222,7 @@ export default class Inbox extends View {
   }
 
   dismiss(card, cx) {
+    this.note = null;
     cx.spawn(async (cx) => {
       try { await this.run(card.machine, doneArgs(card, "")); this.close(card, ""); this.openId = null; cx.notify(); }
       catch (e) { this.note = `Couldn't dismiss it. ${plainError(e)}`.trim(); cx.notify(); }

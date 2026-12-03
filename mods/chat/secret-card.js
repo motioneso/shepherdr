@@ -100,8 +100,14 @@ export class SecretCards {
   // The x: the ask's label goes (so the card is gone everywhere) and the agent hears it was dismissed.
   dismiss(ask, cx) {
     const st = this.states.get(key(ask.address, ask.name));
-    if (st) st.busy = true;
-    cx.spawn(async (cx) => { await secrets.dismiss(ask.address, ask.name); if (st) st.busy = false; this.onEnd?.(ask, "Dismissed"); cx.notify(); });
+    if (st?.busy) return;
+    if (st) { st.busy = true; st.err = ""; }
+    cx.spawn(async (cx) => {
+      try { await secrets.dismiss(ask.address, ask.name); this.onEnd?.(ask, "Dismissed"); }
+      catch { if (st) st.err = "Couldn't close that request. Try again."; }
+      if (st) st.busy = false;
+      cx.notify();
+    });
   }
 
   level(ask, st) {
