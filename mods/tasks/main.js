@@ -24,7 +24,7 @@ import { taskDot, ownProgress } from "./dot.js";
 import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, scopeLists, scopeLabel, autoPrefix, place,
   queueReason, reportOf as report, secondLine, leftOf, order, matches, day, ago, capital, short } from "./core/tasks.js";
 import { providerOf } from "./core/providers.js";
-import { READ_LISTS, taskLists } from "./core/tasklists.js";
+import { ListsStore } from "./core/tasklists.js";
 import { button, pillToggle, TEXT, H, RADIUS, red, amber } from "./ui.js";
 
 const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
@@ -87,9 +87,7 @@ export { GROUP_BY };
 export default class Tasks extends View {
   init(_props, cx) {
     this.lists = [];       // [{ folder, name, kind, slug, prefix, machine, tasks }]: every machine's
-    this.byMachine = new Map(); // "" (this computer) or a machine's name -> its lists, as read
-    this.raw = new Map();       // the same -> what was read last, to skip unchanged reads
-    this.reads = new Map();     // machines being read now -> whether to read again after (a change came meanwhile)
+    this.store = new ListsStore(exec); // "" (this computer) or a machine's name -> its lists, as read
     this.ready = false;         // this computer's lists were read once
     this.error = null;          // why this computer's lists couldn't be read
     // Folded headings and groups showing all their Done rows, by group key: remembered.
@@ -186,30 +184,13 @@ export default class Tasks extends View {
   // no longer in machines() takes its lists with it.
   loadRemote(cx) {
     const ms = machines().map((m) => m.name).filter(Boolean);
-    for (const m of [...this.byMachine.keys()]) if (m && !ms.includes(m)) { this.byMachine.delete(m); this.raw.delete(m); this.merge(); cx.notify(); }
+    for (const m of [...this.store.byMachine.keys()]) if (m && !ms.includes(m)) { this.store.drop(m); this.merge(); cx.notify(); }
     for (const m of machines()) if (m.name && m.layout !== "unavailable") cx.spawn(async (cx) => this.load(cx, m.name));
   }
 
   // One machine's lists (null: this computer's).
   async load(cx, machine = null) {
-    const k = machine ?? "";
-    if (this.reads.has(k)) { this.reads.set(k, true); return; }
-    this.reads.set(k, false);
-    let text;
-    try { text = (await exec("sh", ["-c", READ_LISTS], { on: machine ?? undefined })).stdout; }
-    catch (e) {
-      // Another machine out of reach keeps its last lists, quietly.
-      if (!machine) { this.error = `Couldn't read the task lists: ${e?.message ?? e}`; this.ready = true; cx.notify(); }
-      return;
-    } finally {
-      const again = this.reads.get(k);
-      this.reads.delete(k);
-      if (again) cx.spawn(async (cx) => this.load(cx, machine));
-    }
-    if (!machine) { this.ready = true; this.error = null; }
-    if (this.raw.get(k) === text) { cx.notify(); return; }
-    this.raw.set(k, text);
-    this.byMachine.set(k, taskLists(text).map((d) => {
+    const build = (d) => {
       const prefix = d.prefix || autoPrefix(d.folder);
       const tasks = Array.isArray(d.tasks) ? d.tasks : [];
       const _active = [];
@@ -233,7 +214,17 @@ export default class Tasks extends View {
       const _todoSeq = _todo.sort(order("todo")).map((x) => x.task);
       const _todoIndex = new Map(_todoSeq.map((task, i) => [task, i]));
       return { ...d, machine, prefix, tasks, _active, _archived, _archivedById, _byId, _todoSeq, _todoIndex, _maxIdLen };
-    }));
+    };
+    const r = await this.store.load(machine, build);
+    if (r.again) cx.spawn(async (cx) => this.load(cx, machine));
+    if (r.busy) return;
+    if (r.error !== null) {
+      // Another machine out of reach keeps its last lists, quietly.
+      if (!machine) { this.error = `Couldn't read the task lists: ${r.error}`; this.ready = true; cx.notify(); }
+      return;
+    }
+    if (!machine) { this.ready = true; this.error = null; }
+    if (!r.changed) { cx.notify(); return; }
     this.merge();
     cx.notify();
   }
@@ -241,7 +232,7 @@ export default class Tasks extends View {
   // Every machine's lists as one: this computer's first, then the machines' in the sidebar's order.
   merge() {
     const order = [null, ...machines().map((m) => m.name).filter(Boolean)];
-    this.lists = [...this.byMachine.entries()].sort(([a], [b]) => order.indexOf(a || null) - order.indexOf(b || null)).flatMap(([, ls]) => ls);
+    this.lists = [...this.store.byMachine.entries()].sort(([a], [b]) => order.indexOf(a || null) - order.indexOf(b || null)).flatMap(([, ls]) => ls);
   }
 
   // Current render's frame cache, guarded against staleness if QuickJS interrupts a render

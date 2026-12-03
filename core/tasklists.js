@@ -27,3 +27,40 @@ export function taskLists(stdout) {
   }
   return out;
 }
+
+// One machine's lists at a time, read through exec (herdr's exec(program, args, { on })) and kept
+// per machine ("" is this computer). Holds no view code: the panel passes how to build a list.
+export class ListsStore {
+  constructor(exec) {
+    this.exec = exec;
+    this.byMachine = new Map(); // "" or a machine's name -> its lists, as built
+    this.raw = new Map();       // the same -> what was read last, to skip unchanged reads
+    this.reads = new Map();     // machines being read now -> whether to read again after
+  }
+
+  // Forget a machine and its lists.
+  drop(machine) {
+    this.byMachine.delete(machine);
+    this.raw.delete(machine);
+  }
+
+  // Reads one machine (null: this computer). Resolves { again, error, changed }: again when a
+  // request came during the read, error when the read failed, changed when the lists did.
+  async load(machine, build) {
+    const k = machine ?? "";
+    if (this.reads.has(k)) { this.reads.set(k, true); return { busy: true }; }
+    this.reads.set(k, false);
+    let text, error = null, again = false;
+    try { text = (await this.exec("sh", ["-c", READ_LISTS], { on: machine ?? undefined })).stdout; }
+    catch (e) { error = e?.message ?? String(e); }
+    finally {
+      again = this.reads.get(k);
+      this.reads.delete(k);
+    }
+    if (error !== null) return { again, error, changed: false };
+    if (this.raw.get(k) === text) return { again, error: null, changed: false };
+    this.raw.set(k, text);
+    this.byMachine.set(k, taskLists(text).map(build));
+    return { again, error: null, changed: true };
+  }
+}
