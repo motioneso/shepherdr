@@ -107,7 +107,7 @@ export function dragPanel(sb: Sidebars, w: number, width: number, places: boolea
 /** The panel shown or hidden. Shown on a window narrower than FOCUS_BELOW, focus comes on with it; hidden, focus that
  *  came that way goes, and a widened panel opens at its own width next time. */
 export function showPanel(sb: Sidebars, open: boolean, width: number): Sidebars {
-  if (open) return sb.panelOpen ? sb : !sb.focus && width < FOCUS_BELOW ? { ...sb, panelOpen: true, focus: true, focusAuto: true } : { ...sb, panelOpen: true }
+  if (open) return sb.panelOpen ? sb : { ...sb, panelOpen: true }
   return { ...sb, panelOpen: false, wide: false, ...(sb.focusAuto ? { focus: false, focusAuto: false } : {}) }
 }
 

@@ -1413,18 +1413,13 @@ function panelTerm(ui: UI, snap: Snapshot) {
 /** an open task in focus: it has the whole window, its coordinator chat and places hidden (desktop and tablet) */
 export function focusHere(ui: UI, snap: Snapshot | null) {
   if (ui.device === 'phone' || !snap || !taskOf(snap, ui.task) || (ui.settings && ui.device === 'desktop')) return false
-  const panel = panelHere(ui, snap)
-  return focused(ui.sidebars, panel) || compactPanel(ui, snap)
-}
-
-/** A tool left open while resizing must still leave its task chat readable. */
-function compactPanel(ui: UI, snap: Snapshot) {
-  return panelHere(ui, snap) && ui.sidebars.panelOpen && innerWidth < CHAT_READ + RIGHT.min + PANEL.min
+  // the side panel sits under the tasks, so it takes no width from the chat
+  return focused(ui.sidebars, false)
 }
 
 /** Places can dock independently of the device label, using the actual requested column widths. */
 export function placesDocked(ui: UI, snap: Snapshot | null, width = innerWidth) {
-  return ui.device === 'desktop' && canDock(ui.sidebars, width, !!snap && panelHere(ui, snap))
+  return ui.device === 'desktop' && canDock(ui.sidebars, width)
 }
 
 /** Focus and the user's toggle hide docked places; insufficient room makes them a drawer instead. */
@@ -1451,9 +1446,7 @@ export function togglePanel() {
 /** focus on an open task, or back out of it: its coordinator chat shows again (desktop and tablet) */
 export function toggleFocus() {
   setUI((ui) => {
-    // Showing the coordinator on a narrow window needs the tool's room. Closing it also ends automatic focus.
-    if (state.snap && compactPanel(ui, state.snap)) return { sidebars: showPanel({ ...ui.sidebars, focus: false, focusAuto: false, wide: false }, false, innerWidth) }
-    return { sidebars: focusTo(ui.sidebars, !!state.snap && panelHere(ui, state.snap)) }
+    return { sidebars: focusTo(ui.sidebars, false) }
   })
 }
 
@@ -1581,8 +1574,7 @@ function placeInPane(ui: UI, id: string): Partial<UI> {
 
 /** how many panes the middle has room for, beside places, the lists and an open task's panel */
 export function roomFor(ui: UI, snap: Snapshot, width = innerWidth) {
-  const panel = panelHere(ui, snap)
-  const w = fitSidebars({ ...ui.sidebars, open: placesDrawn(ui, snap, width) }, width, true, panel)
+  const w = fitSidebars({ ...ui.sidebars, open: placesDrawn(ui, snap, width) }, width, true, false)
   return Math.max(1, Math.min(MAX_PANES, Math.floor((width - w.left - w.right - w.panel) / PANE_MIN)))
 }
 

@@ -96,15 +96,15 @@ export function ChatColumn({ children }: { children: ReactNode }) {
   )
 }
 
-/** An open task's side panel, right of its chat; hidden, it is out of reach of Tab and screen readers too */
+/** An open task's side panel, under the tasks in the right column; hidden, it is not drawn */
 export function PanelColumn({ children }: { children: ReactNode }) {
   const open = useUI((u) => u.sidebars.panelOpen)
+  const wide = useUI((u) => u.sidebars.wide)
+  if (!open) return null
   return (
-    <div className="min-w-0 overflow-hidden" inert={!open}>
-      <aside id="task-panel" aria-label="Task panel" className="flex h-full w-(--panel-open) flex-col border-l border-line bg-bg">
-        {children}
-      </aside>
-    </div>
+    <aside id="task-panel" aria-label="Task panel" className={clsx('flex min-h-0 shrink-0 flex-col overflow-hidden border-t border-l border-line bg-bg', wide ? 'h-[80%]' : 'h-[45%]')}>
+      {children}
+    </aside>
   )
 }
 
@@ -208,7 +208,7 @@ function Resizer({ side, places, panel, frame, now }: { side: 'left' | 'right' |
       onKeyDown={key}
       className={clsx(
         'group absolute inset-y-0 z-4 flex w-2 cursor-col-resize touch-none justify-center focus-visible:outline-none',
-        side === 'left' ? 'left-(--left) -translate-x-1/2' : side === 'right' ? 'right-[calc(var(--right)+var(--panel))] translate-x-1/2' : 'right-(--panel) translate-x-1/2',
+        side === 'left' ? 'left-(--left) -translate-x-1/2' : side === 'right' ? 'top-11 right-[calc(var(--right)+var(--panel))] translate-x-1/2 coarse:top-13' : 'right-(--panel) translate-x-1/2',
       )}
     >
       <span className="w-0.5 bg-fg3 not-group-hover:not-group-focus-visible:not-group-data-dragging:opacity-0" />

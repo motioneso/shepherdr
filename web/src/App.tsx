@@ -576,7 +576,7 @@ function Scroll({ chat, children }: { chat: boolean; children: ReactNode }) {
 }
 
 /** The middle: the place's chat, or with the lists pinned the open task's */
-function Middle({ snap }: { snap: Snapshot }) {
+function Middle({ snap, bar = true }: { snap: Snapshot; bar?: boolean }) {
   const place = placeOf(snap, useUI((u) => u.place))
   const task = useStore((s) => (taskInMiddle(s.ui, s.snap) ? taskOf(snap, s.ui.task) : null))
   const panes = useUI(panesHere)
@@ -585,7 +585,7 @@ function Middle({ snap }: { snap: Snapshot }) {
     <ChatColumn>
       {/* 3.0's tab bar over it: the shown space's tabs, its + and the side panels' buttons */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {TabBar ? <TabBar place={place} /> : null}
+        {TabBar && bar ? <TabBar place={place} /> : null}
         {panes.length ? <Split snap={snap} panes={panes} /> : task ? <TaskPage key={task.id} task={task} middle /> : <PlaceColumn place={place} />}
       </div>
     </ChatColumn>
@@ -785,6 +785,8 @@ function WideLayout({ snap }: { snap: Snapshot }) {
   // the open task whose side panel has a column here
   const panel = useUI((u) => (panelHere(u, snap) ? u.task : null))
   const shut = useUI((u) => !!u.sideShut)
+  const place = useUI((u) => u.place)
+  const TabBar = registry.views.tabBar
   // a task opened (a toast, Jump, a card) shows the panel it opens in again, as the window's
   const opened = useUI((u) => u.task)
   useEffect(() => {
@@ -803,16 +805,28 @@ function WideLayout({ snap }: { snap: Snapshot }) {
     // the tab bar's open panel button pressed again hides the right-hand column (and an open task's panel with it)
     const task = panel && !shut ? taskOf(snap, panel) : null
     return (
-      <Frame places tasks={!shut} panel={!!task}>
+      <Frame places tasks={!shut}>
         <Sidebar />
-        <Middle snap={snap} />
-        {shut ? null : <TaskColumn snap={snap} />}
+        {/* the tab bar runs over the chat and the right column, its panel buttons at the window's edge */}
+        <div className={clsx('flex min-h-0 min-w-0 flex-col', !shut && 'col-span-2')}>
+          {TabBar ? <TabBar place={placeOf(snap, place)} /> : null}
+          <div className={clsx('grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]', shut ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_var(--right)]')}>
+            <Middle snap={snap} bar={false} />
+            {shut ? null : (
+              <div className="flex min-h-0 min-w-0 flex-col">
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <TaskColumn snap={snap} />
+                </div>
+                {task ? (
+                  <PanelColumn>
+                    <TaskPanel task={task} />
+                  </PanelColumn>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </div>
         {!docked ? <Drawer /> : null}
-        {task ? (
-          <PanelColumn>
-            <TaskPanel task={task} />
-          </PanelColumn>
-        ) : null}
       </Frame>
     )
   }
