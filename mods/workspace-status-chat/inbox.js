@@ -35,6 +35,7 @@
 // Edit lib/inbox.js, never a mod's copy, then run bin/sync-shared.
 
 import { LINE_MAX, REASONS, fit, reqReason, reportReason, needKind } from "./core/needs.js";
+import { QUESTION } from "./core/asks.js";
 import { notifies, spaceOfTerminal } from "./notify.js";
 import { toast, toastWho as whoOf } from "./ui.js";
 import { exec, appHome, home, focused, shared, setShared, watchFolder, readTextFile, writeTextFile, playSound, settings, run, layout } from "herdr";
@@ -115,7 +116,7 @@ async function flags() {
 // The waiting requests (<terminal>.<time>.<hook pid>.json): one whose hook is gone is dropped.
 async function readAsks() {
   // Each line: the file, then " q" when it is a question.
-  const r = await exec("sh", ["-c", 'cd "$1/req" 2>/dev/null || exit 0; for f in *.json; do [ -f "$f" ] || continue; p=${f%.json}; p=${p##*.}; if kill -0 "$p" 2>/dev/null; then if grep -q "\"tool_name\" *: *\"AskUserQuestion\"" "$f"; then echo "$f q"; else echo "$f"; fi; else rm -f "$f"; fi; done; true', "x", ASKS()]);
+  const r = await exec("sh", ["-c", 'cd "$1/req" 2>/dev/null || exit 0; for f in *.json; do [ -f "$f" ] || continue; p=${f%.json}; p=${p##*.}; if kill -0 "$p" 2>/dev/null; then if grep -q -- "$2" "$f"; then echo "$f q"; else echo "$f"; fi; else rm -f "$f"; fi; done; true', "x", ASKS(), QUESTION]);
   const lines = r.stdout.split("\n").map((l) => l.split(" ")).filter(([f]) => f.endsWith(".json")).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const asks = lines.map(([f, q]) => ({ id: f.slice(0, -5), terminal: f.split(".")[0], question: q === "q" }));
   // A permission or plan that came on screen as a terminal goes back to it; a question stays.

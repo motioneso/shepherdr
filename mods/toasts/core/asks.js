@@ -103,3 +103,6 @@ export function howAnswered(ask, text, where) {
 // An answer that came too late: the request stopped waiting meanwhile (answered in the terminal, timed out), so
 // nothing was sent.
 export const GONE = "That question was already answered or closed, so nothing was sent.";
+
+// A hook request that is a question, as grep finds it in the request's file (ask-hook.sh checks the same).
+export const QUESTION = '"tool_name" *: *"AskUserQuestion"';

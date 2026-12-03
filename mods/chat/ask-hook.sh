@@ -41,10 +41,13 @@ trap 'ended "$(how declined)"' TERM INT HUP
 mkdir -p "$d/req" "$d/ans" "$d/end" 2>/dev/null || exit 0
 find "$d/end" -type f -mmin +1440 -delete 2>/dev/null
 cat > "$req.tmp" 2>/dev/null || done_
+watch=0
+command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 q=0
 grep -q '"tool_name" *: *"AskUserQuestion"' "$req.tmp" 2>/dev/null && q=1
-# A question waits whether or not a chat shows; anything else only while one does.
-held() { [ "$q" = 1 ] || fresh; }
+# A question waits whether or not a chat shows, when this hook can see it answered in the
+# terminal (hc and jq); anything else only while a chat shows.
+held() { { [ "$q" = 1 ] && [ "$watch" = 1 ]; } || fresh; }
 held || done_
 mv "$req.tmp" "$req" 2>/dev/null || done_
 
@@ -63,8 +66,6 @@ how() {
     *) echo "Answered in the terminal" ;;
   esac
 }
-watch=0
-command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 armed=0
 
 # Up to 30 minutes (the hook's timeout in settings.json is the same).
