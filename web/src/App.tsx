@@ -318,7 +318,7 @@ function PlaceColumn({ place, pane }: { place: Place; pane?: number }) {
   const tabChat = useUI((u) => (tab && u.tabView?.[tab.term] === 'chat' ? tab.term : null))
   return (
     <section data-drawer-from className="@container/place flex min-h-0 min-w-0 flex-1 flex-col">
-      <Head conversation className="group/head">
+      <Head conversation wide className="group/head">
         <MenuButton />
         {pane ? null : <PlacesToggle when="closed" />}
         <div className="flex min-w-0 shrink items-center gap-2.5">

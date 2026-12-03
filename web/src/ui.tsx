@@ -1060,11 +1060,12 @@ export function Small({ children, className, ...p }: HTMLAttributes<HTMLDivEleme
   )
 }
 
-/** Column header: 52px with a hairline under it; its icon buttons are round, like its ⋯ */
-export function Head({ children, className, conversation }: { children: ReactNode; className?: string; conversation?: boolean }) {
+/** Column header: 52px with a hairline under it; its icon buttons are round, like its ⋯. `conversation` holds the row to the
+ *  chat's reading width; `wide` lets it span the whole column. */
+export function Head({ children, className, conversation, wide }: { children: ReactNode; className?: string; conversation?: boolean; wide?: boolean }) {
   return (
     <div data-chrome className={clsx('relative flex min-h-[52px] shrink-0 items-center gap-2.5 border-b border-line pr-3 pl-4 [&_.hit]:rounded-full', conversation && 'px-0!', className)}>
-      {conversation ? <div data-conversation-head className="mx-auto flex min-h-[51px] w-full max-w-read min-w-0 items-center gap-2.5 pr-3 pl-5 [&_.hit]:rounded-full">{children}</div> : children}
+      {conversation ? <div data-conversation-head className={clsx('mx-auto flex min-h-[51px] w-full min-w-0 items-center gap-2.5 pr-3 [&_.hit]:rounded-full', wide ? 'pl-4' : 'max-w-read pl-5')}>{children}</div> : children}
     </div>
   )
 }
