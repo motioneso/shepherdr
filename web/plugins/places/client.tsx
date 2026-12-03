@@ -319,7 +319,8 @@ function usePlaceRow({ p, snap, where }: { p: Place; snap: Snapshot; where?: str
   // (core/spaces.js gitTail, as the window's)
   const pilot = false
   const label = [where, sharedNames(snap).has(p.id) && p.where ? (SPc.tilde as (x: string) => string)(p.where) : null].filter(Boolean).join(' · ') || null
-  const tail = p.git ? (SPc.gitTail as (g: object, o: object) => { where: string; ahead: number; behind: number })({ name: p.gitName, branch: p.branch, ahead: p.ahead, behind: p.behind }, { name: p.name, tree: !!treeMark.get(p.id), tag: label }) : { where: label ?? '', ahead: 0, behind: 0 }
+  const showTail = snap.look?.tail !== false
+  const tail = !showTail ? { where: '', ahead: 0, behind: 0 } : p.git ? (SPc.gitTail as (g: object, o: object) => { where: string; ahead: number; behind: number })({ name: p.gitName, branch: p.branch, ahead: p.ahead, behind: p.behind }, { name: p.name, tree: !!treeMark.get(p.id), tag: label }) : { where: label ?? '', ahead: 0, behind: 0 }
   return {
     sel,
     // what the row says aloud, its count and offline too

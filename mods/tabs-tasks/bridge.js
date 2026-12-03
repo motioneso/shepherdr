@@ -10,7 +10,7 @@ import { shared, setShared, home, readTextFile } from "herdr";
 import { withOwnIcons } from "./bridge-merge.js";
 
 // the person's pins, sidebar and Notify; the Window page's switches and the add-ons switched off (Settings › Window)
-export const KEYS = ["tasks.pinned", "spaces-chat", "notify", "addons.off", "tabbar.tabs", "sidebar.worktrees", "sidebar.unread", "counts.red",
+export const KEYS = ["tasks.pinned", "spaces-chat", "notify", "addons.off", "tabbar.tabs", "sidebar.worktrees", "sidebar.unread", "sidebar.tail", "counts.red",
   "counts.green", "tasks.filters", "tasks.place", "chat.helpers", "coordinator.auto"];
 const STATE = "http://127.0.0.1:7788/api/state";
 // the same value whatever order its keys are in (herdr-core keeps a document's keys sorted, a mod writes its own order;

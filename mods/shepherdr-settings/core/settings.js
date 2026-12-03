@@ -211,6 +211,8 @@ export const SWITCHES = [
     key: "sidebar.worktrees" },
   { id: "unread", title: "Bold unread spaces", about: "A space whose Coordinator has something new shows bold and bright.",
     key: "sidebar.unread" },
+  { id: "tail", title: "Show folder and branch next to spaces",
+    about: "The grey folder or branch, and its ahead and behind counts, after each space's name.", key: "sidebar.tail" },
   { id: "counts", title: "Red counts", about: "What needs you, counted in red on spaces, tabs and Tasks.", key: "counts.red" },
   { id: "greens", title: "Green counts", about: "Tasks in Ready, counted in green on spaces, tabs and Tasks.", key: "counts.green" },
   { id: "filters", title: "Status filters in Tasks", about: "The row of status chips under the Tasks search.",

@@ -59,3 +59,11 @@ test("Backup's warning, an add-on's line and Web's state, in the window's words"
   expect(S.onlyFor("web", "This computer")).toBe("Only for web on This computer");
   expect(S.spacesOwn(1)).toBe("1 space uses its own");
 });
+
+test("the folder and branch switch is in the Window list, and the bridge carries its key", () => {
+  const tail = S.SWITCHES.find((s) => s.id === "tail");
+  expect(tail?.key).toBe("sidebar.tail");
+  expect(tail?.title).toBe("Show folder and branch next to spaces");
+  expect(read("lib/bridge.js")).toContain('"sidebar.tail"');
+  expect(read("service/compat.ts")).toContain('tail: "sidebar.tail"');
+});

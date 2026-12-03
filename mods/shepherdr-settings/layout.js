@@ -6,6 +6,7 @@
 // - Worktrees: shared "sidebar.worktrees" (mods/spaces-chat).
 // - Red counts / Green counts: shared "counts.red" / "counts.green" (mods/spaces-chat, mods/tabs-tasks).
 // - Bold unread spaces: shared "sidebar.unread" (mods/spaces-chat).
+// - Folder and branch next to spaces: shared "sidebar.tail" (mods/spaces-chat).
 // - Status filters, Show space on task rows: shared "tasks.filters", "tasks.place" (mods/tasks).
 // - Show subagents above the chat box: shared "chat.helpers" (mods/chat).
 // - Coordinator: shared "coordinator.auto" (coordinator.js watchNewSpaces, mods/newspace).

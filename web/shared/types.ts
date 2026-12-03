@@ -1188,7 +1188,7 @@ export interface Snapshot {
   settings: SettingSection[]
   /** Settings › Window's look switches, as the window follows them: the space's tabs, worktree spaces in the sidebar,
    *  bold unread spaces, red and green counts, the Tasks status filters, the space on task rows, subagents above the box */
-  look?: { tabs: boolean; worktrees: boolean; unread: boolean; red: boolean; green: boolean; filters: boolean; place: boolean; helpers: boolean }
+  look?: { tabs: boolean; worktrees: boolean; unread: boolean; tail: boolean; red: boolean; green: boolean; filters: boolean; place: boolean; helpers: boolean }
   /** Shepherdr 3: Herdr's side panels the tab bar offers beside Tasks (shared "workspace.panels": "files", "changes") */
   panels?: string[]
   /** the web app's plugins left out (their add-on is off in Settings › Window): a page started with others reloads */

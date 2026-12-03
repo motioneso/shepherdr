@@ -735,7 +735,7 @@ export default class Spaces extends View {
           .when(!tree, el => el.child(div().w(18).flex_none().text_center().text_size(icon ? 14 : 15).text_color(fresh ? t.foreground : w.active && !quiet ? t.muted : t.dim)
             .when(quiet && Boolean(icon), (el) => el.opacity(0.5)).child(icon ?? "#")))
           .child(nameText(name, fresh, quiet ? t.dim : w.active ? t.foreground : t.muted, t))
-          .child(g ? this.gitTail(g, tree, name, t, label) : h_flex().flex_1().min_w(0).justify_end().text_size(TEXT.label).text_color(t.dim)
+          .child(shared("sidebar.tail") === false ? h_flex().flex_1().min_w(0) : g ? this.gitTail(g, tree, name, t, label) : h_flex().flex_1().min_w(0).justify_end().text_size(TEXT.label).text_color(t.dim)
             .when(Boolean(label), (el) => el.child(div().min_w(0).truncate().child(label))))
           .when(quiet, (el) => el.child(svg("mods/spaces-chat/bell-off.svg").size(13).flex_none().text_color(t.dim)))
           // What needs the person in this space (the Inbox's items in its tabs), red, and its
