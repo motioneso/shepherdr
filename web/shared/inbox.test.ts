@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { addressOf, chatDestination, badgeCount, doneArgs, doneCards, fallbackTarget, linkify, openCards, replyLine, type InboxCard } from './inbox.ts'
+import { addressOf, chatDestination, badgeCount, doneArgs, doneCards, fallbackTarget, freshCards, linkify, openCount, openCards, replyLine, type InboxCard } from './inbox.ts'
 
 const card = (over: Partial<InboxCard> = {}): InboxCard => ({
   id: 'c-1',
@@ -101,5 +101,27 @@ describe('chatDestination', () => {
   })
   test('nowhere when nothing matches', () => {
     expect(chatDestination({ task: 'X-1', space: '', machine: null }, [], places)).toBeNull()
+  })
+})
+
+describe('new cards and the open count', () => {
+  const at = 100_000
+  test('freshCards returns only open cards the earlier list did not have, oldest first', () => {
+    const was = [card({ id: 'a', created: at - 5000 })]
+    const now = [card({ id: 'a', created: at - 5000 }), card({ id: 'c', created: at - 1000 }), card({ id: 'b', created: at - 3000 }), card({ id: 'd', state: 'done', created: at - 500 })]
+    expect(freshCards(was, now, at).map((c) => c.id)).toEqual(['b', 'c'])
+  })
+  test('a card from another machine with the same id is a different card', () => {
+    const was = [card({ id: 'a', created: at - 1000 })]
+    expect(freshCards(was, [...was, card({ id: 'a', machine: 'vm', created: at - 1000 })], at)).toHaveLength(1)
+  })
+  test('an old card that only now loaded (a late machine) is not announced', () => {
+    expect(freshCards([], [card({ id: 'x', created: at - 10 * 60_000 })], at)).toHaveLength(0)
+  })
+  test('openCount counts open cards once, drops when one is answered, and is zero when none are open', () => {
+    const a = card({ id: 'a' }), b = card({ id: 'b' })
+    expect(openCount([a, b, { ...a }])).toBe(2)
+    expect(openCount([a, { ...b, state: 'done' }])).toBe(1)
+    expect(openCount([{ ...a, state: 'done' }])).toBe(0)
   })
 })

@@ -1479,6 +1479,12 @@ export function goPlace(id: string) {
   setUI((ui) => ({ ...placeInPane(ui, id), place: id, task: null, inboxCard: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
 }
 
+/** an Inbox card opens in the Inbox, on a phone and beside the chat alike */
+export function openInboxCard(id: string) {
+  const { ui } = state
+  setUI(ui.device === 'phone' ? { tab: 'inbox', inboxCard: id, task: null, pick: null, plus: null, menu: false } : { side: 'inbox', inboxCard: id })
+}
+
 /** a task opens straight into its agent's chat */
 export function openTask(id: string) {
   const snap = state.snap

@@ -39,7 +39,21 @@ export const openCards = (cards: InboxCard[]): InboxCard[] =>
 export const doneCards = (cards: InboxCard[], limit = 30): InboxCard[] =>
   cards.filter((c) => c.state === 'done').sort((a, b) => (b.answered_at ?? 0) - (a.answered_at ?? 0)).slice(0, limit)
 
-export const badgeCount = (cards: InboxCard[]): number => cards.filter((c) => c.state === 'open').length
+/** a card's identity across machines (the desktop counts open cards by id, so one card seen twice counts once) */
+export const cardKey = (c: Pick<InboxCard, 'id' | 'machine'>): string => `${c.machine ?? ''}:${c.id}`
+
+/** open cards in `now` that `was` did not have, posted within `maxAge` ms. A machine whose cards load late would
+ *  otherwise look like a burst of new ones. */
+export function freshCards(was: InboxCard[], now: InboxCard[], at = Date.now(), maxAge = 2 * 60_000): InboxCard[] {
+  const had = new Set(was.map(cardKey))
+  return openCards(now)
+    .filter((c) => !had.has(cardKey(c)) && (!c.created || at - c.created <= maxAge))
+    .reverse()
+}
+
+/** open cards, each counted once */
+export const openCount = (cards: InboxCard[]): number => new Set(openCards(cards).map(cardKey)).size
+export const badgeCount = openCount
 
 export const replyLine = (card: Pick<InboxCard, 'task' | 'title'>, text: string): string =>
   `Re: ${card.task || card.title} - ${text}`

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { definePlugin, openLink, setPushEndpoint, useSnap, useStore, visibleChats } from '@client/kernel.ts'
 import { keptTags, waiting } from '@shared/alerts.ts'
+import { openCount } from '@shared/inbox.ts'
 import { Toasts } from './toasts.tsx'
 
 /** Ask this device for push alerts (the app must be installed to the home screen on an iPhone). */
@@ -19,10 +20,57 @@ export async function subscribePush(): Promise<string> {
 
 const TITLE = 'Bellwethr'
 
+let plainIcon: string | null = null
+let dottedIcon: string | null = null
+
+/** the tab's icon with a red dot while something waits on the person, the plain icon when nothing does */
+export function markIcon(on: boolean) {
+  const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (!link) return
+  plainIcon ??= link.href
+  const plain = plainIcon
+  if (!on) {
+    if (link.href !== plain) {
+      link.type = 'image/svg+xml'
+      link.href = plain
+    }
+    return
+  }
+  if (dottedIcon) {
+    link.type = 'image/png'
+    link.href = dottedIcon
+    return
+  }
+  try {
+    const img = new Image()
+    img.onload = () => {
+      const c = document.createElement('canvas')
+      c.width = c.height = 64
+      const g = c.getContext('2d')
+      if (!g) return
+      g.drawImage(img, 0, 0, 64, 64)
+      g.fillStyle = '#ef4444'
+      g.beginPath()
+      g.arc(48, 16, 14, 0, Math.PI * 2)
+      g.fill()
+      dottedIcon = c.toDataURL('image/png')
+      // the count may have dropped to zero while the icon loaded
+      if (document.title.startsWith('(')) {
+        link.type = 'image/png'
+        link.href = dottedIcon
+      }
+    }
+    img.src = plain
+  } catch {
+    // no canvas here: the title count and the app badge still show
+  }
+}
+
 /** the app icon's count (Badging API: iPhone, Mac, Windows, ChromeOS) and, where there is no icon to mark (Linux), the
  *  window's title: "(3) Shepherdr" */
 export function showCount(n: number) {
   document.title = n > 0 ? `(${n}) ${TITLE}` : TITLE
+  markIcon(n > 0)
   const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
   ;(n > 0 ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => undefined)
 }
@@ -43,7 +91,8 @@ function Keeper() {
     document.addEventListener('visibilitychange', on)
     return () => document.removeEventListener('visibilitychange', on)
   }, [])
-  const count = snap ? waiting(snap).count : 0
+  // what waits on the person: agents that need them plus open Inbox cards (each counted once, as the window counts them)
+  const count = snap ? waiting(snap).count + openCount(snap.inbox?.cards ?? []) : 0
   const keep = snap && visible ? keptTags(snap, visibleChats(ui, snap)).join('\n') : null
   // in the background too (the Linux title, the Dock), and again on coming back on screen: an alert meanwhile set the
   // icon's count from the service worker

@@ -12,15 +12,17 @@
 import clsx from 'clsx'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { follow } from '@client/gestures.ts'
-import { goChat, openNeeds, openTask, useSnap, useStore, visibleChats } from '@client/kernel.ts'
+import { goChat, openInboxCard, openNeeds, openTask, useSnap, useStore, visibleChats } from '@client/kernel.ts'
 import { XIcon } from '@client/ui.tsx'
 import { notifies, taskWho } from '@shared/alerts.ts'
+import { cardKey, freshCards, openCards } from '@shared/inbox.ts'
+import { announceCard, cardLine, tidyCards } from './cards.ts'
 import { taskChatId, type Snapshot } from '@shared/types.ts'
 import * as T from '@core/toasts.js'
 
 /** key: one event's, a later toast with it changes this one; who: whom it is about; need: someone needs you (task: a
  *  task's agent) */
-type Toast = { id: string; at: number; title: string; body?: string; level?: string; timeout?: number; go?: () => void; key?: string; who?: string; need?: boolean; task?: boolean }
+type Toast = { id: string; at: number; title: string; body?: string; level?: string; timeout?: number; go?: () => void; key?: string; who?: string; need?: boolean; task?: boolean; card?: boolean }
 
 let list: Toast[] = []
 const listeners = new Set<() => void>()
@@ -97,6 +99,17 @@ export function Toasts() {
     const waits = new Set(snap.needs.map((n) => `need:${n.chat}`))
     if (list.some((n) => n.need && !waits.has(n.key!))) set(list.filter((n) => !n.need || waits.has(n.key!)))
     for (const n of news(was, snap, looking)) toast(n)
+    // a new Inbox card: a toast, and a browser notification when the app is not on screen; both go when it is handled
+    const cards = snap.inbox?.cards ?? []
+    const open = new Set(openCards(cards).map((c) => `card:${cardKey(c)}`))
+    if (list.some((n) => n.card && !open.has(n.key!))) set(list.filter((n) => !n.card || open.has(n.key!)))
+    tidyCards(open)
+    for (const c of freshCards(was.inbox?.cards ?? [], cards)) {
+      if (document.hasFocus() && ui.inboxCard === c.id) continue
+      const go = () => openInboxCard(c.id)
+      toast({ key: `card:${cardKey(c)}`, card: true, title: T.toastTitle(c.task || 'Inbox', c.title), body: cardLine(c), level: 'alert', go })
+      announceCard(c, go)
+    }
     // ui only says what is on screen: a change of it alone is nothing new
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap])

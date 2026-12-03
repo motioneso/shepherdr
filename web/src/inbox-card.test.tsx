@@ -161,7 +161,7 @@ test('Enter sends the reply, Shift+Enter does not, an empty box sends nothing', 
   await flush()
   expect(sent.length).toBe(0)
   const set = Object.getOwnPropertyDescriptor(browser.HTMLTextAreaElement.prototype, 'value')!.set!
-  await act(async () => { set.call(box, 'port 5190'); box.dispatchEvent(new browser.Event('input', { bubbles: true })) })
+  await act(async () => { set.call(box, 'port 5190'); box.dispatchEvent(new browser.Event('input', { bubbles: true }) as unknown as Event) })
   await act(async () => { key(box, { key: 'Enter', shiftKey: true }) })
   await flush()
   expect(sent.length).toBe(0)
