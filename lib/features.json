@@ -349,7 +349,8 @@
       },
       "web": {
         "files": [
-          "plugins/tasks/client.tsx"
+          "plugins/tasks/client.tsx",
+          "plugins/tasks/notes.tsx"
         ]
       },
       "forms": {
@@ -410,7 +411,7 @@
         ]
       },
       "forms": {
-        "herdr": "Summary, changes, checks, proof, details; Accept merges",
+        "herdr": "Summary, changes, checks, proof, details; a comment for the Coordinator; Accept merges, Reject sends it back",
         "desktop": "Dialog; proof opens over it",
         "tablet": "Dialog",
         "phone": "Tall bottom sheet; proof opens over it"
@@ -518,7 +519,7 @@
         ]
       },
       "forms": {
-        "herdr": "Right-click a row: Pin/Unpin, group by, filters",
+        "herdr": "Right-click a row: Pin/Unpin, Move, Hold, group by, filters",
         "desktop": "Right-click or ⋯",
         "tablet": "Long-press",
         "phone": "Long-press: sheet"

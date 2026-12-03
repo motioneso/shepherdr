@@ -68,6 +68,7 @@ import {
   MoreIcon,
   NextIcon,
   PauseIcon,
+  PlanIcon,
   UpIcon,
   PinTaskIcon,
   RoundButton,
@@ -79,6 +80,7 @@ import {
 import { doneNewestFirst, machineName, type Automation, type Place, type Snapshot, type Task } from '@shared/types.ts'
 import { useFlip } from '@client/motion.ts'
 import { RowMenu, useRowMenu, type RowMenuState } from '@client/rowmenu.tsx'
+import { NotesView } from './notes.tsx'
 import * as MN from '@core/menus.js'
 import * as TK from '@core/tasks.js'
 import * as ND from '@core/needs.js'
@@ -987,6 +989,8 @@ export default definePlugin({
     reg.views.tasks = TaskList
     reg.views.tasksMenu = TasksMenu
     reg.views.taskActions = TaskActions
+    // the window's Description tab: its words (editable) and its notes
+    reg.taskPanel.push({ id: 'notes', order: 15, label: 'Description', Icon: PlanIcon, View: ({ task }) => <NotesView task={task} /> })
     // the window's Automations group is the list's own (last, before Archived): only the Archived row is a footer
     reg.tasksFooter.push(ArchivedLink)
   },
