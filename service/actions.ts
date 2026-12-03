@@ -624,7 +624,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const title = str(b.title ?? "", 300).trim(), prompt = str(b.prompt ?? "", 4000).trim();
       if (!title) throw new Error("Give the task a title.");
       const bare = String(b.place).includes("/") ? String(b.place).split("/").pop()! : String(b.place);
-      const out = await change(["add", ...(prompt ? [`--prompt=${prompt}`] : []), `--space=${bare}`], sp.folder, sp.machine, [title]);
+      const out = await change(["add", "--here", ...(prompt ? [`--prompt=${prompt}`] : []), `--space=${bare}`], sp.folder, sp.machine, [title]);
       return { ok: true, ref: out.ref ?? null };
     }
     case "task-resume": {

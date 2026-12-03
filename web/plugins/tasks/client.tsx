@@ -69,6 +69,7 @@ import {
   NextIcon,
   PauseIcon,
   PlanIcon,
+  PlusIcon,
   UpIcon,
   PinTaskIcon,
   RoundButton,
@@ -80,6 +81,7 @@ import {
 import { doneNewestFirst, machineName, type Automation, type Place, type Snapshot, type Task } from '@shared/types.ts'
 import { useFlip } from '@client/motion.ts'
 import { RowMenu, useRowMenu, type RowMenuState } from '@client/rowmenu.tsx'
+import { AddTaskDialog, openAddTask } from './add.tsx'
 import { NotesView } from './notes.tsx'
 import * as MN from '@core/menus.js'
 import * as TK from '@core/tasks.js'
@@ -936,7 +938,7 @@ const GROUP_WORDS: Record<GroupBy, string> = { status: 'Status', machine: 'Machi
 
 /** The Tasks header's ⋯: group a machine's tasks by status or space; more machines' also by machine, or by machine
  *  and then space (place, the place picked, is for plugins of old) */
-function TasksMenu(_: { place: Place }) {
+function TasksMenu({ place }: { place: Place }) {
   const snap = useSnap()!
   const view = useStore((s) => listView(s.ui, snap))
   const level = view.level
@@ -948,7 +950,11 @@ function TasksMenu(_: { place: Place }) {
   const choices = groupChoices(level).filter((c) => multiMachine(snap, view) || !c.startsWith('machine'))
   const B = phone ? RoundButton : IconButton
   return (
-    <div className="relative">
+    // Add task, then Group by: 8px apart
+    <div className="relative flex items-center gap-2">
+      <B label="Add task" className="rounded-full!" onClick={() => openAddTask(place.id)}>
+        <PlusIcon className={ic} />
+      </B>
       <B
         label="Group by"
         aria-haspopup="menu"
@@ -989,6 +995,7 @@ export default definePlugin({
     reg.views.tasks = TaskList
     reg.views.tasksMenu = TasksMenu
     reg.views.taskActions = TaskActions
+    reg.overlays.push(AddTaskDialog)
     // the window's Description tab: its words (editable) and its notes
     reg.taskPanel.push({ id: 'notes', order: 15, label: 'Description', Icon: PlanIcon, View: ({ task }) => <NotesView task={task} /> })
     // the window's Automations group is the list's own (last, before Archived): only the Archived row is a footer

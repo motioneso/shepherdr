@@ -79,7 +79,7 @@ test("show returns the description and the notes", async () => {
 
 test("add runs in the space's folder with its title and words", async () => {
   await act({} as any, { type: "task-add", place: "sp1", title: "Do it", prompt: "Because" }, compat);
-  expect(last()).toEqual(["add", "--prompt=Because", "--space=sp1", "--folder", "/work/app", "--json", "--", "Do it"]);
+  expect(last()).toEqual(["add", "--here", "--prompt=Because", "--space=sp1", "--folder", "/work/app", "--json", "--", "Do it"]);
   await expect(act({} as any, { type: "task-add", place: "sp1", title: " " }, compat)).rejects.toThrow("title");
   await expect(act({} as any, { type: "task-add", place: "zz", title: "x" }, compat)).rejects.toThrow("space");
 });
