@@ -81,8 +81,8 @@ export function TaskPanel({ task }: { task: Task }) {
             <PanelTab key={i.id} item={i} task={task} on={i.id === item.id} />
           ))}
         </div>
-        <IconButton label={ui.sidebars.wide ? 'Narrow the task panel' : 'Widen the task panel'} pressed={ui.sidebars.wide} aria-controls="task-panel" onClick={toggleWide}>
-          {ui.sidebars.wide ? <NarrowIcon className={ic} /> : <WidenIcon className={ic} />}
+        <IconButton label={ui.sidebars.wide ? 'Make the task panel shorter' : 'Make the task panel taller'} pressed={ui.sidebars.wide} aria-controls="task-panel" onClick={toggleWide}>
+          {ui.sidebars.wide ? <NarrowIcon className={clsx(ic, 'rotate-90')} /> : <WidenIcon className={clsx(ic, 'rotate-90')} />}
         </IconButton>
         <IconButton label="Hide task panel" onClick={togglePanel}>
           <XIcon className={ic} />

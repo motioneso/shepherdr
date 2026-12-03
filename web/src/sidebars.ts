@@ -43,7 +43,6 @@ export function canDock(sb: Sidebars, width: number, panel = false) {
   return width >= clamp(sb.left, LEFT) + CHAT_READ + rightOf(sb, width) + (panel && sb.panelOpen ? clamp(sb.panel, PANEL) : 0)
 }
 /** opening the panel on a window narrower than this turns focus on, until it closes again */
-export const FOCUS_BELOW = 1600
 
 const KEY = 'shepherdr.sidebars'
 export const BASE: Sidebars = { left: LEFT.base, right: RIGHT.base, open: true, panel: PANEL.base, panelOpen: false, item: 'diff', focus: false, focusAuto: false, wide: false }
@@ -91,21 +90,8 @@ export function dragRight(sb: Sidebars, w: number, width: number, places: boolea
   return { ...sb, right: clamp(w, RIGHT, width - f.left - f.panel - CHAT_READ) }
 }
 
-/** The side panel dragged to a width: narrower than PANEL_SNAP it closes, keeping the width it had to open again at.
- *  Dragged wide, tasks give way down to their minimum. */
-export const PANEL_SNAP = 200
-
-export function dragPanel(sb: Sidebars, w: number, width: number, places: boolean, task = false): Sidebars {
-  if (w < PANEL_SNAP) return showPanel(sb, false, width)
-  // dragged, a widened panel keeps the width it is let go at, still in focus
-  const at = { ...sb, panelOpen: true, wide: false, focus: sb.focus || (task && focused(sb, true)) }
-  if (task && at.focus) return { ...at, panel: clamp(w, PANEL, width - RIGHT.min) }
-  const f = fit(at, width, places, true)
-  return { ...at, panel: clamp(w, PANEL, width - f.left - RIGHT.min - CHAT_READ) }
-}
-
 /** The panel shown or hidden. It sits under the task list, so showing it never takes focus; hiding it drops the focus
- *  that came with an earlier narrow window, and a widened panel opens at its own width next time. */
+ *  that came with an earlier narrow window,, and a taller panel opens at its normal height next time. */
 export function showPanel(sb: Sidebars, open: boolean, width: number): Sidebars {
   if (open) return sb.panelOpen ? sb : { ...sb, panelOpen: true }
   return { ...sb, panelOpen: false, wide: false, ...(sb.focusAuto ? { focus: false, focusAuto: false } : {}) }

@@ -1,11 +1,11 @@
-// The wide screen's columns: places | chat | tasks, and with a task open on a desktop its side panel after them. The
-// sidebars resize by dragging their inner edge; places hides with its toggle or ⌘B, the panel with its toggle in the
-// task's header. Focus on an open task shuts places and the chat, the task's chat taking their room. The sums live in
+// The wide screen's columns: places | chat | tasks, and with a task open on a desktop its side panel under the tasks.
+// The sidebars resize by dragging their inner edge; places hides with its toggle or ⌘B, the panel with its toggle in
+// the task's header. Focus on an open task shuts places and the chat, the task's chat taking their room. The sums live in
 // sidebars.ts.
 import clsx from 'clsx'
 import { useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { focusHere, getState, placesDocked, placesDrawn, setUI, togglePlaces, useStore, useUI } from './kernel.ts'
-import { BASE, dragLeft, dragPanel, dragRight, fit, LEFT, PANEL, RIGHT, type Sidebars } from './sidebars.ts'
+import { BASE, dragLeft, dragRight, fit, LEFT, RIGHT, type Sidebars } from './sidebars.ts'
 import { ic, IconButton, SidebarIcon } from './ui.tsx'
 
 const onResize = (l: () => void) => {
@@ -68,7 +68,6 @@ export function Frame({ places, tasks, panel, children }: { places?: boolean; ta
       {places && sb.open ? <Resizer side="left" places panel={!!panel} frame={ref} now={w.left} /> : null}
       {/* in focus the task's chat takes the room the panel leaves */}
       {tasks && !focus ? <Resizer side="right" places={!!places} panel={!!panel} frame={ref} now={w.right} /> : null}
-      {panel && sidebars.panelOpen ? <Resizer side="panel" places={!!places} panel frame={ref} now={w.panel} /> : null}
     </div>
   )
 }
@@ -113,19 +112,15 @@ export function PanelColumn({ children }: { children: ReactNode }) {
  * when dragged narrow enough), double-click to reset, or focus it and use the arrow keys. While dragging, the widths
  * go straight onto the frame and reach the store once, on letting go: the chats don't redraw on every move.
  */
-function Resizer({ side, places, panel, frame, now }: { side: 'left' | 'right' | 'panel'; places: boolean; panel: boolean; frame: RefObject<HTMLDivElement | null>; now: number }) {
+function Resizer({ side, places, panel, frame, now }: { side: 'left' | 'right'; places: boolean; panel: boolean; frame: RefObject<HTMLDivElement | null>; now: number }) {
   const drag = useRef<{ x: number; from: number; next: Sidebars; raf: number } | null>(null)
   const sep = useRef<HTMLDivElement>(null)
-  const span = side === 'left' ? LEFT : side === 'right' ? RIGHT : PANEL
+  const span = side === 'left' ? LEFT : RIGHT
   const to = (px: number) => {
     const sb = getState().ui.sidebars
-    return side === 'left'
-      ? dragLeft(sb, px, innerWidth, panel)
-      : side === 'right'
-        ? dragRight(sb, px, innerWidth, places, panel)
-        : dragPanel(sb, px, innerWidth, places, focusHere({ ...getState().ui, sidebars: { ...sb, focus: true } }, getState().snap))
+    return side === 'left' ? dragLeft(sb, px, innerWidth, panel) : dragRight(sb, px, innerWidth, places, panel)
   }
-  const of = (sb: Sidebars) => (side === 'left' ? sb.left : side === 'right' ? sb.right : sb.panel)
+  const of = (sb: Sidebars) => (side === 'left' ? sb.left : sb.right)
   // the widest this window lets it go, the chat keeping its room
   const max = of(to(Infinity))
   const commit = (sb: Sidebars) => setUI({ sidebars: sb })
@@ -146,7 +141,7 @@ function Resizer({ side, places, panel, frame, now }: { side: 'left' | 'right' |
     // the next frame draws the latest width: one layout a frame, however fast the pointer
     if (!d.raf) d.raf = requestAnimationFrame(() => draw(d, el))
     // snapping shut slides like the toggle does; following the pointer doesn't
-    if (side === 'left' ? d.next.open : side === 'panel' ? d.next.panelOpen : true) el.dataset.resizing = ''
+    if (side === 'left' ? d.next.open : true) el.dataset.resizing = ''
     else delete el.dataset.resizing
   }
   /** every column at the dragged width, the chat beside them too, straight onto the frame's variables */
@@ -158,7 +153,6 @@ function Resizer({ side, places, panel, frame, now }: { side: 'left' | 'right' |
     const vars = widths(d.next, drawn, innerWidth, places, panel, focusHere(ui, snap))
     // closing, places and the panel keep the width they slide shut at
     if (side === 'left' && !d.next.open) delete (vars as Partial<typeof vars>)['--left-open']
-    if (side === 'panel' && !d.next.panelOpen) delete (vars as Partial<typeof vars>)['--panel-open']
     for (const [k, v] of Object.entries(vars)) el.style.setProperty(k, v)
     sep.current!.ariaValueNow = String(parseInt(vars[side === 'left' ? '--left' : side === 'right' ? '--right' : '--panel']))
   }
@@ -195,7 +189,7 @@ function Resizer({ side, places, panel, frame, now }: { side: 'left' | 'right' |
       role="separator"
       aria-orientation="vertical"
       aria-label={side === 'left' ? 'Resize spaces' : side === 'right' ? 'Resize tasks' : 'Resize the task panel'}
-      aria-controls={side === 'left' ? 'places' : side === 'panel' ? 'task-panel' : undefined}
+      aria-controls={side === 'left' ? 'places' : undefined}
       aria-valuemin={span.min}
       aria-valuemax={max}
       aria-valuenow={now}
