@@ -248,11 +248,12 @@
       "web": {
         "files": [
           "src/Settings.tsx",
-          "src/screens/Role.tsx"
+          "src/screens/Role.tsx",
+          "src/screens/Appearance.tsx"
         ]
       },
       "forms": {
-        "herdr": "Dialog: Agents, Tasks, Autopilot, Notify, Secrets, Machines, Window, Web",
+        "herdr": "Dialog: Agents, Tasks, Autopilot, Notify, Secrets, Machines, Window, Web (the web app adds Appearance: System, Light, Dark)",
         "desktop": "Page with a side list",
         "tablet": "Same",
         "phone": "Grouped list, pages slide in"
@@ -350,7 +351,8 @@
       "web": {
         "files": [
           "plugins/tasks/client.tsx",
-          "plugins/tasks/notes.tsx"
+          "plugins/tasks/notes.tsx",
+          "plugins/tasks/add.tsx"
         ]
       },
       "forms": {
