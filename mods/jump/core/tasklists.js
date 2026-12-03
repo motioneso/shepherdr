@@ -15,6 +15,9 @@
 export const END = "@@herdr-task-end@@";
 export const READ_LISTS = `cd "$HOME/.herdr/tasks" 2>/dev/null || { printf "%s\\n" ${END}; exit 0; }; for f in *.json .*.json; do [ -f "$f" ] && printf "%s\\n" "$f" && cat "$f" && printf "\\n@@herdr-task-list@@\\n"; done; printf "%s\\n" ${END}`;
 
+// Whether a read printed to the end (its last line is END; trailing blank space is ignored).
+export const listsComplete = (text) => typeof text === "string" && text.trimEnd().endsWith(END);
+
 export const isTaskList = (d) => !!d && typeof d === "object" && !Array.isArray(d) && typeof d.folder === "string" && Array.isArray(d.tasks);
 
 // READ_LISTS's output -> [{ slug, ...list }], task lists only.
@@ -50,6 +53,8 @@ export class ListsStore {
   drop(machine) {
     this.byMachine.delete(machine);
     this.raw.delete(machine);
+    // A read in flight for it is then out of date: its answer is dropped.
+    this.reads.delete(machine);
   }
 
   // Reads one machine (null: this computer). Resolves { again, error, changed }: again when a
@@ -68,7 +73,7 @@ export class ListsStore {
     if (this.reads.get(k) !== mine) return { busy: true };
     this.reads.delete(k);
     const again = mine.again;
-    if (error === null && !(typeof text === "string" && text.endsWith(`${END}\n`))) error = "the read was cut short";
+    if (error === null && !listsComplete(text)) error = "the read was cut short";
     if (error !== null) return { again, error, changed: false };
     if (this.raw.get(k) === text) return { again, error: null, changed: false };
     this.byMachine.set(k, taskLists(text).map(build));

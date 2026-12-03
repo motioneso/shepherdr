@@ -23,7 +23,7 @@ import { h_flex, v_flex, InputState, Input, VirtualListScrollHandle, v_virtual_l
 import { machines, layout, layouts, exec, home, run, theme, props, closeOverlay, shared, setShared } from "herdr";
 import { spaces, terminals, agents, inRender } from "./live.js";
 import { taskDot } from "./dot.js";
-import { READ_LISTS, taskLists } from "./core/tasklists.js";
+import { READ_LISTS, taskLists, listsComplete } from "./core/tasklists.js";
 import { busyAgain } from "./core/tasks.js";
 // A space's name as the sidebar (and the web app) says it: never "~" (core/spaces.js).
 import { spaceName } from "./core/spaces.js";
@@ -145,6 +145,8 @@ export default class Jump extends View {
         const [f, common] = line.split("\t");
         if (f) this.repos.set(`${k}|${f}`, repoName(common));
       }
+      // A read cut short (timeout, dropped line) keeps the lists already read.
+      if (!listsComplete(lists.stdout)) throw new Error("the read was cut short");
       this.lists.set(k, taskLists(lists.stdout)
         .map((d) => ({ ...d, machine, prefix: d.prefix || autoPrefix(d.folder), tasks: Array.isArray(d.tasks) ? d.tasks : [] })));
       const found = [];

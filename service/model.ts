@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Live } from "./live.ts";
 import { HOME } from "./paths.ts";
-import { READ_LISTS, taskLists } from "../core/tasklists.js";
+import { READ_LISTS, taskLists, listsComplete } from "../core/tasklists.js";
 import { localListsOutput, singleFlight } from "./task-lists.ts";
 import * as T from "../core/tasks.js";
 // The core is plain JavaScript; its defaults read as narrow types to TypeScript.
@@ -164,7 +164,7 @@ export class Model {
   private readLists = singleFlight<string | null>(async (m) => {
     try {
       const r = m === null ? { code: 0, stdout: await localListsOutput(join(HOME, ".herdr", "tasks")) } : await sh(this.hub, READ_LISTS, [], m);
-      if (r.code !== 0) return;
+      if (r.code !== 0 || !listsComplete(r.stdout)) return;
       this.lists.set(m, taskLists(r.stdout).map((d: any) => ({ ...d, machine: m, prefix: d.prefix || autoPrefix(d.folder), tasks: Array.isArray(d.tasks) ? d.tasks : [] })));
     } catch {}
   });

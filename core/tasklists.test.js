@@ -98,3 +98,46 @@ test("a read that finishes late does not replace a newer one", async () => {
   await new Promise((r) => setTimeout(r, 20));
   expect(folders(store)).toEqual(FULL);
 });
+
+test("a request during a read asks for one more read, and a fresh read reports busy", async () => {
+  const home = fixtureHome();
+  const real = shellExec(home);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const exec = async (...a) => { await gate; return real(...a); };
+  const store = new ListsStore(exec);
+  const first = store.load("mac", build);
+  const second = await store.load("mac", build);
+  expect(second.busy).toBe(true);
+  release();
+  expect((await first).again).toBe(true);
+  expect(folders(store)).toEqual(FULL);
+});
+
+test("a first read cut short leaves the machine without lists and says why", async () => {
+  const store = new ListsStore(async () => ({ code: 0, stdout: "Jarv1s.json\n{\"folder\":\"/x\",\"tas", stderr: "" }));
+  const r = await store.load("mac", build);
+  expect(r.error).toBe("the read was cut short");
+  expect(store.byMachine.has("mac")).toBe(false);
+});
+
+test("a machine dropped while it is read does not get its lists back", async () => {
+  const home = fixtureHome();
+  const real = shellExec(home);
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const store = new ListsStore(async (...a) => { await gate; return real(...a); });
+  const pending = store.load("mac", build);
+  store.drop("mac");
+  release();
+  await pending;
+  expect(store.byMachine.has("mac")).toBe(false);
+});
+
+test("a read ending in blank space after the end line still counts as complete", async () => {
+  const home = fixtureHome();
+  const real = shellExec(home);
+  const store = new ListsStore(async (...a) => { const r = await real(...a); return { ...r, stdout: `${r.stdout}\n \n` }; });
+  await store.load("mac", build);
+  expect(folders(store)).toEqual(FULL);
+});
