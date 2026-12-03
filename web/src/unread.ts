@@ -23,15 +23,30 @@ export function placeUnread(snap: Snapshot, p: Place) {
   return !muted(snap, p.id) && unread(snap, p.chat)
 }
 
-/** what a mark sent already covers, until the snapshot has it */
-const asked = new Map<string, number>()
+/** how long a mark sent counts as covering a chat before the snapshot has to show it, else it is sent again */
+const ASK_FOR = 15_000
 
-/** these chats are read, up to what the snapshot has of them */
+/** what a mark sent already covers, until the snapshot has it */
+const asked = new Map<string, { at: number; sent: number }>()
+
+/** forget what was sent (for tests) */
+export const forgetAsked = () => asked.clear()
+
+const covered = (k: string, last: number) => {
+  const a = asked.get(k)
+  return !!a && a.at >= last && Date.now() - a.sent < ASK_FOR
+}
+
+/** these chats are read, up to what the snapshot has of them; a mark that failed or never showed is sent again */
 export function markRead(snap: Snapshot, keys: string[]) {
-  const chats = Object.fromEntries(keys.filter((k) => unread(snap, k) && (asked.get(k) ?? 0) < snap.last![k]).map((k) => [k, snap.last![k]]))
+  const chats = Object.fromEntries(keys.filter((k) => unread(snap, k) && !covered(k, snap.last![k])).map((k) => [k, snap.last![k]]))
   if (!Object.keys(chats).length) return
-  for (const [k, at] of Object.entries(chats)) asked.set(k, at)
-  act({ type: 'read', chats }).catch(() => undefined)
+  const sent = Date.now()
+  for (const [k, at] of Object.entries(chats)) asked.set(k, { at, sent })
+  const undo = () => {
+    for (const [k, at] of Object.entries(chats)) if (asked.get(k)?.sent === sent && asked.get(k)?.at === at) asked.delete(k)
+  }
+  act({ type: 'read', chats }).catch(undo)
 }
 
 /** Mark as read: these spaces' coordinators' chats */
