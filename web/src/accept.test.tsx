@@ -121,6 +121,8 @@ const RECIPE = {
 }
 
 let evidenceNow: typeof EVIDENCE = EVIDENCE
+// every action the card sent, in order
+let posted: Record<string, unknown>[] = []
 let root: Root
 let createRoot: typeof import('react-dom/client').createRoot
 let AcceptCard: FC
@@ -152,8 +154,9 @@ beforeAll(async () => {
     if (url.includes('/api/artifacts/') || url.startsWith('api/artifacts/')) return Response.json(RECIPE)
     if (url.includes('api/action')) {
       const body = JSON.parse(String(init?.body ?? '{}'))
+      if (body.type !== 'evidence') posted.push(body)
       if (body.type === 'evidence') return Response.json(evidenceNow)
-      if (body.type === 'accept') return Response.json({ ok: true })
+      if (body.type === 'accept' || body.type === 'task-comment' || body.type === 'task-reject') return Response.json({ ok: true })
     }
     return Response.json({})
   }, { preconnect: globalThis.fetch.preconnect }))
@@ -219,6 +222,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   evidenceNow = EVIDENCE
+  posted = []
   await act(async () => {
     root.unmount()
   })
@@ -409,4 +413,55 @@ test('AcceptCard shows the proof TL;DR in place of the summary, unboxed, and the
   await flush()
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('Added a full-screen button')
   expect(document.querySelector('[data-testid="accept-tldr"]')).toBeNull()
+})
+
+// types into the card's comment box the way a keyboard does (React reads the native value setter)
+async function typeComment(text: string) {
+  const box = document.querySelector('textarea') as HTMLTextAreaElement
+  const set = Object.getOwnPropertyDescriptor(browser.HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => { set.call(box, text); box.dispatchEvent(new browser.Event('input', { bubbles: true })) })
+}
+const press = async (label: string) => {
+  const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === label) as HTMLButtonElement
+  expect(b).toBeTruthy()
+  await act(async () => { b.click() })
+  await flush()
+}
+
+test('AcceptCard sends a comment to the Coordinator, keeps the card open and clears the box', async () => {
+  await act(async () => { root.render(<AppHarness />); openAccept(TASK_ID) })
+  await flush()
+  expect(document.body.textContent).toContain('Comment for Coordinator')
+  // nothing typed yet: Send comment waits
+  expect([...document.querySelectorAll('button')].find((x) => x.textContent === 'Send comment')?.hasAttribute('disabled')).toBe(true)
+  await typeComment('  please add a test  ')
+  await press('Send comment')
+  expect(posted).toEqual([{ type: 'task-comment', task: TASK_ID, text: 'please add a test' }])
+  expect(document.body.textContent).toContain('Sent to Coordinator.')
+  expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('')
+  expect(document.querySelector('[role="alertdialog"]')).toBeTruthy()
+})
+
+test('AcceptCard Reject sends the typed reason and closes; Accept sends the comment with it', async () => {
+  await act(async () => { root.render(<AppHarness />); openAccept(TASK_ID) })
+  await flush()
+  await typeComment('wrong colour')
+  await press('Reject')
+  expect(posted).toEqual([{ type: 'task-reject', task: TASK_ID, text: 'wrong colour' }])
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+
+  posted = []
+  await act(async () => { openAccept(TASK_ID) })
+  await flush()
+  await typeComment('ship it')
+  await press('Accept')
+  expect(posted).toEqual([{ type: 'accept', task: TASK_ID, comment: 'ship it' }])
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+})
+
+test('AcceptCard Accept with no comment sends none', async () => {
+  await act(async () => { root.render(<AppHarness />); openAccept(TASK_ID) })
+  await flush()
+  await press('Accept')
+  expect(posted).toEqual([{ type: 'accept', task: TASK_ID }])
 })
