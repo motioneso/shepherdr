@@ -11,8 +11,8 @@ function fixtureHome() {
   const dir = join(home, ".herdr", "tasks");
   mkdirSync(dir, { recursive: true });
   const tasks = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, title: `task ${i + 1} ${"x".repeat(400)}`, state: "done" }));
-  writeFileSync(join(dir, "Jarv1s.json"), JSON.stringify({ folder: "/home/x/Jarv1s", tasks: tasks(2000) }));
-  writeFileSync(join(dir, "general.json"), JSON.stringify({ folder: "/home/x/general", tasks: tasks(20) }));
+  writeFileSync(join(dir, "Jarv1s.json"), JSON.stringify({ folder: "/srv/x/Jarv1s", tasks: tasks(2000) }));
+  writeFileSync(join(dir, "general.json"), JSON.stringify({ folder: "/srv/x/general", tasks: tasks(20) }));
   return home;
 }
 
@@ -22,7 +22,7 @@ const shellExec = (home) => (cmd, args) => new Promise((resolve, reject) =>
 
 const build = (d) => ({ ...d, machine: "mac" });
 const folders = (store) => (store.byMachine.get("mac") ?? []).map((l) => l.folder).sort();
-const FULL = ["/home/x/Jarv1s", "/home/x/general"];
+const FULL = ["/srv/x/Jarv1s", "/srv/x/general"];
 
 test("a read cut short (timeout, dropped line) keeps the lists already shown", async () => {
   const home = fixtureHome();

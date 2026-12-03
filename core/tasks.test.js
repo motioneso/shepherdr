@@ -201,10 +201,10 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(inSpace(sub, space, null, { others })).toBe(false);
     expect(inSpace(deep, space, null, { others })).toBe(false);
     // a space at home owns no subfolders
-    const home = { name: "Home", folder: "/home/sam", machine: null };
-    expect(inSpace({ folder: "/home/sam/Jarv1s", machine: null }, home, null, { home: "/home/sam" })).toBe(false);
-    expect(inSpace({ folder: "/home/sam", machine: null }, home, null, { home: "/home/sam" })).toBe(true);
-    expect(inSpace(sub, space, null, { home: "/home/sam", others: [] })).toBe(true);
+    const home = { name: "Home", folder: "~/user", machine: null };
+    expect(inSpace({ folder: "~/user/Jarv1s", machine: null }, home, null, { home: "~/user" })).toBe(false);
+    expect(inSpace({ folder: "~/user", machine: null }, home, null, { home: "~/user" })).toBe(true);
+    expect(inSpace(sub, space, null, { home: "~/user", others: [] })).toBe(true);
   });
 
   test("scopeLists shows current space when All is off, all spaces when on, and narrows to picked spaces", () => {

@@ -1431,7 +1431,7 @@ class BackgroundRuns(unittest.TestCase):
         self.assertEqual(t["bg_busy"], 5000)
 
     def test_claude_wrapper_shell_names_its_child_command(self):
-        wrapper = "/bin/bash -c source /home/ben/.claude/shell-snapshots/snapshot-bash-1.sh && eval 'sleep 1500'"
+        wrapper = "/bin/bash -c source /srv/x/.claude/shell-snapshots/snapshot-bash-1.sh && eval 'sleep 1500'"
         table = {105: (100, "bash", "/w/task"), 106: (105, "sleep", "/w/task")}
         t = self.passes([table, table], {105: wrapper, 106: "sleep 1500"})
         self.assertEqual(t["bg_cmd"], "sleep 1500")
