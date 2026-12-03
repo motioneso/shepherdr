@@ -682,6 +682,8 @@ startHistory()
 export function openLink(href: string) {
   const q = new URL(href, location.href).searchParams
   const place = q.get('place')
+  // a card's notification from a service worker: the card, in the Inbox
+  if (!place && q.get('card')) return openInboxCard(q.get('card')!)
   if (!place) return
   const task = q.get('task')
   const closed = { settings: null, inboxCard: null, drawer: false, search: false, adding: false, menu: false, pick: null, pickAll: false, viewer: null, photo: null, cur: 0 }
@@ -1482,7 +1484,8 @@ export function goPlace(id: string) {
 /** an Inbox card opens in the Inbox, on a phone and beside the chat alike */
 export function openInboxCard(id: string) {
   const { ui } = state
-  setUI(ui.device === 'phone' ? { tab: 'inbox', inboxCard: id, task: null, pick: null, plus: null, menu: false } : { side: 'inbox', inboxCard: id })
+  const open = { inboxCard: id, settings: null, drawer: false, search: false, pick: null, plus: null, menu: false }
+  setUI(ui.device === 'phone' ? { ...open, tab: 'inbox', task: null } : { ...open, side: 'inbox', sideShut: false })
 }
 
 /** a task opens straight into its agent's chat */

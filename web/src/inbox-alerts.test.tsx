@@ -98,6 +98,7 @@ class FakeNotification {
 }
 
 async function flush() { await act(async () => { await new Promise((r) => setTimeout(r, 20)) }) }
+let kernel: typeof import('@client/kernel.ts')
 const send = async (cards: unknown[]) => { await act(async () => { lastSocket?.onmessage?.({ data: JSON.stringify({ type: 'snapshot', snapshot: snap(cards) }) }) }); await flush() }
 let focused = false
 
@@ -110,7 +111,7 @@ beforeAll(async () => {
   const focus = spyOn(document, 'hasFocus').mockImplementation(() => focused)
   const http = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async () => Response.json({}), { preconnect: globalThis.fetch.preconnect }))
   restoreMocks = [() => focus.mockRestore(), () => http.mockRestore()]
-  const kernel = await import('@client/kernel.ts')
+  kernel = await import('@client/kernel.ts')
   kernel.connect()
   lastSocket?.onopen?.()
   lastSocket?.onmessage?.({ data: JSON.stringify({ type: 'snapshot', snapshot: snap([]) }) })
@@ -119,7 +120,10 @@ beforeAll(async () => {
   ;({ createRoot } = await import('react-dom/client'))
 })
 
-afterAll(() => {
+afterAll(async () => {
+  // the kernel is shared with the other test files: leave its screen as found
+  kernel.setUI({ device: 'desktop', tab: 'tasks', side: 'tasks', sideShut: false, settings: null, inboxCard: null })
+  await new Promise((r) => setTimeout(r, 650))
   lastSocket?.onmessage?.({ data: JSON.stringify({ type: 'snapshot', snapshot: null }) })
   lastSocket?.close()
   for (const fn of restoreMocks) fn()
@@ -180,4 +184,18 @@ test('the tab title counts what waits and clears at zero', () => {
   expect(document.title).toBe('(2) Bellwethr')
   showCount(0)
   expect(document.title).toBe('Bellwethr')
+})
+
+test('opening a card from an alert shows it even with the side panel shut and Settings open', () => {
+  kernel.setUI({ device: 'desktop', side: 'tasks', sideShut: true, settings: 'alerts' as never, inboxCard: null })
+  kernel.openInboxCard('c9')
+  const ui = kernel.getState().ui
+  expect([ui.side, ui.sideShut, ui.settings, ui.inboxCard]).toEqual(['inbox', false, null, 'c9'])
+})
+
+test('a link with only a card (a service worker alert) opens that card', () => {
+  kernel.setUI({ device: 'phone', tab: 'tasks', inboxCard: null })
+  kernel.openLink('?card=c%2010')
+  const ui = kernel.getState().ui
+  expect([ui.tab, ui.inboxCard]).toEqual(['inbox', 'c 10'])
 })

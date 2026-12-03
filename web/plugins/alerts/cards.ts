@@ -28,7 +28,7 @@ export function announceCard(c: InboxCard, go: () => void) {
     shown.set(tag, n)
   } catch {
     // some mobile browsers only allow notifications from a service worker
-    void navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, { ...options, data: { card: c.id } }))
+    void navigator.serviceWorker?.getRegistration().then((r) => r?.showNotification(title, { ...options, data: { url: `?card=${encodeURIComponent(c.id)}` } }))
   }
 }
 

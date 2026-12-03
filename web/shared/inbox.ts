@@ -45,9 +45,14 @@ export const cardKey = (c: Pick<InboxCard, 'id' | 'machine'>): string => `${c.ma
 /** open cards in `now` that `was` did not have, posted within `maxAge` ms. A machine whose cards load late would
  *  otherwise look like a burst of new ones. */
 export function freshCards(was: InboxCard[], now: InboxCard[], at = Date.now(), maxAge = 2 * 60_000): InboxCard[] {
-  const had = new Set(was.map(cardKey))
+  const seen = new Set(was.map(cardKey))
   return openCards(now)
-    .filter((c) => !had.has(cardKey(c)) && (!c.created || at - c.created <= maxAge))
+    .filter((c) => {
+      const k = cardKey(c)
+      if (seen.has(k) || (c.created && at - c.created > maxAge)) return false
+      seen.add(k)
+      return true
+    })
     .reverse()
 }
 

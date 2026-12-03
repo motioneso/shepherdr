@@ -115,6 +115,10 @@ describe('new cards and the open count', () => {
     const was = [card({ id: 'a', created: at - 1000 })]
     expect(freshCards(was, [...was, card({ id: 'a', machine: 'vm', created: at - 1000 })], at)).toHaveLength(1)
   })
+  test('the same card listed twice is announced once', () => {
+    const a = card({ id: 'a', created: at - 1000 })
+    expect(freshCards([], [a, { ...a }], at)).toHaveLength(1)
+  })
   test('an old card that only now loaded (a late machine) is not announced', () => {
     expect(freshCards([], [card({ id: 'x', created: at - 10 * 60_000 })], at)).toHaveLength(0)
   })
