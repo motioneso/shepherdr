@@ -2,18 +2,19 @@
 // Reading this machine's folder goes straight to disk; another machine's goes through the core, one read at a time.
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { END } from "../core/tasklists.js";
 
 /** This machine's ~/.herdr/tasks as READ_LISTS prints it (name, file, separator line), without a core command. */
 export async function localListsOutput(dir: string): Promise<string> {
   let names: string[] = [];
-  try { names = (await readdir(dir)).filter((f) => f.endsWith(".json")); } catch { return ""; }
+  try { names = (await readdir(dir)).filter((f) => f.endsWith(".json")); } catch { return `${END}\n`; }
   // the shell's order: *.json first, then .*.json
   names.sort((a, b) => Number(a.startsWith(".")) - Number(b.startsWith(".")) || (a < b ? -1 : a > b ? 1 : 0));
   let out = "";
   for (const f of names) {
     try { out += `${f}\n${await readFile(join(dir, f), "utf8")}\n@@herdr-task-list@@\n`; } catch {}
   }
-  return out;
+  return `${out}${END}\n`;
 }
 
 /** Runs `read` for a key; a request that comes while it runs waits for one more run after it, so no more than one read

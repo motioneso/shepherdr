@@ -9,8 +9,11 @@
 // file names can't tell them apart.
 
 // Prints each file's name on a line, then the file, then a line of its own between files (output
-// stops at a NUL, so not that). Run with exec("sh", ["-c", READ_LISTS], { on }).
-export const READ_LISTS = 'cd "$HOME/.herdr/tasks" 2>/dev/null || exit 0; for f in *.json .*.json; do [ -f "$f" ] && printf "%s\\n" "$f" && cat "$f" && printf "\\n@@herdr-task-list@@\\n"; done; true';
+// stops at a NUL, so not that), then END on a line. A read without END was cut short (timeout, a
+// line that dropped, the output cap): it is never taken for the lists. Run with
+// exec("sh", ["-c", READ_LISTS], { on }).
+export const END = "@@herdr-task-end@@";
+export const READ_LISTS = `cd "$HOME/.herdr/tasks" 2>/dev/null || { printf "%s\\n" ${END}; exit 0; }; for f in *.json .*.json; do [ -f "$f" ] && printf "%s\\n" "$f" && cat "$f" && printf "\\n@@herdr-task-list@@\\n"; done; printf "%s\\n" ${END}`;
 
 export const isTaskList = (d) => !!d && typeof d === "object" && !Array.isArray(d) && typeof d.folder === "string" && Array.isArray(d.tasks);
 
@@ -30,12 +33,17 @@ export function taskLists(stdout) {
 
 // One machine's lists at a time, read through exec (herdr's exec(program, args, { on })) and kept
 // per machine ("" is this computer). Holds no view code: the panel passes how to build a list.
+// A read still running after staleMs is given up on: the next request starts a fresh one, and the
+// old one's answer, if it ever comes, is dropped.
 export class ListsStore {
-  constructor(exec) {
+  constructor(exec, { now = Date.now, staleMs = 90000 } = {}) {
     this.exec = exec;
+    this.now = now;
+    this.staleMs = staleMs;
     this.byMachine = new Map(); // "" or a machine's name -> its lists, as built
     this.raw = new Map();       // the same -> what was read last, to skip unchanged reads
-    this.reads = new Map();     // machines being read now -> whether to read again after
+    this.reads = new Map();     // machines being read now -> { at, again, id }
+    this.seq = 0;
   }
 
   // Forget a machine and its lists.
@@ -45,22 +53,26 @@ export class ListsStore {
   }
 
   // Reads one machine (null: this computer). Resolves { again, error, changed }: again when a
-  // request came during the read, error when the read failed, changed when the lists did.
+  // request came during the read, error when the read failed or was cut short (the machine keeps
+  // its last lists), changed when the lists did. { busy: true } when a read is already running.
   async load(machine, build) {
     const k = machine ?? "";
-    if (this.reads.has(k)) { this.reads.set(k, true); return { busy: true }; }
-    this.reads.set(k, false);
-    let text, error = null, again = false;
+    const live = this.reads.get(k);
+    if (live && this.now() - live.at < this.staleMs) { live.again = true; return { busy: true }; }
+    const mine = { at: this.now(), again: false, id: ++this.seq };
+    this.reads.set(k, mine);
+    let text, error = null;
     try { text = (await this.exec("sh", ["-c", READ_LISTS], { on: machine ?? undefined })).stdout; }
     catch (e) { error = e?.message ?? String(e); }
-    finally {
-      again = this.reads.get(k);
-      this.reads.delete(k);
-    }
+    // A newer read took over while this one hung: its answer stands.
+    if (this.reads.get(k) !== mine) return { busy: true };
+    this.reads.delete(k);
+    const again = mine.again;
+    if (error === null && !(typeof text === "string" && text.endsWith(`${END}\n`))) error = "the read was cut short";
     if (error !== null) return { again, error, changed: false };
     if (this.raw.get(k) === text) return { again, error: null, changed: false };
-    this.raw.set(k, text);
     this.byMachine.set(k, taskLists(text).map(build));
+    this.raw.set(k, text);
     return { again, error: null, changed: true };
   }
 }

@@ -24,7 +24,7 @@ test("reading the local folder gives what the shell command printed", async () =
 });
 
 test("a missing folder reads as nothing", async () => {
-  expect(await localListsOutput("/nonexistent-gene-62")).toBe("");
+  expect(await localListsOutput("/nonexistent-gene-62")).toBe("@@herdr-task-end@@\n");
 });
 
 test("many requests while a read runs cost one more read, never a crowd", async () => {
