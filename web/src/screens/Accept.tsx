@@ -185,13 +185,6 @@ export function AcceptCard() {
             ) : (
               <p className={clsx('max-w-[560px] text-pretty', !w.summary && 'text-fg3')}>{w.summary || A.ACCEPT.noSummary}</p>
             )}
-            <Section label={A.ACCEPT.changes}><Changes e={e} /></Section>
-            <Section label={A.ACCEPT.checks}>
-              <p className="flex items-center gap-2">
-                {e.checks && e.checks.state !== 'none' ? <span className={clsx('size-[7px] shrink-0 rounded-full', CHECK[e.checks.state])} /> : null}
-                <span className={clsx(!e.checks || e.checks.state === 'none' ? 'text-fg3' : '')}>{e.checks?.text ?? A.ACCEPT.noChecks}</span>
-              </p>
-            </Section>
             <Section label={A.ACCEPT.proof}>
               {e.proof ? (
                 // the proof artifact opens full screen over this card; Close, Esc or phone Back lands right back here
@@ -203,6 +196,13 @@ export function AcceptCard() {
                   </span>
                 </button>
               ) : <p className="text-fg3">{A.ACCEPT.noProof}</p>}
+            </Section>
+            <Section label={A.ACCEPT.changes}><Changes e={e} /></Section>
+            <Section label={A.ACCEPT.checks}>
+              <p className="flex items-center gap-2">
+                {e.checks && e.checks.state !== 'none' ? <span className={clsx('size-[7px] shrink-0 rounded-full', CHECK[e.checks.state])} /> : null}
+                <span className={clsx(!e.checks || e.checks.state === 'none' ? 'text-fg3' : '')}>{e.checks?.text ?? A.ACCEPT.noChecks}</span>
+              </p>
             </Section>
             {w.details ? (
               <section className="flex flex-col gap-2 border-t border-line pt-3">

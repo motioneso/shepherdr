@@ -237,6 +237,20 @@ function AppHarness() {
   )
 }
 
+test('AcceptCard lists Proof above Changes, then Checks', async () => {
+  await act(async () => {
+    root.render(<AppHarness />)
+    openAccept(TASK_ID)
+  })
+  await flush()
+
+  const heads = [...document.querySelectorAll('[role="alertdialog"] section > h3')].map((h) => h.textContent ?? '')
+  const at = (re: RegExp) => heads.findIndex((h) => re.test(h))
+  expect(at(/proof/i)).toBeGreaterThanOrEqual(0)
+  expect(at(/proof/i)).toBeLessThan(at(/changes/i))
+  expect(at(/changes/i)).toBeLessThan(at(/checks/i))
+})
+
 test('phone AcceptCard opens proof full screen via Recipe renderer; Close, Escape and phone Back preserve scroll and Accept', async () => {
   await act(async () => {
     root.render(<AppHarness />)
