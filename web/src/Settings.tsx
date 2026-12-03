@@ -2,13 +2,14 @@
 // Machines, Window, Web), Everywhere's, or a space's own ("Space settings", with "Only for <space> on <machine>" and
 // Everywhere at the top). Each row says, as the window's, "Same as everywhere" or "Changed here · Reset", and on
 // Everywhere which spaces use their own. Every title, line and button word is core/settings.js's, the window's own.
-// The web follows the device's light or dark (the window follows Herdr's theme): no page of its own here. A phone
+// Appearance (System, Light, Dark) is the web's own page, kept on this device; the window follows Herdr's theme. A phone
 // lists the pages in one rounded group, as iOS's Settings does, and a tap pushes one over the list; a wider screen
 // keeps the list down its side.
 import clsx from 'clsx'
 import { ModelButton, openRole } from './screens/Role.tsx'
 import { MachineDetails } from './MachineDetails.tsx'
 import { askServeFrom } from './screens/ServeFrom.tsx'
+import { APPEARANCE_ABOUT, AppearancePage } from './screens/Appearance.tsx'
 // The window's words for every page: core/settings.js (mods/shepherdr-settings reads the same)
 import * as STc from '@core/settings.js'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -533,17 +534,17 @@ export function withPluginErrors(sections: SettingSection[], errors: Record<stri
 const ORDER: string[] = ST.SECTIONS.map((s: { title: string }) => s.title)
 const SPACE_PAGES = new Set<string>(ST.SECTIONS.filter((s: { space?: unknown }) => s.space).map((s: { title: string }) => s.title))
 
-/** the window's pages, one list under its title ("Settings", or a space's own "Space settings"): no other group, as
- *  the window has none (Herdr's own look and keys are the window's elsewhere; the web follows the device's light or
- *  dark). A plugin's own page, if one adds any, comes after them. */
+/** the window's pages, one list under its title ("Settings", or a space's own "Space settings"), then the web's own
+ *  Appearance (Everywhere only: it is this device's, not a space's). A plugin's own page, if one adds any, comes last. */
 function groupsOf(sections: SettingSection[], ui: UI): { name: string; pages: Page[] }[] {
   const level = levelOf(sections, ui)
   const space = level !== 'all'
   const pages = [...sections.filter((x) => x.level === level && !x.global), ...(space ? [] : sections.filter((x) => x.global))]
     .filter((x) => ORDER.includes(x.name) && (!space || SPACE_PAGES.has(x.name)))
     .sort((a, b) => ORDER.indexOf(a.name) - ORDER.indexOf(b.name))
+  const device: Page[] = space ? [] : [{ name: 'Appearance', about: APPEARANCE_ABOUT, Icon: AppearanceIcon, View: AppearancePage, device: true, rows: [] }]
   const own = registry.settingsPages.filter((x) => x.when(ui)).map(({ name, about, Icon, View }): Page => ({ name, about, Icon, View, device: true, rows: [] }))
-  return [{ name: space ? ST.SPACE_TITLE : ST.TITLE, pages: [...pages, ...own] }].filter((g) => g.pages.length)
+  return [{ name: space ? ST.SPACE_TITLE : ST.TITLE, pages: [...pages, ...device, ...own] }].filter((g) => g.pages.length)
 }
 
 /** where a page sits in the list of them (for ui.settings.section), or -1 where it doesn't show */

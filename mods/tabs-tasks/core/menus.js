@@ -63,7 +63,7 @@ export const tabMenu = ({ assistant = false, switchable = false, restartable = f
 ];
 
 // The app menu (the window's menu with no tab or pane under it): New space, Keybinds (our own keys list), then Herdr's
-// themes (the window's own look: the web follows the device's light or dark instead).
+// themes (the window's own look: the web has its own Appearance page in Settings instead).
 export const appMenu = () => [
   { id: "new-space", label: "New space", icon: "plus" },
   sep,
