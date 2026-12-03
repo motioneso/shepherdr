@@ -97,6 +97,13 @@ export class SecretCards {
     cx.spawn(async (cx) => { await secrets.decline(ask.address, ask.name); if (st) st.busy = false; this.onEnd?.(ask, "Declined"); cx.notify(); });
   }
 
+  // The x: the ask's label goes (so the card is gone everywhere) and the agent hears it was dismissed.
+  dismiss(ask, cx) {
+    const st = this.states.get(key(ask.address, ask.name));
+    if (st) st.busy = true;
+    cx.spawn(async (cx) => { await secrets.dismiss(ask.address, ask.name); if (st) st.busy = false; this.onEnd?.(ask, "Dismissed"); cx.notify(); });
+  }
+
   level(ask, st) {
     const lv = secrets.levels(ask.address);
     return lv.find((l) => secrets.scopeKey(l) === st?.level) ?? lv[0];
@@ -112,7 +119,7 @@ export class SecretCards {
       { key: "kept", kind: "text", tone: "dim", text: `For ${ask.kept}. The agent was told its name, never the value.` }];
     const lv = secrets.levels(ask.address), cur = this.level(ask, st);
     const has = Boolean(st?.box?.value());
-    const out = [headStrip({ who: opts.who, links: opts.links }), { key: "title", kind: "title", text: `Secret: ${ask.name}` }];
+    const out = [headStrip({ who: opts.who, links: opts.links, x: { id: `sx-${id}`, label: "Dismiss", look: "x", fn: (cx) => this.dismiss(ask, cx) } }), { key: "title", kind: "title", text: `Secret: ${ask.name}` }];
     if (ask.why) out.push({ key: "why", kind: "text", tone: "muted", text: ask.why });
     out.push({ key: "box", kind: "input", state: st?.box ?? null, placeholder: "Paste the value", focus: () => st?.box?.focus() });
     if (lv.length > 1) out.push({ key: "for", kind: "controls", align: "start", lead: "For", ctls: lv.map((l) => ({ id: `slevel-${id}-${l.scope}`, label: l.label, look: "pill",

@@ -5,7 +5,8 @@
 // things to press at most: the list says which strip was pressed (on_item_click) and the press
 // says where along it (hit()), with each control's drawn width measured outside the list
 // (measure()). A strip: { key, kind, gap (px above it), ... }:
-//   head: { who, dot, tone (who's color), links: [ctl] }   who asks, quiet links at the right
+//   head: { who, dot, tone (who's color), links: [ctl], x: ctl }   who asks, quiet links at the right; x (look "x")
+//         is the dismiss mark at the far right, drawn while the pointer is on the header
 //   title / text: { text, tone ("dim" | "muted" | "red" | "fg") }
 //   detail: { lines, clip (px it folds to, or null) }      what is asked for, in a box
 //   controls: { align ("start" | "end"), lead (words before), ctls: [ctl] }
@@ -20,6 +21,8 @@ import { h_flex, v_flex, Input } from "gpui-base";
 import { button, red, RADIUS, TEXT } from "./ui.js";
 
 const PAD = 12, LINK_GAP = 12;
+// The dismiss x: its box, and the room the header keeps for it (the box and an 8px gap).
+const X_BOX = 20, X_ROOM = X_BOX + 8;
 const GAPS = { controls: 6, pill: 4 };
 
 // A control as drawn, in a strip and in measure() alike: the shared button (ui.js) with the
@@ -44,7 +47,7 @@ const tone = (t, k) => ({ dim: t.dim, muted: t.muted, red: red(), fg: t.foregrou
 // What a strip's height depends on (main.js key()).
 export function sig(s) {
   const n = (v) => String(v ?? "").length;
-  return `${s.kind}.${s.gap ?? ""}.${n(s.text)}.${n(s.who)}.${(s.links ?? []).length}.${s.lines?.length ?? ""}.${s.clip ?? ""}.${n(s.label)}.${n(s.desc)}.${n(s.answer)}.${s.tag ? 1 : 0}.${(s.ctls ?? []).length}`;
+  return `${s.kind}.${s.gap ?? ""}.${n(s.text)}.${n(s.who)}.${(s.links ?? []).length}.${s.x ? 1 : 0}.${s.lines?.length ?? ""}.${s.clip ?? ""}.${n(s.label)}.${n(s.desc)}.${n(s.answer)}.${s.tag ? 1 : 0}.${(s.ctls ?? []).length}`;
 }
 
 // One strip, in the card's frame. first / last: whether it draws the card's top / bottom edge.
@@ -53,13 +56,23 @@ export function strip(t, s, first, last, pre = "") {
     .pt(first ? 10 : s.gap ?? 8).pb(last ? 10 : 0)
     .when(!first, (el) => el.border_t(0)).when(!last, (el) => el.border_b(0))
     .when(first, (el) => el.rounded_t(RADIUS.card)).when(last, (el) => el.rounded_b(RADIUS.card));
+  if (s.kind === "head" && s.x) return frame.relative().child(dismissMark(t, s.x, pre)).child(body(t, s, pre));
   return frame.child(body(t, s, pre));
+}
+
+// The x lies under the header, out of sight until the pointer is on that strip (the layer's own hover; rows take
+// no handlers). Its press is found by where it landed (hit()).
+function dismissMark(t, c, pre) {
+  return div().id(`${pre}${c.id}`).absolute().inset_0().opacity(0).hover((st) => st.opacity(1))
+    .child(h_flex().size_full().pr(PAD).items_center().justify_end()
+      .child(h_flex().size(X_BOX).items_center().justify_center().rounded(RADIUS.control).text_color(t.muted)
+        .child(svg("mods/chat/x.svg").size(14).flex_none())));
 }
 
 function body(t, s, pre) {
   switch (s.kind) {
     case "head":
-      return h_flex().w_full().min_h(18).gap(LINK_GAP).items_center()
+      return h_flex().w_full().min_h(18).gap(LINK_GAP).items_center().when(Boolean(s.x), (el) => el.pr(X_ROOM))
         .child(h_flex().flex_1().min_w(0).gap(8).items_center()
           .child(div().size(8).flex_none().rounded(4).bg(s.dot ?? red()))
           .child(div().min_w(0).truncate().text_size(TEXT.label).font_medium().text_color(s.dot ? t.muted : red()).child(s.who)))
@@ -126,7 +139,8 @@ export function hit(s, x, inner, widths) {
     return null;
   };
   let c = null;
-  if (s.kind === "head") c = run(s.links ?? [], LINK_GAP, true, inner.right);
+  if (s.kind === "head" && s.x && x >= inner.right - X_BOX - 2 && x <= inner.right + 2) return s.x.fn ? s.x : null;
+  if (s.kind === "head") c = run(s.links ?? [], LINK_GAP, true, inner.right - (s.x ? X_ROOM : 0));
   if (s.kind === "controls") {
     const gap = s.ctls.every((k) => k.look === "pill") ? GAPS.pill : GAPS.controls;
     if (s.align === "end") c = run(s.ctls, gap, true, inner.right);

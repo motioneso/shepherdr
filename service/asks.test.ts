@@ -125,3 +125,19 @@ test("an agent asking with a card needs you once: its card, not a second need fo
   // SHEP-17's card is its one need; SHEP-18 waits with no card
   expect(snap.needs.map((n: any) => [n.chat, n.id === "attention"])).toEqual([["m3:SHEP-18/worker", true], ["m3:SHEP-17/worker", false]]);
 });
+
+test("the card's x closes the ask with a note and answers nothing, for a permission and for questions", async () => {
+  put("t8.100.1", { tool_name: "Bash", tool_input: { command: "rm -rf x" }, cwd: "/x" });
+  put("t8.101.1", { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which color?", header: "Color", options: [{ label: "Red" }, { label: "Blue" }] }] } });
+  const asks = new Asks();
+  asks.start();
+  for (const id of ["t8.100.1", "t8.101.1"]) {
+    await asks.answer(id, { dismiss: true });
+    const out = JSON.parse(readFileSync(join(dir, "ans", `${id}.json`), "utf8")).hookSpecificOutput.decision;
+    expect(out.behavior).toBe("deny");
+    expect(out.message).toContain("dismissed");
+    expect(out.updatedInput).toBeUndefined();
+    expect(readFileSync(join(dir, "end", id), "utf8")).toBe("Dismissed on the web\n");
+  }
+  expect(asks.of("t8").length).toBe(0);
+});

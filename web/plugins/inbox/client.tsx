@@ -131,7 +131,7 @@ function CardRow({ card, isDone, onOpen }: { card: InboxCard; isDone: boolean; o
   )
 }
 
-function InboxList() {
+export function InboxList() {
   const snap = useSnap()!
   const [showDone, setShowDone] = useState(false)
   const sent = useNotice()

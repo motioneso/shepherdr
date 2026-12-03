@@ -9,11 +9,12 @@
 
 import { div } from "gpui-kit";
 import { InputState } from "gpui-base";
-import { allow, deny, answer, answers, chatAbout, release } from "./core/asks.js";
+import { allow, deny, answer, answers, chatAbout, dismissed, release } from "./core/asks.js";
 
 // A card's first strip. opts: { who ("Claude", "HERD-12"), asks (false: what follows `who`
 // instead, e.g. "Kept"), dot (its color; default red), links ([ctl] at the right) }.
-export const headStrip = (opts) => ({ key: "head", kind: "head", who: opts.asks === false ? opts.who : `${opts.who ?? "Claude"} asks`, dot: opts.dot, links: opts.links ?? [] });
+// opts.x: the card's dismiss ctl (a small x at the header's right, shown on hover; strips.js).
+export const headStrip = (opts) => ({ key: "head", kind: "head", who: opts.asks === false ? opts.who : `${opts.who ?? "Claude"} asks`, dot: opts.dot, links: opts.links ?? [], x: opts.x ?? null });
 
 // A quiet link of a card's header (strips.js ctl).
 export const linkCtl = (id, label, fn) => ({ id, label, look: "link", fn });
@@ -47,7 +48,7 @@ export class AskCards {
     const links = [...(opts.links ?? []),
       ...(long ? [linkCtl(`ask-all-${id}`, open ? "Show less" : "Show all", () => { if (open) this.open.delete(id); else this.open.add(id); })] : []),
       ...(opts.terminal !== false ? [this.terminalLink(ask)] : [])];
-    const out = [headStrip({ who: opts.who, links }), { key: "title", kind: "title", text: w.title }];
+    const out = [headStrip({ who: opts.who, links, x: this.dismissCtl(ask) }), { key: "title", kind: "title", text: w.title }];
     if (w.detail) out.push({ key: "detail", kind: "detail", lines: w.detail.split("\n"), clip: long && !open ? SHORT : null });
     if (w.cut) out.push({ key: "cut", kind: "text", tone: "dim", text: "Some of it is too long for the chat; the terminal shows it all." });
     if (w.kind === "question") {
@@ -63,6 +64,11 @@ export class AskCards {
       out.push({ key: "actions", kind: "controls", align: "start", ctls });
     }
     return out;
+  }
+
+  // The x: closes the card with a note to the agent, never an answer.
+  dismissCtl(ask) {
+    return { id: `ask-x-${ask.id}`, label: "Dismiss", look: "x", fn: (cx) => { this.drop(ask); this.host.reply(ask, dismissed(), cx); } };
   }
 
   // "Answer in terminal": a quiet link, always at the header's right.
@@ -187,7 +193,7 @@ export class AskCards {
     const last = many ? n : n - 1;
     const step = Math.min(q.step, last);
     const links = [...(opts.links ?? []), ...(opts.terminal !== false ? [this.terminalLink(ask)] : [])];
-    const out = [headStrip({ who: opts.who, links })];
+    const out = [headStrip({ who: opts.who, links, x: this.dismissCtl(ask) })];
     if (many) {
       out.push({ key: "title", kind: "title", text: `${n} questions` });
       out.push({ key: "steps", kind: "controls", align: "start", ctls: [...w.questions.map((qq, i) => ({ label: qq.header || `Question ${i + 1}`, i })), { label: "Submit", i: n }]

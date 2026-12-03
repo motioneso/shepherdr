@@ -30,6 +30,7 @@ export default class Inbox extends View {
     this.machines = [];         // distinct remote machines of the open spaces
     this.drawn = Date.now();    // last draw, so a copy that is gone can be told from a live one
     this.openId = null;         // card shown in full
+    this.hot = null;            // open row under the pointer (its x shows)
     this.showDone = false;
     this.note = null;           // message under the reply box
     this.sending = false;
@@ -249,6 +250,7 @@ export default class Inbox extends View {
     return v_flex().id("inbox-list").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
       .children(down.map((m) => div().m(6).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted)
         .child(`Can't reach ${m ?? "this computer"}. Showing what it last sent.`)))
+      .when(Boolean(this.note), (el) => el.child(div().m(6).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(this.note)))
       .when(!open.length, (el) => el.child(v_flex().px(18).py(28).gap(6).items_center()
         .child(svg(ICON).size(16).flex_none().text_color(t.dim))
         .child(div().pt(4).font_medium().child("Nothing waiting on you."))
@@ -258,14 +260,25 @@ export default class Inbox extends View {
       .when(this.showDone, (el) => el.children(done.map((c) => this.row(c, t, true))));
   }
 
+  // A list row. An open one shows a small x at its top right while the pointer is on it (this.hot); it marks
+  // the card done with no reply and sends the agent nothing.
   row(c, t, isDone = false) {
-    return v_flex().id(`inbox-${c.id}`).px(10).py(8).gap(2).rounded(RADIUS.card).cursor_pointer().hover((s) => s.bg(t.hover))
+    const on = !isDone && this.hot === c.id;
+    const body = v_flex().id(`inbox-${c.id}`).px(10).py(8).gap(2).rounded(RADIUS.card).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.openId = c.id; this.note = null; this.box.set_value(""); cx.notify(); })
-      .child(h_flex().gap(8).items_center()
+      .child(h_flex().gap(8).items_center().when(!isDone, (el) => el.pr(28))
         .child(div().flex_none().text_size(TEXT.id).text_color(isDone ? t.dim : t.accent).font_medium().child(KIND[c.kind] ?? c.kind))
         .child(div().flex_1().min_w(0).truncate().font_medium().text_color(isDone ? t.muted : t.foreground).child(c.title))
         .child(div().flex_none().text_size(TEXT.id).text_color(t.dim).child(ago(isDone ? c.answered_at : c.created))))
       .when(Boolean(c.task), (el) => el.child(div().text_size(TEXT.label).text_color(t.dim).child(c.task)));
+    if (isDone) return body;
+    return div().id(`inbox-wrap-${c.id}`).relative().w_full()
+      .on_hover((h, cx) => { const next = h ? c.id : this.hot === c.id ? null : this.hot; if (next !== this.hot) { this.hot = next; cx.notify(); } })
+      .child(body)
+      .when(on, (el) => el.child(div().id(`inbox-x-${c.id}`).absolute().top(8).right(8).size(20).flex().items_center().justify_center()
+        .rounded(6).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.raised).text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.dismiss(c, cx); })
+        .child(svg("mods/chat/x.svg").size(14).flex_none())));
   }
 
   detail(c, t) {
