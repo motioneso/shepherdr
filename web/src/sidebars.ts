@@ -104,8 +104,8 @@ export function dragPanel(sb: Sidebars, w: number, width: number, places: boolea
   return { ...at, panel: clamp(w, PANEL, width - f.left - RIGHT.min - CHAT_READ) }
 }
 
-/** The panel shown or hidden. Shown on a window narrower than FOCUS_BELOW, focus comes on with it; hidden, focus that
- *  came that way goes, and a widened panel opens at its own width next time. */
+/** The panel shown or hidden. It sits under the task list, so showing it never takes focus; hiding it drops the focus
+ *  that came with an earlier narrow window, and a widened panel opens at its own width next time. */
 export function showPanel(sb: Sidebars, open: boolean, width: number): Sidebars {
   if (open) return sb.panelOpen ? sb : { ...sb, panelOpen: true }
   return { ...sb, panelOpen: false, wide: false, ...(sb.focusAuto ? { focus: false, focusAuto: false } : {}) }
