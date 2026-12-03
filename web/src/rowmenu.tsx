@@ -154,7 +154,7 @@ export function Dialog({ title, sub, closer, foot, wide, covered, children, butt
         e.stopImmediatePropagation()
         dismissing.current()
       } else if (e.key === 'Tab' && box.current) {
-        const bs = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+        const bs = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled), textarea')]
         const at = bs.indexOf(document.activeElement as HTMLElement)
         e.preventDefault()
         bs[(at + (e.shiftKey ? bs.length - 1 : 1)) % bs.length]?.focus()

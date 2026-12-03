@@ -6,7 +6,7 @@ import clsx from 'clsx'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { act, closeArtifact, getState, openArtifact, taskOf, useStore, useUI } from '../kernel.ts'
 import { Dialog } from '../rowmenu.tsx'
-import { DownIcon, FitIcon, NextIcon, Primary } from '../ui.tsx'
+import { DownIcon, FitIcon, NextIcon, Primary, TextBox } from '../ui.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 // the card's words, the summary's cut and the details as bullets: the window's own (core/accept.js)
 import * as A from '@core/accept.js'
@@ -93,9 +93,13 @@ export function AcceptCard() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [details, setDetails] = useState(false)
+  // what the person is typing for the Coordinator, and what the last send said
+  const [comment, setComment] = useState('')
+  const [sent, setSent] = useState<string | null>(null)
+  const [doing, setDoing] = useState<'accept' | 'reject' | 'comment' | null>(null)
 
   useEffect(() => {
-    setT(null); setError(null); setBusy(false); setDetails(false)
+    setT(null); setError(null); setBusy(false); setDetails(false); setComment(''); setSent(null); setDoing(null)
     if (!task) return
     let gone = false
     act({ type: 'evidence', task } as never).then((x) => !gone && setT(x as Shown), (e) => !gone && setError(String(e?.message ?? e)))
@@ -106,11 +110,35 @@ export function AcceptCard() {
   const ready = t?.state === 'ready'
   const e = t?.evidence ?? {}
 
+  const words = comment.trim()
+  // the comment goes to the Coordinator and the task stays Ready
+  const send = async () => {
+    if (!ready || busy || !words) return
+    setBusy(true); setDoing('comment'); setError(null); setSent(null)
+    try {
+      await act({ type: 'task-comment', task, text: words } as never)
+      setComment(''); setSent(A.ACCEPT.commentSent)
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err))
+    } finally { setBusy(false); setDoing(null) }
+  }
+  // back to Working, the comment as the reason; the card closes
+  const reject = async () => {
+    if (!ready || busy) return
+    setBusy(true); setDoing('reject'); setError(null); setSent(null)
+    try {
+      await act({ type: 'task-reject', task, text: words } as never)
+      close()
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err))
+      setBusy(false); setDoing(null)
+    }
+  }
   const accept = async () => {
     if (!ready || busy) return
-    setBusy(true); setError(null); setAccepting(task, true)
+    setBusy(true); setDoing('accept'); setError(null); setSent(null); setAccepting(task, true)
     try {
-      await act({ type: 'accept', task } as never)
+      await act({ type: 'accept', task, ...(words ? { comment: words } : {}) } as never)
       // done: the next snapshot moves it out of Ready; until then its row still says Accepting…
       setTimeout(() => setAccepting(task, false), 15000)
       close()
@@ -120,7 +148,7 @@ export function AcceptCard() {
       // accepted (or changed) from elsewhere meanwhile: show where it is now, not the refusal
       const now = (await act({ type: 'evidence', task } as never).catch(() => null)) as Shown | null
       if (now && now.state !== 'ready') { setT(now); setError(null) }
-      setBusy(false)
+      setBusy(false); setDoing(null)
     }
   }
 
@@ -143,7 +171,12 @@ export function AcceptCard() {
         </>
       ) : null}
       // Accept shows while it is read too, not yet pressable; once settled only Close is left
-      buttons={settled ? null : <Primary disabled={!ready || busy} onClick={accept}>{busy ? A.ACCEPT.accepting : A.ACCEPT.accept}</Primary>}>
+      buttons={settled ? null : (
+        <>
+          <Primary soft disabled={!ready || busy} onClick={reject}>{doing === 'reject' ? A.ACCEPT.rejecting : A.ACCEPT.reject}</Primary>
+          <Primary disabled={!ready || busy} onClick={accept}>{doing === 'accept' ? A.ACCEPT.accepting : A.ACCEPT.accept}</Primary>
+        </>
+      )}>
       <div className="flex max-h-[60dvh] min-w-0 flex-col gap-4 overflow-y-auto pt-2 pb-1 text-fg">
         {!t ? <p className={error ? 'text-need-fg' : 'text-fg3'} role={error ? 'alert' : undefined}>{error ?? A.ACCEPT.reading}</p> : (
           <>
@@ -178,6 +211,17 @@ export function AcceptCard() {
                   {A.ACCEPT.details}
                 </button>
                 {details ? <div data-selectable className="pl-5"><Markdown text={A.readable(w.details)} /></div> : null}
+              </section>
+            ) : null}
+            {ready ? (
+              <section className="flex flex-col gap-2 border-t border-line pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[0.8125rem] font-medium text-fg3 phone:text-sm">{A.ACCEPT.commentLabel}</h3>
+                  <Primary soft disabled={busy || !words} onClick={send} className="h-7 text-[0.8125rem] coarse:h-9 phone:h-9">{doing === 'comment' ? A.ACCEPT.sendingComment : A.ACCEPT.sendComment}</Primary>
+                </div>
+                <TextBox label={A.ACCEPT.commentLabel} value={comment} onChange={(v) => { setComment(v); setSent(null) }} placeholder={A.ACCEPT.commentPlaceholder}
+                  className="min-h-[3.5rem] w-full rounded-[var(--row-radius)] bg-bg px-3 py-2 text-fg shadow-[inset_0_0_0_1px_var(--line2)] outline-none placeholder:text-fg3 focus:shadow-[inset_0_0_0_1px_var(--fg3)] phone:text-base" />
+                {sent ? <p role="status" className="text-ready-fg">{sent}</p> : null}
               </section>
             ) : null}
           </>
