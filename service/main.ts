@@ -5,6 +5,7 @@
 //   bun service/main.ts            run it (systemd and launchd run exactly this)
 //   SHEPHERDR_PORT=7788            the port on 127.0.0.1
 //   SHEPHERDR_WEB=on|off           serve the web app and share it on the tailnet (default on)
+//   SHEPHERDR_LAN=off              no home network link (service/lan.ts: its address, port and setting)
 // Serve from (service/host.ts): one machine serves the web app and holds the shared data; on the others the service
 // reads and writes it there, keeps their settings in step (service/sync.ts) and doesn't share /shepherdr.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
@@ -14,6 +15,7 @@ import { DATA, SOCK, TOKEN, PORT, HOME, ensureData } from "./paths.ts";
 import { holdLock } from "./lock.ts";
 import { gate, type Gate } from "./auth.ts";
 import { trustedPeer } from "./peer.ts";
+import { lanGate, lanSetting, hasAddress, type Lan } from "./lan.ts";
 import { whoami, share, served, unshare, restoreShare, type Me } from "./tailscale.ts";
 import { qrFile } from "./qr.ts";
 import { Hub } from "./hub.ts";
@@ -126,7 +128,10 @@ const readDefaults = async () => {
   } catch {}
 };
 // Settings › Web: what the service last said of the web app (tailnet() below), its QR code as a picture
-let webNow: { on: boolean; link: string | null; why: string | null; qr: string | null; serve?: any } | null = null;
+let webNow: { on: boolean; link: string | null; why: string | null; qr: string | null; serve?: any; lan?: LanNow } | null = null;
+// the home network link (lanTick below): its link while it listens, else why not
+type LanNow = { link: string | null; why: string | null };
+let lanNow: LanNow = { link: null, why: "Starting." };
 // Settings › Secrets, as the window's: each kept secret with where it is, and each agent's waiting ask with its name and
 // its narrowest scope (its space, else its machine), which Give it fills in
 function secretsPage(spaces: any[]) {
@@ -261,11 +266,11 @@ async function tailnet() {
   let qr: string | null = null;
   try { if (link && on && !why) qr = qrFile(existsSync(join(APP_DATA, "..")) ? APP_DATA : DATA, link); } catch {}
   const serve = serveNow();
-  writeFileSync(join(DATA, "web.json"), JSON.stringify({ on, link, qr, why, serve, at: Date.now() }) + "\n");
+  writeFileSync(join(DATA, "web.json"), JSON.stringify({ on, link, qr, why, serve, lan: lanNow, at: Date.now() }) + "\n");
   let picture: string | null = null;
   try { if (qr) picture = `data:image/svg+xml;base64,${Buffer.from(readFileSync(qr)).toString("base64")}`; } catch {}
   const was = JSON.stringify(webNow);
-  webNow = { on, link, why, qr: picture, serve };
+  webNow = { on, link, why, qr: picture, serve, lan: lanNow };
   if (JSON.stringify(webNow) !== was) model.rebuild();
   if (why) console.error(why);
 }
@@ -329,12 +334,16 @@ function chatView(addr: string): ChatView {
   };
 }
 
+type Srv = { upgrade: (req: Request, o: { data: any }) => boolean };
+const SOCKETS = new Set(["/api/ws", "/api/terminal", "/api/browser", "/api/voice"]);
+const pathOf = (url: URL) => (url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname);
+
 const server = Bun.serve<{ who: string }>({
   hostname: "127.0.0.1",
   port: PORT,
   async fetch(req, srv) {
     const url = new URL(req.url);
-    const path = url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname;
+    const path = pathOf(url);
     // the window asks this (lib/service.js): while jobs is true it leaves its background work to the service
     if (path === "/api/health") return json({ ok: true, version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
@@ -346,246 +355,255 @@ const server = Bun.serve<{ who: string }>({
       const there = host.hostLink();
       return there ? Response.redirect(there, 302) : new Response("Bellwethr's web app is served from another machine now.", { status: 404 });
     }
-    const socket = path === "/api/ws" || path === "/api/terminal" || path === "/api/browser" || path === "/api/voice";
+    const socket = SOCKETS.has(path);
     const viaTailnet = req.headers.has("tailscale-user-login");
     const pass = gate(req, g, socket, viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT));
     if (!pass.ok) return new Response(pass.why, { status: pass.status });
-    if (path === "/api/browser") {
-      // a task's browser (2.1's Browser panel): this machine's tasks
-      const t = compat.taskOf(url.searchParams.get("task") ?? "");
-      if (!t || t.machine) return new Response("no such browser here", { status: 404 });
-      return srv.upgrade(req, { data: { who: pass.who, browser: t.key } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
-    }
-    if (path === "/api/terminal") {
-      // a live terminal (2.1's terminal plugin): only a running one a chat names
-      const term = compat.addrOf(url.searchParams.get("chat") ?? "");
-      if (!term || term.startsWith("log:") || hub.terminals.get(term)?.state !== "live") return new Response("no such terminal", { status: 404 });
-      return srv.upgrade(req, { data: { who: pass.who, term } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
-    }
-    if (path === "/api/voice") {
-      // a voice call with a chat's running agent (the Voice add-on)
-      const key = url.searchParams.get("chat") ?? "", addr = compat.addrOf(key);
-      if (offList().includes("voice") || !addr || addr.startsWith("log:") || hub.terminals.get(addr)?.state !== "live") return new Response("no call here", { status: 404 });
-      return srv.upgrade(req, { data: { who: pass.who, voice: { key, addr } } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
-    }
-    if (socket) return srv.upgrade(req, { data: { who: pass.who } }) ? undefined : new Response("upgrade failed", { status: 400 });
-    if (path === "/api/me") return json({ login: pass.who, via: pass.via, machine: me?.host ?? null, link: me ? `https://${me.dns}/shepherdr/` : null, version: VERSION, off: offPlugins() });
-    if (path === "/api/state" && req.method === "GET") return json(store.doc.version ? store.doc : await store.load());
-    if (path === "/api/state" && req.method === "POST") {
-      const body = await req.json().catch(() => null);
-      if (!body || typeof body.key !== "string" || !/^[a-z][\w.-]{0,63}$/.test(body.key)) return json({ error: "bad key" }, 400);
-      return json(await store.set(body.key, body.value ?? null));
-    }
-    // a file a chat shows (an image sent in it), on this machine: only one that chat's messages name, or one uploaded
-    // here (/api/upload: in the message box, or on its way to an agent on another machine)
-    if (path === "/api/file") {
-      const key = url.searchParams.get("chat") ?? "", want = url.searchParams.get("path") ?? "";
-      const upload = want.startsWith(ATTACH + "/") && !want.slice(ATTACH.length + 1).includes("/") && !!statSync(want, { throwIfNoEntry: false })?.isFile();
-      const at = upload ? want : compat.fileOf(key, want);
-      const addr = compat.addrOf(key) ?? "", on = !upload && addr.includes("/") ? addr.split("/")[0] : null;
-      if (!at || !at.startsWith("/") || at.includes("/../") || (!on && !existsSync(at))) return json({ error: "not found" }, 404);
-      const named = { "cache-control": "private, max-age=3600", ...(url.searchParams.get("download") ? { "content-disposition": `attachment; filename="${at.split("/").pop()!.replace(/"/g, "")}"` } : {}) };
-      if (on) {
-        // a chat on another machine (one this machine serves the web app for): the file there, through herdr-core
-        const r = await hub.call<{ code: number; stdout: string; truncated?: boolean }>("machine.exec", { on, argv: ["cat", "--", at], timeout: 30 }, 35_000).catch(() => null);
-        if (!r || r.code !== 0 || r.truncated) return json({ error: "not found" }, 404);
-        return new Response(Buffer.from(r.stdout, "base64"), { headers: { "content-type": Bun.file(at).type || "application/octet-stream", ...named } });
-      }
-      const f = Bun.file(at);
-      return new Response(f, { headers: { "content-type": f.type || "application/octet-stream", ...named } });
-    }
-    // a recipe artifact's files (the web's recipe view asks api/artifacts/<id>/recipe?v=, /file/<path>?v=; &on=<machine>
-    // for another machine's, read there)
-    const art = /^\/api\/artifacts\/([\w.-]+)\/(recipe|file\/(.+))$/.exec(path);
-    if (art) {
-      const v = Number(url.searchParams.get("v"));
-      const on = url.searchParams.get("on") || null;
-      if (art[2] === "recipe") { const r = await artifacts.recipe(art[1], v, on); return r ? json(r) : json({ error: "No recipe here." }, 404); }
-      let rel = "";
-      try { rel = decodeURIComponent(art[3]); } catch { return json({ error: "not found" }, 404); }
-      return artifacts.file(art[1], v, rel, on);
-    }
-    if (path === "/api/upload" && req.method === "POST") {
-      // a file from the message box (+, the camera, a paste or a drop): kept where the window keeps pasted ones,
-      // data/chat-attach, until it goes with a message as its path (another machine's agent gets a copy there)
-      const form = await req.formData().catch(() => null);
-      const f = form?.get("file");
-      if (!(f instanceof File) || f.size > 25 * 1024 * 1024) return json({ error: "A file of at most 25 MB." }, 400);
-      const dir = ATTACH;
-      mkdirSync(dir, { recursive: true });
-      const name = `web-${Date.now().toString(36)}-${(f.name || "file").replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(-80) || "file"}`;
-      await Bun.write(join(dir, name), f);
-      return json({ path: join(dir, name), name: f.name });
-    }
-    if (path === "/api/dictate" && req.method === "POST") {
-      try { return json({ text: await dictate(await req.blob()) }); } catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/commands") {
-      // the "/" list above the box (core/slash.js): its CLI's commands, and for Claude Code the person's own
-      const a = compat.addrOf(url.searchParams.get("chat") ?? ""), t: any = a ? hub.terminals.get(a) : null;
-      if (!a || !t) return json({ commands: [] });
-      const kind = kindOf(t) ?? "claude", machine = a.includes("/") ? a.split("/")[0] : null;
-      const mine = kind === "claude" ? scanned((await sh(hub, SCAN, ["scan", t.foreground?.cwd ?? t.cwd ?? ""], machine).catch(() => ({ stdout: "" }))).stdout) : [];
-      return json({ commands: commandList(kind, mine), menus: [...(MENU[kind] ?? [])] });
-    }
-    if (path === "/api/folders") {
-      const m = url.searchParams.get("machine"), machine = !m || m === me?.host ? null : m;
-      const home = (await exec(hub, ["sh", "-c", 'printf %s "$HOME"'], machine).catch(() => ({ stdout: "" }))).stdout;
-      try { return json(await folders(hub, machine, url.searchParams.get("path") ?? "~", home)); } catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/newspace") {
-      // New space on a machine: its home, recent folders and where the field starts (the shown space's folder)
-      const m = url.searchParams.get("machine"), machine = !m || m === me?.host ? null : m;
-      const sp = compat.spaceOf(url.searchParams.get("place") ?? "");
-      try { return json(await newSpaceInfo(hub, machine, sp && (sp.machine ?? null) === machine ? sp.folder : null)); } catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/spaces" && req.method === "POST") {
-      const b = await req.json().catch(() => null);
-      try {
-        const machine = !b?.machine || b.machine === me?.host ? null : String(b.machine);
-        const icon = typeof b?.icon === "string" && b.icon ? b.icon.slice(0, 16) : null;
-        const place = await newSpace(hub, { machine, path: String(b?.path ?? ""), makeRepo: !!b?.makeRepo, icon, store: compat.shared! });
-        return json({ place });
-      } catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/push/key") return json({ key: await push.key() });
-    if (path === "/api/push/subscribe" && req.method === "POST") {
-      const body = await req.json().catch(() => null);
-      try { push.subscribe(body?.sub, body?.device); return json({ ok: true }); } catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/worktree" && url.searchParams.has("space")) {
-      // the tab bar's Files and Changes (Herdr's own panels): the space's folder, its uncommitted changes against HEAD
-      const sp = compat.spaceOf(url.searchParams.get("space") ?? "");
-      if (!sp) return json({ error: "No folder" }, 404);
-      try {
-        const what = url.searchParams.get("what") ?? "";
-        if (!["dir", "marks", "file", "diff", "patch"].includes(what)) throw new Error("Ask for dir, marks, file, diff or patch.");
-        const out: any = await worktree(hub, { folder: sp.folder, machine: sp.machine }, what, url.searchParams.get("path") ?? undefined);
-        // in Herdr's panels' own words, not a task's
-        const HERDR: Record<string, string> = { [(W as any).VIEW_WORDS.notGit]: "Not a git repository", [(W as any).VIEW_WORDS.folderGone]: "No folder" };
-        if (out?.error && HERDR[out.error]) out.error = HERDR[out.error];
-        return json(out);
-      } catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/worktree") {
-      const t = compat.taskOf(url.searchParams.get("task") ?? "");
-      if (!t) return json({ error: "No such task." }, 404);
-      try { return json(await worktree(hub, t.where, url.searchParams.get("what") ?? "", url.searchParams.get("path") ?? undefined)); }
-      catch (err) { return json({ error: (err as Error).message }, 400); }
-    }
-    if (path === "/api/activity") {
-      const addr = compat.addrOf(url.searchParams.get("chat") ?? "");
-      const r = addr ? live.chats?.reader(addr) : null;
-      const id = url.searchParams.get("id") ?? "";
-      // a background shell's or watcher's last lines (core/bg-jobs.js), asked again every few seconds while shown
-      if (url.searchParams.get("what") === "job") {
-        const out = id.startsWith("b:") && r ? await r.jobOutput(id.slice(2)).catch(() => null) : null;
-        return json(out === null ? { error: "It isn't running any more." } : { output: out });
-      }
-      return json(await activity(r, id));
-    }
-    if (path === "/api/action" && req.method === "POST") {
-      const body = await req.json().catch(() => null);
-      if (body?.type === "secret" && typeof body.name === "string" && typeof body.level === "string") {
-        // a value goes straight to the vault (herdr-secret set, from stdin); the agent hears its name only
-        try {
-          const card = body.card && typeof body.card.chat === "string" ? { address: compat.addrOf(body.card.chat) ?? "" } : undefined;
-          if (card && !card.address) throw new Error("That agent isn't here any more.");
-          // only an explicit null declines or removes; a missing or odd value is a failed request, never a "declined"
-          if (body.value !== null && typeof body.value !== "string") throw new Error("No value came with that. Nothing was kept.");
-          await secrets.keep(body.level, body.name, body.value, card);
-          await refreshSecrets();
-          return json({ ok: true });
-        } catch (err) { return new Response((err as Error).message, { status: 400 }); }
-      }
-      if (body?.type === "setting" && body.key === "notify") {
-        // a space's Notify (from its menu or Settings), or Everywhere's, in 3.0's shared "notify"
-        const v = typeof body.value === "string" ? body.value : null, n = model.value("notify") ?? {};
-        const next = !body.place || body.place === "all" ? withEverywhere(n, v) : withSpace(n, String(body.place), v);
-        await store.set("notify", next);
-        return json({ ok: true });
-      }
-      if (body?.type === "setting" && typeof body.key === "string" && body.key.startsWith("notify.machine@")) {
-        // Reset of what a machine set before machine scope went (the window's Notify rows under Everywhere's)
-        await store.set("notify", (NF as any).withMachine(model.value("notify") ?? {}, body.key.slice("notify.machine@".length), null));
-        return json({ ok: true });
-      }
-      if (body?.type === "setting" && typeof body.key === "string" && body.key.startsWith("autopilot.") && typeof body.place === "string") {
-        try { await setPilot(body.place, body.key, typeof body.value === "string" ? body.value : null); await model.readAutopilot(); model.rebuild(); return json({ ok: true }); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "autopilot-run" && typeof body.place === "string") {
-        try { await runPilot(body.place); await model.readAutopilot(); model.rebuild(); return json({ ok: true }); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "setting" && body.key === "web.serve") {
-        // Settings › Web's Serve from, confirmed: the machine by its line in the picker
-        const row = serveNow().rows.find((r) => r.label === body.value);
-        if (!row) return json({ ok: false, error: "That machine isn't linked." });
-        if (row.serves) return json({ ok: true });
-        if (moving && !moving.error) return json({ ok: false, error: `Already moving it to ${moving.to}.` });
-        void serveFrom(row.here ? null : row.name).catch(() => {});
-        return json({ ok: true });
-      }
-      if (body?.type === "setting" && typeof body.key === "string" && /^(window|addon)\./.test(body.key)) {
-        try { await setWindow(body.key, typeof body.value === "string" ? body.value : null, (k, v) => store.set(k, v)); return json({ ok: true }); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "setting" && typeof body.key === "string") {
-        try {
-          // a space's own: its name, machine and repo folder go with it (herdr-task finds a space's settings by folder)
-          const level = typeof body.place === "string" ? body.place : "all";
-          const sp = level !== "all" && !level.startsWith("m:") ? model.spaceById(level) : null;
-          const folder = sp ? (await exec(hub, ["git", "-C", sp.folder || "~", "rev-parse", "--show-toplevel"], sp.machine ?? null).catch(() => null))?.stdout.trim() || sp.folder : null;
-          const value = typeof body.value === "string" ? body.value : null;
-          // Home Coordinator's Make home space (and turning it on), as the window's: herdr-task's home round makes one
-          const home = /^machine\.(makehome|home)@([\w.-]+)$/.exec(body.key);
-          if (home && (home[1] === "makehome" || value === "on")) await store.set("home.makereq", { machine: home[2] === "local" ? null : home[2], at: Date.now() });
-          if (home?.[1] === "makehome") return json({ ok: true });
-          // Base branch: checked before it's saved, here or on origin as git last fetched it (the window's words)
-          if (body.key === "tasks.base" && value?.trim()) {
-            const want = value.trim();
-            const there = SC.branchShape(want) && sp && (await Promise.all([`refs/heads/${want}`, `refs/remotes/origin/${want}`].map((ref) =>
-              exec(hub, ["git", "-C", folder || sp.folder || "~", "show-ref", "--verify", "--quiet", ref], sp.machine ?? null).catch(() => null)))).some((r) => r?.code === 0);
-            if (!there) return json({ ok: false, error: SC.BASE.missing(want) });
-          }
-          settings.set(body.key, value, level, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder } : null);
-          return json({ ok: true });
-        } catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "template" && typeof body.role === "string") {
-        try { return json({ ok: true, text: settings.template(body.role, typeof body.text === "string" ? body.text : undefined) }); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "limits-check") { await machines.checkNow(); return json({ ok: true }); }
-      if (body?.type === "serve-from") {
-        // Settings › Web's Serve from: the move runs on (the page sees it in Settings › Web as it goes)
-        const m = typeof body.machine === "string" && body.machine && body.machine !== host.me?.name ? body.machine : null;
-        if (m !== null && !host.machines.has(m)) return json({ ok: false, error: "That machine isn't linked." });
-        if (moving && !moving.error) return json({ ok: false, error: `Already moving it to ${moving.to}.` });
-        void serveFrom(m).catch(() => {});
-        return json({ ok: true });
-      }
-      if (body?.type === "role-info") {
-        // Settings › Agents' model menu (the window's, settings mode): every installed CLI's models, levels, Fast and
-        // permission modes
-        try { if (!settings.choices) await readDefaults(); return json({ ok: true, menus: settings.choices?.menus ?? {}, permDefault: settings.choices?.permDefault ?? {}, clis: await compat.agents!.choices(null) }); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "inbox-reply" && typeof body.id === "string") {
-        try { return json(await inbox.reply(body.id, typeof body.text === "string" ? body.text : "", typeof body.machine === "string" ? body.machine : null)); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      if (body?.type === "inbox-dismiss" && typeof body.id === "string") {
-        try { return json(await inbox.dismiss(body.id, typeof body.machine === "string" ? body.machine : null)); }
-        catch (err) { return json({ ok: false, error: (err as Error).message }); }
-      }
-      try { return json(await act(hub, body, compat)); } catch (err) { return new Response((err as Error).message, { status: 400 }); }
-    }
-    if (path.startsWith("/api/")) return json({ error: "not found" }, 404);
-    return file(path);
+    return handle(req, srv, url, path, socket, pass);
   },
-  websocket: {
+  websocket: sockets(),
+});
+
+/** What a caller a gate let in asks for: the same on every way in. */
+async function handle(req: Request, srv: Srv, url: URL, path: string, socket: boolean, pass: { who: string; via: string }): Promise<Response | undefined> {
+  if (path === "/api/browser") {
+    // a task's browser (2.1's Browser panel): this machine's tasks
+    const t = compat.taskOf(url.searchParams.get("task") ?? "");
+    if (!t || t.machine) return new Response("no such browser here", { status: 404 });
+    return srv.upgrade(req, { data: { who: pass.who, browser: t.key } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
+  }
+  if (path === "/api/terminal") {
+    // a live terminal (2.1's terminal plugin): only a running one a chat names
+    const term = compat.addrOf(url.searchParams.get("chat") ?? "");
+    if (!term || term.startsWith("log:") || hub.terminals.get(term)?.state !== "live") return new Response("no such terminal", { status: 404 });
+    return srv.upgrade(req, { data: { who: pass.who, term } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
+  }
+  if (path === "/api/voice") {
+    // a voice call with a chat's running agent (the Voice add-on)
+    const key = url.searchParams.get("chat") ?? "", addr = compat.addrOf(key);
+    if (offList().includes("voice") || !addr || addr.startsWith("log:") || hub.terminals.get(addr)?.state !== "live") return new Response("no call here", { status: 404 });
+    return srv.upgrade(req, { data: { who: pass.who, voice: { key, addr } } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
+  }
+  if (socket) return srv.upgrade(req, { data: { who: pass.who } }) ? undefined : new Response("upgrade failed", { status: 400 });
+  if (path === "/api/me") return json({ login: pass.who, via: pass.via, machine: me?.host ?? null, link: me ? `https://${me.dns}/shepherdr/` : null, version: VERSION, off: offPlugins() });
+  if (path === "/api/state" && req.method === "GET") return json(store.doc.version ? store.doc : await store.load());
+  if (path === "/api/state" && req.method === "POST") {
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body.key !== "string" || !/^[a-z][\w.-]{0,63}$/.test(body.key)) return json({ error: "bad key" }, 400);
+    return json(await store.set(body.key, body.value ?? null));
+  }
+  // a file a chat shows (an image sent in it), on this machine: only one that chat's messages name, or one uploaded
+  // here (/api/upload: in the message box, or on its way to an agent on another machine)
+  if (path === "/api/file") {
+    const key = url.searchParams.get("chat") ?? "", want = url.searchParams.get("path") ?? "";
+    const upload = want.startsWith(ATTACH + "/") && !want.slice(ATTACH.length + 1).includes("/") && !!statSync(want, { throwIfNoEntry: false })?.isFile();
+    const at = upload ? want : compat.fileOf(key, want);
+    const addr = compat.addrOf(key) ?? "", on = !upload && addr.includes("/") ? addr.split("/")[0] : null;
+    if (!at || !at.startsWith("/") || at.includes("/../") || (!on && !existsSync(at))) return json({ error: "not found" }, 404);
+    const named = { "cache-control": "private, max-age=3600", ...(url.searchParams.get("download") ? { "content-disposition": `attachment; filename="${at.split("/").pop()!.replace(/"/g, "")}"` } : {}) };
+    if (on) {
+      // a chat on another machine (one this machine serves the web app for): the file there, through herdr-core
+      const r = await hub.call<{ code: number; stdout: string; truncated?: boolean }>("machine.exec", { on, argv: ["cat", "--", at], timeout: 30 }, 35_000).catch(() => null);
+      if (!r || r.code !== 0 || r.truncated) return json({ error: "not found" }, 404);
+      return new Response(Buffer.from(r.stdout, "base64"), { headers: { "content-type": Bun.file(at).type || "application/octet-stream", ...named } });
+    }
+    const f = Bun.file(at);
+    return new Response(f, { headers: { "content-type": f.type || "application/octet-stream", ...named } });
+  }
+  // a recipe artifact's files (the web's recipe view asks api/artifacts/<id>/recipe?v=, /file/<path>?v=; &on=<machine>
+  // for another machine's, read there)
+  const art = /^\/api\/artifacts\/([\w.-]+)\/(recipe|file\/(.+))$/.exec(path);
+  if (art) {
+    const v = Number(url.searchParams.get("v"));
+    const on = url.searchParams.get("on") || null;
+    if (art[2] === "recipe") { const r = await artifacts.recipe(art[1], v, on); return r ? json(r) : json({ error: "No recipe here." }, 404); }
+    let rel = "";
+    try { rel = decodeURIComponent(art[3]); } catch { return json({ error: "not found" }, 404); }
+    return artifacts.file(art[1], v, rel, on);
+  }
+  if (path === "/api/upload" && req.method === "POST") {
+    // a file from the message box (+, the camera, a paste or a drop): kept where the window keeps pasted ones,
+    // data/chat-attach, until it goes with a message as its path (another machine's agent gets a copy there)
+    const form = await req.formData().catch(() => null);
+    const f = form?.get("file");
+    if (!(f instanceof File) || f.size > 25 * 1024 * 1024) return json({ error: "A file of at most 25 MB." }, 400);
+    const dir = ATTACH;
+    mkdirSync(dir, { recursive: true });
+    const name = `web-${Date.now().toString(36)}-${(f.name || "file").replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(-80) || "file"}`;
+    await Bun.write(join(dir, name), f);
+    return json({ path: join(dir, name), name: f.name });
+  }
+  if (path === "/api/dictate" && req.method === "POST") {
+    try { return json({ text: await dictate(await req.blob()) }); } catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/commands") {
+    // the "/" list above the box (core/slash.js): its CLI's commands, and for Claude Code the person's own
+    const a = compat.addrOf(url.searchParams.get("chat") ?? ""), t: any = a ? hub.terminals.get(a) : null;
+    if (!a || !t) return json({ commands: [] });
+    const kind = kindOf(t) ?? "claude", machine = a.includes("/") ? a.split("/")[0] : null;
+    const mine = kind === "claude" ? scanned((await sh(hub, SCAN, ["scan", t.foreground?.cwd ?? t.cwd ?? ""], machine).catch(() => ({ stdout: "" }))).stdout) : [];
+    return json({ commands: commandList(kind, mine), menus: [...(MENU[kind] ?? [])] });
+  }
+  if (path === "/api/folders") {
+    const m = url.searchParams.get("machine"), machine = !m || m === me?.host ? null : m;
+    const home = (await exec(hub, ["sh", "-c", 'printf %s "$HOME"'], machine).catch(() => ({ stdout: "" }))).stdout;
+    try { return json(await folders(hub, machine, url.searchParams.get("path") ?? "~", home)); } catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/newspace") {
+    // New space on a machine: its home, recent folders and where the field starts (the shown space's folder)
+    const m = url.searchParams.get("machine"), machine = !m || m === me?.host ? null : m;
+    const sp = compat.spaceOf(url.searchParams.get("place") ?? "");
+    try { return json(await newSpaceInfo(hub, machine, sp && (sp.machine ?? null) === machine ? sp.folder : null)); } catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/spaces" && req.method === "POST") {
+    const b = await req.json().catch(() => null);
+    try {
+      const machine = !b?.machine || b.machine === me?.host ? null : String(b.machine);
+      const icon = typeof b?.icon === "string" && b.icon ? b.icon.slice(0, 16) : null;
+      const place = await newSpace(hub, { machine, path: String(b?.path ?? ""), makeRepo: !!b?.makeRepo, icon, store: compat.shared! });
+      return json({ place });
+    } catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/push/key") return json({ key: await push.key() });
+  if (path === "/api/push/subscribe" && req.method === "POST") {
+    const body = await req.json().catch(() => null);
+    try { push.subscribe(body?.sub, body?.device); return json({ ok: true }); } catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/worktree" && url.searchParams.has("space")) {
+    // the tab bar's Files and Changes (Herdr's own panels): the space's folder, its uncommitted changes against HEAD
+    const sp = compat.spaceOf(url.searchParams.get("space") ?? "");
+    if (!sp) return json({ error: "No folder" }, 404);
+    try {
+      const what = url.searchParams.get("what") ?? "";
+      if (!["dir", "marks", "file", "diff", "patch"].includes(what)) throw new Error("Ask for dir, marks, file, diff or patch.");
+      const out: any = await worktree(hub, { folder: sp.folder, machine: sp.machine }, what, url.searchParams.get("path") ?? undefined);
+      // in Herdr's panels' own words, not a task's
+      const HERDR: Record<string, string> = { [(W as any).VIEW_WORDS.notGit]: "Not a git repository", [(W as any).VIEW_WORDS.folderGone]: "No folder" };
+      if (out?.error && HERDR[out.error]) out.error = HERDR[out.error];
+      return json(out);
+    } catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/worktree") {
+    const t = compat.taskOf(url.searchParams.get("task") ?? "");
+    if (!t) return json({ error: "No such task." }, 404);
+    try { return json(await worktree(hub, t.where, url.searchParams.get("what") ?? "", url.searchParams.get("path") ?? undefined)); }
+    catch (err) { return json({ error: (err as Error).message }, 400); }
+  }
+  if (path === "/api/activity") {
+    const addr = compat.addrOf(url.searchParams.get("chat") ?? "");
+    const r = addr ? live.chats?.reader(addr) : null;
+    const id = url.searchParams.get("id") ?? "";
+    // a background shell's or watcher's last lines (core/bg-jobs.js), asked again every few seconds while shown
+    if (url.searchParams.get("what") === "job") {
+      const out = id.startsWith("b:") && r ? await r.jobOutput(id.slice(2)).catch(() => null) : null;
+      return json(out === null ? { error: "It isn't running any more." } : { output: out });
+    }
+    return json(await activity(r, id));
+  }
+  if (path === "/api/action" && req.method === "POST") {
+    const body = await req.json().catch(() => null);
+    if (body?.type === "secret" && typeof body.name === "string" && typeof body.level === "string") {
+      // a value goes straight to the vault (herdr-secret set, from stdin); the agent hears its name only
+      try {
+        const card = body.card && typeof body.card.chat === "string" ? { address: compat.addrOf(body.card.chat) ?? "" } : undefined;
+        if (card && !card.address) throw new Error("That agent isn't here any more.");
+        // only an explicit null declines or removes; a missing or odd value is a failed request, never a "declined"
+        if (body.value !== null && typeof body.value !== "string") throw new Error("No value came with that. Nothing was kept.");
+        await secrets.keep(body.level, body.name, body.value, card);
+        await refreshSecrets();
+        return json({ ok: true });
+      } catch (err) { return new Response((err as Error).message, { status: 400 }); }
+    }
+    if (body?.type === "setting" && body.key === "notify") {
+      // a space's Notify (from its menu or Settings), or Everywhere's, in 3.0's shared "notify"
+      const v = typeof body.value === "string" ? body.value : null, n = model.value("notify") ?? {};
+      const next = !body.place || body.place === "all" ? withEverywhere(n, v) : withSpace(n, String(body.place), v);
+      await store.set("notify", next);
+      return json({ ok: true });
+    }
+    if (body?.type === "setting" && typeof body.key === "string" && body.key.startsWith("notify.machine@")) {
+      // Reset of what a machine set before machine scope went (the window's Notify rows under Everywhere's)
+      await store.set("notify", (NF as any).withMachine(model.value("notify") ?? {}, body.key.slice("notify.machine@".length), null));
+      return json({ ok: true });
+    }
+    if (body?.type === "setting" && typeof body.key === "string" && body.key.startsWith("autopilot.") && typeof body.place === "string") {
+      try { await setPilot(body.place, body.key, typeof body.value === "string" ? body.value : null); await model.readAutopilot(); model.rebuild(); return json({ ok: true }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "autopilot-run" && typeof body.place === "string") {
+      try { await runPilot(body.place); await model.readAutopilot(); model.rebuild(); return json({ ok: true }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "setting" && body.key === "web.serve") {
+      // Settings › Web's Serve from, confirmed: the machine by its line in the picker
+      const row = serveNow().rows.find((r) => r.label === body.value);
+      if (!row) return json({ ok: false, error: "That machine isn't linked." });
+      if (row.serves) return json({ ok: true });
+      if (moving && !moving.error) return json({ ok: false, error: `Already moving it to ${moving.to}.` });
+      void serveFrom(row.here ? null : row.name).catch(() => {});
+      return json({ ok: true });
+    }
+    if (body?.type === "setting" && typeof body.key === "string" && /^(window|addon)\./.test(body.key)) {
+      try { await setWindow(body.key, typeof body.value === "string" ? body.value : null, (k, v) => store.set(k, v)); return json({ ok: true }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "setting" && typeof body.key === "string") {
+      try {
+        // a space's own: its name, machine and repo folder go with it (herdr-task finds a space's settings by folder)
+        const level = typeof body.place === "string" ? body.place : "all";
+        const sp = level !== "all" && !level.startsWith("m:") ? model.spaceById(level) : null;
+        const folder = sp ? (await exec(hub, ["git", "-C", sp.folder || "~", "rev-parse", "--show-toplevel"], sp.machine ?? null).catch(() => null))?.stdout.trim() || sp.folder : null;
+        const value = typeof body.value === "string" ? body.value : null;
+        // Home Coordinator's Make home space (and turning it on), as the window's: herdr-task's home round makes one
+        const home = /^machine\.(makehome|home)@([\w.-]+)$/.exec(body.key);
+        if (home && (home[1] === "makehome" || value === "on")) await store.set("home.makereq", { machine: home[2] === "local" ? null : home[2], at: Date.now() });
+        if (home?.[1] === "makehome") return json({ ok: true });
+        // Base branch: checked before it's saved, here or on origin as git last fetched it (the window's words)
+        if (body.key === "tasks.base" && value?.trim()) {
+          const want = value.trim();
+          const there = SC.branchShape(want) && sp && (await Promise.all([`refs/heads/${want}`, `refs/remotes/origin/${want}`].map((ref) =>
+            exec(hub, ["git", "-C", folder || sp.folder || "~", "show-ref", "--verify", "--quiet", ref], sp.machine ?? null).catch(() => null)))).some((r) => r?.code === 0);
+          if (!there) return json({ ok: false, error: SC.BASE.missing(want) });
+        }
+        settings.set(body.key, value, level, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder } : null);
+        return json({ ok: true });
+      } catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "template" && typeof body.role === "string") {
+      try { return json({ ok: true, text: settings.template(body.role, typeof body.text === "string" ? body.text : undefined) }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "limits-check") { await machines.checkNow(); return json({ ok: true }); }
+    if (body?.type === "serve-from") {
+      // Settings › Web's Serve from: the move runs on (the page sees it in Settings › Web as it goes)
+      const m = typeof body.machine === "string" && body.machine && body.machine !== host.me?.name ? body.machine : null;
+      if (m !== null && !host.machines.has(m)) return json({ ok: false, error: "That machine isn't linked." });
+      if (moving && !moving.error) return json({ ok: false, error: `Already moving it to ${moving.to}.` });
+      void serveFrom(m).catch(() => {});
+      return json({ ok: true });
+    }
+    if (body?.type === "role-info") {
+      // Settings › Agents' model menu (the window's, settings mode): every installed CLI's models, levels, Fast and
+      // permission modes
+      try { if (!settings.choices) await readDefaults(); return json({ ok: true, menus: settings.choices?.menus ?? {}, permDefault: settings.choices?.permDefault ?? {}, clis: await compat.agents!.choices(null) }); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "inbox-reply" && typeof body.id === "string") {
+      try { return json(await inbox.reply(body.id, typeof body.text === "string" ? body.text : "", typeof body.machine === "string" ? body.machine : null)); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    if (body?.type === "inbox-dismiss" && typeof body.id === "string") {
+      try { return json(await inbox.dismiss(body.id, typeof body.machine === "string" ? body.machine : null)); }
+      catch (err) { return json({ ok: false, error: (err as Error).message }); }
+    }
+    try { return json(await act(hub, body, compat)); } catch (err) { return new Response((err as Error).message, { status: 400 }); }
+  }
+  if (path.startsWith("/api/")) return json({ error: "not found" }, 404);
+  return file(path);
+}
+
+function sockets(): Bun.WebSocketHandler<{ who: string }> {
+  return {
     open(ws) {
       const d: any = ws.data;
       const page = { send: (x: any) => { ws.send(x); }, close: () => ws.close(), buffered: () => ws.getBufferedAmount() };
@@ -596,9 +614,45 @@ const server = Bun.serve<{ who: string }>({
     },
     message(ws, msg) { const d: any = ws.data; if (d.voice) d.bridge?.message(msg); else if (d.bridge) d.bridge.message(String(msg)); else live.message(ws, String(msg)); },
     close(ws) { const d: any = ws.data; if (d.bridge) d.bridge.end(); else live.leave(ws); },
-  },
-});
+  };
+}
+
+// The home network link (service/lan.ts): its own listener on the home LAN address, never 0.0.0.0, with its own gate.
+// Checked once a minute: it starts once the address is there (a late DHCP lease) and stops when the address goes or
+// it is switched off. Without it the service runs on, and the log and Settings › Web say why.
+let lanServer: ReturnType<typeof Bun.serve> | null = null;
+let lan: Lan | null = null;
+function lanFetch(req: Request, srv: Srv & { requestIP: (r: Request) => { address: string } | null }) {
+  const url = new URL(req.url), path = pathOf(url), socket = SOCKETS.has(path);
+  const pass = lan ? lanGate(req, lan, srv.requestIP(req)?.address, socket) : { ok: false as const, status: 503, why: "not listening" };
+  if (!pass.ok) return new Response(pass.why, { status: pass.status });
+  if (!webOn()) return new Response("Bellwethr's web app is off (Bellwethr settings › Window › Add-ons).", { status: 404 });
+  if (!host.serving()) return new Response("Bellwethr's web app is served from another machine now.", { status: 404 });
+  return handle(req, srv, url, path, socket, pass);
+}
+function lanTick() {
+  const s = lanSetting(SETTINGS);
+  const want = s.on && hasAddress(s.address) ? `${s.address}:${s.port}` : null;
+  let why = !s.on ? `Off: ${s.why}.` : !want ? `${s.address} isn't on this machine now.` : null;
+  if (lanServer && (!lan || `${lan.address}:${lan.port}` !== want)) { lanServer.stop(true); lanServer = null; lan = null; }
+  if (s.on && want && !lanServer) {
+    try {
+      lan = { address: s.address, port: s.port };
+      lanServer = Bun.serve<{ who: string }>({ hostname: s.address, port: s.port, fetch: lanFetch as any, websocket: sockets() });
+    } catch (err) {
+      lan = null;
+      why = `Can't listen on ${want}: ${(err as Error).message}`;
+    }
+  }
+  const now: LanNow = lanServer && lan ? { link: `http://${lan.address}:${lan.port}/`, why: null } : { link: null, why };
+  if (JSON.stringify(now) === JSON.stringify(lanNow)) return;
+  lanNow = now;
+  console.error(`home network link: ${now.link ?? now.why}`);
+  if (webNow) { webNow = { ...webNow, lan: now }; model.rebuild(); }
+}
+lanTick();
+setInterval(lanTick, 60_000);
 
 console.log(`Bellwethr ${VERSION} on http://127.0.0.1:${server.port} (data ${DATA})${me && webOn() ? `, https://${me.dns}/shepherdr/` : ""}`);
 
-for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { server.stop(true); release(); process.exit(0); });
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { server.stop(true); lanServer?.stop(true); release(); process.exit(0); });

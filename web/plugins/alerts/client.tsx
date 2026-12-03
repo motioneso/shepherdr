@@ -5,6 +5,7 @@ import { Toasts } from './toasts.tsx'
 
 /** Ask this device for push alerts (the app must be installed to the home screen on an iPhone). */
 export async function subscribePush(): Promise<string> {
+  if (!isSecureContext) return 'Alerts need the secure tailnet link. The home network link is plain http, where browsers give no push alerts.'
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return 'This browser has no push alerts. On an iPhone, add Bellwethr to the home screen first.'
   const reg = await navigator.serviceWorker.register('sw.js')
   const perm = await Notification.requestPermission()

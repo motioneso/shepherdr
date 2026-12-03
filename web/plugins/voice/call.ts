@@ -52,6 +52,8 @@ let waiting: ArrayBuffer[] = []
 
 export async function startCall(chatKey: string, onError: (message: string) => void = () => undefined) {
   stopCall()
+  // a browser gives the microphone only to a secure page: not on the home network's plain http link
+  if (!isSecureContext) { onError('Voice calls need the secure tailnet link. The home network link is plain http, where browsers give no microphone.'); return }
   const url = new URL(`api/voice?chat=${encodeURIComponent(chatKey)}`, location.href)
   url.protocol = url.protocol.replace('http', 'ws')
   ws = new WebSocket(url)

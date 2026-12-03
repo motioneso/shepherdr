@@ -142,7 +142,7 @@ export class Settings {
   private homes: Record<string, any> | null = null;
 
   /** Web, as the window's page: the web app's state, then its link (Copy) and its QR code to open it on a phone. */
-  private web(w: { on: boolean; link: string | null; why: string | null; qr?: string | null; serve?: Serve }): SettingSection {
+  private web(w: { on: boolean; link: string | null; why: string | null; qr?: string | null; serve?: Serve; lan?: { link: string | null; why: string | null } }): SettingSection {
     const rows: SettingRow[] = [{ label: WEB.title, key: "", value: "", hint: webState(!w.on, true, w), fixed: true }];
     // Serve from (core/host.js): the machine serving it now, and every connected one to move it to
     const sv = w.serve;
@@ -153,6 +153,10 @@ export class Settings {
     }
     const shown = w.on && w.link && !w.why;
     if (shown) rows.push({ label: WEB.link, key: "web.link", value: "", hint: w.link!, copy: w.link!, fixed: true });
+    // the home network link (service/lan.ts): plain http, for a device on the home network without Tailscale
+    if (w.on && w.lan && !sv?.host) rows.push(w.lan.link
+      ? { label: "Home network link", key: "web.lan", value: "", hint: w.lan.link, copy: w.lan.link, fixed: true }
+      : { label: "Home network link", key: "web.lan", value: "", hint: w.lan.why ?? "Off.", fixed: true });
     return { name: title("web"), global: true, rows, ...(shown && w.qr ? { qr: w.qr, qrTitle: WEB.phone } : {}) };
   }
 

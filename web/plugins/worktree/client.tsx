@@ -7,6 +7,7 @@
 import clsx from 'clsx'
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { definePlugin, setUI, useStore } from '@client/kernel.ts'
+import { copyText } from '@client/copy.ts'
 import { escapeHtml, highlighter, HIGHLIGHT_MAX, highlightLine, highlightLines, languageOf, loadHighlighter } from '@client/highlight.ts'
 import { BackIcon, CheckCircleIcon, ClockIcon, CopyIcon, DiffIcon, FileIcon, FolderIcon, ic, IconButton, MinusCircleIcon, NextIcon, OpenIcon, PrIcon, Small, XCircleIcon } from '@client/ui.tsx'
 import type { Diff, DiffFile, FileText, Patch, PrCheck, PullRequest, Task } from '@shared/types.ts'
@@ -400,7 +401,7 @@ function PrView({ task }: { task: Task }) {
     )
   }
   const copy = () => {
-    void navigator.clipboard?.writeText(pr.url).catch(() => undefined)
+    void copyText(pr.url).catch(() => undefined)
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }

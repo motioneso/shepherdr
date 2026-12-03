@@ -1,12 +1,13 @@
-// Who may use the service. Two ways in, nothing else:
+// Who may use the service through 127.0.0.1. Two ways in, nothing else:
 // - through tailscale serve: Tailscale's login header must be the machine owner's, on the machine's own name, on a
 //   connection tailscaled (or the owner) opened (peer.ts: another user here can't just send the header);
 // - on this machine (the Herdr window, the CLI): the token in ~/.herdr/shepherdr/token, on 127.0.0.1.
 // Writes and sockets also need the page's own origin, and writes a header no plain form or link can send.
-// The service listens on 127.0.0.1 only, so the tailnet reaches it through tailscale serve alone.
+// This listener is on 127.0.0.1 only, so the tailnet reaches it through tailscale serve alone. The home network has its
+// own listener and its own gate (lan.ts).
 
 export type Gate = { owner: string | null; dns: string | null; port: number; token: string };
-export type Pass = { ok: true; who: string; via: "tailnet" | "local" } | { ok: false; status: number; why: string };
+export type Pass = { ok: true; who: string; via: "tailnet" | "local" | "lan" } | { ok: false; status: number; why: string };
 
 const READS = new Set(["GET", "HEAD"]);
 

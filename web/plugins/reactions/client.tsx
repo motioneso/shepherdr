@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { act, definePlugin, setUI, useStore, useUI } from '@client/kernel.ts'
 import { AWAY, buzz, moveTo, project, settleMs, SPRING, useMotion } from '@client/motion.ts'
 import { useDialogFocus } from '@client/focus.ts'
+import { copyText } from '@client/copy.ts'
 import { follow as followFinger, mayPanDown } from '@client/gestures.ts'
 import { ClockIcon, CopyIcon, ic, MenuItem, PlusIcon, ReplyIcon, SearchIcon } from '@client/ui.tsx'
 
@@ -381,7 +382,7 @@ function Lifted({ msg, chat }: { msg: Message; chat: string }) {
                 icon={<CopyIcon className={ic} />}
                 onClick={() => {
                   // in the tap itself: Safari copies only then
-                  navigator.clipboard?.writeText(text).catch(() => {})
+                  copyText(text).catch(() => {})
                   leave()
                 }}
               >
