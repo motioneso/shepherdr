@@ -1391,6 +1391,11 @@ export function taskInMiddle(ui: UI, snap: Snapshot | null) {
   return ui.device !== 'phone' && !panesHere(ui).length && !!snap && listsPinned(ui, snap) && !!taskOf(snap, ui.task) && !focusHere(ui, snap)
 }
 
+/** a task open over the right pane (not in the middle, not a phone's own page) */
+export function taskCoversPane(ui: UI, snap: Snapshot | null) {
+  return !!snap && !!ui.task && !taskInMiddle(ui, snap) && !!taskOf(snap, ui.task)
+}
+
 /* ---------- an open task's side panel ---------- */
 
 /** the side panel has a column here: a desktop with a task open whose agent has started */

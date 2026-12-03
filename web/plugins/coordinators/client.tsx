@@ -10,9 +10,10 @@ import clsx from 'clsx'
 import { DeafenControl } from './DeafenControl.tsx'
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent } from 'react'
 import { attentionCounts } from '@client/attention.ts'
+import { panelClick } from '@client/panel-click.ts'
 import { openRole } from '@client/screens/Role.tsx'
 import { openWorktree } from '@client/screens/Worktree.tsx'
-import { act, definePlugin, getState, has, registry, removeSpace, setUI, useSnap, useStore, useUI } from '@client/kernel.ts'
+import { act, definePlugin, getState, has, registry, removeSpace, setUI, taskCoversPane, useSnap, useStore, useUI, type UI } from '@client/kernel.ts'
 import { Dialog } from '@client/rowmenu.tsx'
 import { sectionOf, Switch } from '@client/Settings.tsx'
 import { AttentionBadge, DiffIcon, Dot, field, FolderIcon, ic, IconButton, InboxBadge, InboxIcon, KeyboardIcon, Menu, MenuItem, MenuLabel, MenuSeparator, ModelIcon, MoreIcon, PageIcon, PlanIcon, PlusIcon, Primary, RenameIcon, RestartIcon, SplitIcon, TasksIcon, TermIcon, XIcon } from '@client/ui.tsx'
@@ -376,8 +377,10 @@ function PanelButton({ place, id, label, Icon, roomy, badge }: { place: Place; i
       aria-pressed={on}
       aria-label={label}
       onClick={() => {
-        setUI(on ? { sideShut: true, inboxCard: null } : { side: id, sideShut: false, ...(id !== 'inbox' ? { inboxCard: null } : {}) })
-        panels.save(place.id, on ? null : id)
+        const { ui, snap } = getState()
+        const patch = panelClick(ui, id, taskCoversPane(ui, snap))
+        setUI(patch as Partial<UI>)
+        panels.save(place.id, patch.sideShut ? null : id)
       }}
       className={clsx('press-dim flex h-7 shrink-0 items-center gap-1.5 rounded-full pl-2 text-[0.8125rem] coarse:h-9', roomy || on || badge ? 'pr-2.5' : 'pr-2', on ? 'bg-sel text-fg' : 'text-fg2 hover:bg-hover hover:text-fg')}
     >
