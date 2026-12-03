@@ -34,6 +34,7 @@
   --fg3: #76767f;
   --line: rgb(9 9 11 / 0.07);
   --line2: rgb(9 9 11 / 0.12);
+  --soft-edge: rgb(9 9 11 / 0.24);
   --hover: rgb(9 9 11 / 0.035);
   --sel: rgb(9 9 11 / 0.06);
   --well: #fafafa;
@@ -104,7 +105,7 @@
   --dialog-shadow: 0 0 0 1px var(--line2), 0 24px 64px rgb(0 0 0 / 0.25);
   --toast-shadow: 0 0 0 1px var(--line2), 0 12px 32px rgb(0 0 0 / 0.18);
   --seg-shadow: 0 0 0 1px var(--line2), 0 1px 2px rgb(0 0 0 / 0.06);
-  --soft-shadow: inset 0 0 0 1px var(--line2), 0 1px 2px rgb(0 0 0 / 0.05);
+  --soft-shadow: inset 0 0 0 1px var(--soft-edge), 0 1px 2px rgb(0 0 0 / 0.05);
   --box-shadow: inset 0 0 0 1px var(--line2), 0 1px 2px rgb(0 0 0 / 0.03);
   /* the message box while you type in it: its edge a shade darker, never a bright ring */
   --box-focus-shadow: inset 0 0 0 1px rgb(9 9 11 / 0.22), 0 1px 3px rgb(0 0 0 / 0.06);
@@ -119,6 +120,7 @@
   --fg3: #7c7c85;
   --line: rgb(255 255 255 / 0.07);
   --line2: rgb(255 255 255 / 0.12);
+  --soft-edge: rgb(255 255 255 / 0.26);
   --hover: rgb(255 255 255 / 0.04);
   --sel: rgb(255 255 255 / 0.07);
   --well: #111114;
@@ -155,7 +157,7 @@
   --dialog-shadow: 0 0 0 1px var(--line2);
   --toast-shadow: 0 0 0 1px var(--line2);
   --seg-shadow: 0 0 0 1px var(--line2);
-  --soft-shadow: inset 0 0 0 1px var(--line2);
+  --soft-shadow: inset 0 0 0 1px var(--soft-edge);
   --box-shadow: inset 0 0 0 1px var(--line2);
   --box-focus-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
 }

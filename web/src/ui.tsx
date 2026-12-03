@@ -647,7 +647,7 @@ export function Primary({ className, children, soft, ...p }: Btn & { soft?: bool
     <button
       type="button"
       className={clsx(
-        'press-dim relative inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 font-medium after:absolute after:-inset-1 disabled:cursor-default disabled:opacity-40 coarse:h-11 phone:h-11',
+        'press-dim relative inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3.5 font-medium after:absolute after:-inset-1 disabled:cursor-default disabled:opacity-55 coarse:h-11 phone:h-11',
         soft ? 'bg-bg text-fg shadow-soft enabled:hover:bg-hover' : 'bg-fg text-bg focus-visible:outline-offset-2',
         className,
       )}
