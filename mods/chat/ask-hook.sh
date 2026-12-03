@@ -2,9 +2,11 @@
 # Claude Code's PermissionRequest hook (in ~/.claude/settings.json): lets the person answer a
 # permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the agent's chat card.
 #
-# Does nothing (no decision, so Claude shows its own prompt in the terminal) unless it runs in
-# a Herdr terminal ($HC_TERMINAL_ID) whose chat is showing right now: the chat mod touches
-# data/chat-asks/open/<terminal> every few seconds while it is open. Then it leaves the request
+# A question (AskUserQuestion) always waits for a card, chat open or not: Claude shows its menu
+# in the terminal meanwhile, so the person answers whichever way they like. Anything else does
+# nothing (no decision, so Claude shows its own prompt in the terminal) unless it runs in a
+# Herdr terminal ($HC_TERMINAL_ID) whose chat is showing right now: the chat mod touches
+# data/chat-asks/open/<terminal> every few seconds while it is open. Either way it leaves the request
 # in data/chat-asks/req/ and waits for the chat's answer in data/chat-asks/ans/, which it
 # prints as it is: the hook's decision, or nothing (answer in the terminal). Any error, the
 # chat closing, or no answer in time also means no decision. It never decides by itself.
@@ -27,8 +29,6 @@ fresh() {
   m=$(stat -c %Y "$flag" 2>/dev/null || stat -f %m "$flag" 2>/dev/null) || return 1
   [ $(( $(date +%s) - m )) -le 15 ]
 }
-fresh || exit 0
-
 id="$t.$(date +%s).$$"
 req="$d/req/$id.json"
 ans="$d/ans/$id.json"
@@ -40,7 +40,13 @@ ended() { printf '%s\n' "$1" > "$end.tmp" 2>/dev/null && mv "$end.tmp" "$end" 2>
 trap 'ended "$(how declined)"' TERM INT HUP
 mkdir -p "$d/req" "$d/ans" "$d/end" 2>/dev/null || exit 0
 find "$d/end" -type f -mmin +1440 -delete 2>/dev/null
-cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
+cat > "$req.tmp" 2>/dev/null || done_
+q=0
+grep -q '"tool_name" *: *"AskUserQuestion"' "$req.tmp" 2>/dev/null && q=1
+# A question waits whether or not a chat shows; anything else only while one does.
+held() { [ "$q" = 1 ] || fresh; }
+held || done_
+mv "$req.tmp" "$req" 2>/dev/null || done_
 
 # Claude's own status now: blocked, working, idle, done; "gone" once the terminal ended.
 status() {
@@ -68,7 +74,7 @@ while [ "$i" -lt 6000 ]; do
     cat "$ans" 2>/dev/null
     done_
   fi
-  fresh || done_
+  held || done_
   if [ "$watch" = 1 ]; then
     case "$(status)" in
       blocked) armed=1 ;;

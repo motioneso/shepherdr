@@ -99,3 +99,7 @@ export function howAnswered(ask, text, where) {
   if (ask.words.kind === "questions") return `Left to talk over ${where}`;
   return plan ? `Sent back to planning ${where}` : `Denied ${where}`;
 }
+
+// An answer that came too late: the request stopped waiting meanwhile (answered in the terminal, timed out), so
+// nothing was sent.
+export const GONE = "That question was already answered or closed, so nothing was sent.";

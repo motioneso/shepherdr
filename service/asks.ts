@@ -10,7 +10,7 @@ import { DATA, HOME } from "./paths.ts";
 import * as A from "../core/asks.js";
 import type { Hub } from "./hub.ts";
 
-const { words, allow, deny, answers, howAnswered, release, chatAbout, dismissed } = A as any;
+const { words, allow, deny, answers, howAnswered, release, chatAbout, dismissed, GONE } = A as any;
 const DIR = join(process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app"), "data", "chat-asks");
 const ID = /^[\w.-]+$/;
 const MACHINE = /^[\w.-]+$/;
@@ -22,9 +22,15 @@ for f in "$d"/req/*.json; do [ -f "$f" ] || continue; n=\${f##*/}; n=\${n%.json}
   printf 'req\\t%s\\t' "$n"; tr '\\n\\t' '  ' < "$f"; echo; done
 for n in "$@"; do [ -f "$d/end/$n" ] && printf 'end\\t%s\\t%s\\n' "$n" "$(head -n 1 "$d/end/$n")"; done; exit 0`;
 // An answer there, as answer() writes one here: how it went (end/<id>), then the answer (stdin) in place at once.
-const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; [ -f "$d/req/$1.json" ] || exit 3
+const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; [ -f "$d/req/$1.json" ] && [ ! -e "$d/ans/$1.json" ] && kill -0 "\${1##*.}" 2>/dev/null || exit 3
 [ -z "$2" ] || printf '%s\\n' "$2" > "$d/end/$1"
 cat > "$d/ans/$1.json.tmp" && mv "$d/ans/$1.json.tmp" "$d/ans/$1.json"`;
+
+// Its hook still waits here: the request is there, unanswered, and the hook (the id's last part) runs.
+function waiting(id: string) {
+  if (!existsSync(join(DIR, "req", `${id}.json`)) || existsSync(join(DIR, "ans", `${id}.json`))) return false;
+  try { process.kill(Number(id.split(".").pop()), 0); return true; } catch { return false; }
+}
 
 /** machine and local: another machine's ask, by that machine's name and its own id there (its id here: <machine>/<local>) */
 export type Ask = { id: string; terminal: string; at: number; req: any; words: any; machine?: string; local?: string };
@@ -152,7 +158,7 @@ export class Asks {
   /** Answers it as the window's card would: a permission or plan allowed or declined, a question's pick. */
   async answer(id: string, a: { choice?: number; choices?: number[]; note?: string; other?: string; answers?: string[]; terminal?: boolean; talk?: boolean; dismiss?: boolean }) {
     const ask = this.open.get(id);
-    if (!ask) throw new Error("That question was answered already.");
+    if (!ask) throw new Error(GONE);
     const w = ask.words;
     let out: string;
     // the window's card links: "Answer in terminal" (no decision: the CLI asks in its terminal) and a questions card's
@@ -180,13 +186,15 @@ export class Asks {
     const how = howAnswered(ask, out, "on the web");
     if (ask.machine) {
       const r = await this.hub?.call<{ code: number }>("machine.exec", { on: ask.machine, argv: ["sh", "-c", ANSWER, "sh", ask.local!, how ?? ""], input: Buffer.from(out).toString("base64"), timeout: 10 }, 15_000).catch(() => null);
-      if (r?.code === 3) { this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn(); throw new Error("That question was answered already."); }
+      if (r?.code === 3) { this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn(); throw new Error(GONE); }
       if (r?.code !== 0) throw new Error(`It didn't reach ${ask.machine}: try again.`);
       this.open.delete(id);
       this.ended(ask, how || undefined);
       for (const fn of this.listeners) fn();
       return;
     }
+    // stopped waiting since the last look (answered in the terminal, timed out): nothing is sent
+    if (!waiting(id)) { this.open.delete(id); this.ended(ask); for (const fn of this.listeners) fn(); throw new Error(GONE); }
     if (how) writeFileSync(join(DIR, "end", id), `${how}\n`);
     const file = join(DIR, "ans", `${id}.json`);
     writeFileSync(`${file}.tmp`, out);

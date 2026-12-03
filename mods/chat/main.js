@@ -29,7 +29,7 @@ import { agents, panes, terminals, spaces, inRender } from "./live.js";
 import * as fs from "fs/promises";
 import { FIND, LOG, Conversation, records, resultText, summary, excerpt, names } from "./core/chat-log.js";
 import { BgJobs } from "./core/bg-jobs.js";
-import { words, howAnswered } from "./core/asks.js";
+import { words, howAnswered, GONE } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
 import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, buildUserRowIndex, pinnedUserRow } from "./core/chat-view.js";
@@ -149,9 +149,17 @@ const threadOf = (terminal) => Object.entries(threads()).find(([, v]) => v?.term
 // An answer to a waiting hook (ask-hook.sh prints it as Claude's decision), the one way every
 // copy of a card delivers. First how it went (the hook's end/<id>), for the ask's other copies:
 // they read it once the request is gone.
+// Sends nothing, and says so, when the hook stopped waiting meanwhile (answered in the
+// terminal, timed out): its request is gone or its hook (the id's last part) has ended.
 async function answerAsk(dir, id, text, how) {
+  const r = await exec("sh", ["-c", 'p=${2##*.}; [ -f "$1/req/$2.json" ] && [ ! -e "$1/ans/$2.json" ] && kill -0 "$p" 2>/dev/null', "x", dir, id]).catch(() => null);
+  if (!r || r.code !== 0) {
+    toast({ title: "Not sent", body: GONE });
+    return false;
+  }
   if (how) await writeTextFile(`${dir}/end/${id}`, `${how}\n`, null).catch(() => {});
   await writeTextFile(`${dir}/ans/${id}.json`, text, null).catch(() => {});
+  return true;
 }
 // The person's words keep the line breaks they typed: markdown joins single lines, so each one
 // becomes a hard break (outside code fences, which keep theirs).
@@ -541,7 +549,8 @@ export default class Chat extends View {
   }
 
   // Closing (back to the terminal, or the pane goes): the hook stops waiting on this chat, so
-  // Claude asks in its terminal instead. A call or a recording ends with it.
+  // Claude asks in its terminal instead. A question keeps waiting for its card elsewhere (Needs
+  // you, the web) while its menu shows. A call or a recording ends with it.
   async close(cx) {
     if (this.host) return this.host.close(cx);
     this.box.release();
@@ -550,7 +559,7 @@ export default class Chat extends View {
     this.dict.cancel();
     if (this.call) await this.hangup();
     if (!this.addr || this.machine) return;
-    await exec("sh", ["-c", 'rm -f "$1/open/$2"; for f in "$1/req/$2".*.json; do [ -f "$f" ] && : > "$1/ans/${f##*/}"; done; true', "x", this.askDir, this.addr]);
+    await exec("sh", ["-c", 'rm -f "$1/open/$2"; for f in "$1/req/$2".*.json; do [ -f "$f" ] || continue; grep -q "\"tool_name\" *: *\"AskUserQuestion\"" "$f" || : > "$1/ans/${f##*/}"; done; true', "x", this.askDir, this.addr]);
   }
 
   // ---- drafts -----------------------------------------------------------------------------

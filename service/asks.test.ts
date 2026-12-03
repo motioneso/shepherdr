@@ -111,7 +111,7 @@ test("another machine's ask answered there first: it closes here with how", asyn
   writeFileSync(join(td, "req", "t13.1700000001.9.json"), JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" } }));
   await (asks as any).poll();
   rmSync(join(td, "req", "t13.1700000001.9.json"));
-  await expect(asks.answer("m4/t13.1700000001.9", { choice: 0 })).rejects.toThrow("answered already");
+  await expect(asks.answer("m4/t13.1700000001.9", { choice: 0 })).rejects.toThrow("already answered");
 });
 
 test("an agent asking with a card needs you once: its card, not a second need for its waiting too", () => {
