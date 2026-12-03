@@ -2,7 +2,7 @@
 // and under it the task's notes (the comments the person and its agents left), oldest first, with a box to add one.
 // `herdr-task show` reads it, `edit --prompt` and `note` write it, so the window and the web app see the same words.
 import clsx from 'clsx'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { act } from '@client/kernel.ts'
 import { Ghost, Primary, Small, TextBox } from '@client/ui.tsx'
 import type { Task } from '@shared/types.ts'
@@ -23,20 +23,26 @@ const message = (e: unknown) => String((e as Error)?.message ?? e)
 function useShown(task: string) {
   const [shown, setShown] = useState<Shown | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // the task a read was for; a late answer for another task is dropped
+  const current = useRef(task)
   const read = useCallback(async () => {
     try {
-      setShown((await act({ type: 'task-show', task })) as Shown)
+      const got = (await act({ type: 'task-show', task })) as Shown
+      if (current.current !== task) return
+      setShown(got)
       setError(null)
     } catch (e) {
-      setError(message(e))
+      if (current.current === task) setError(message(e))
     }
   }, [task])
   useEffect(() => {
+    current.current = task
     setShown(null)
+    setError(null)
     void read()
     const t = setInterval(() => document.visibilityState === 'visible' && void read(), 15_000)
     return () => clearInterval(t)
-  }, [read])
+  }, [read, task])
   return { shown, error, read }
 }
 
