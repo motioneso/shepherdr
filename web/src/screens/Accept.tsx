@@ -1,5 +1,5 @@
 // The Accept card (Shepherdr 3's mods/accept-card), in 2.1's dialog: what the person approves before a Ready task
-// merges. Its summary, then Changes (commits and files), Checks, Proof and folded Details, all from
+// merges. Its summary, then Proof, Changes (commits and files), Checks and folded Details, all from
 // `herdr-task show --evidence`; Accept runs `herdr-task accept`, which merges first when there is something to merge.
 // A task no longer Ready says where it is now, with only Close. On a phone it slides up as a sheet.
 import clsx from 'clsx'
