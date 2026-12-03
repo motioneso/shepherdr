@@ -390,15 +390,16 @@ test('Artifacts sidebar panel also exposes a Full screen button that opens the f
   expect(viewerDialog.querySelector('button[aria-label="Open in sidebar"]')).toBeTruthy()
 })
 
-test('AcceptCard shows the proof TL;DR under the summary, and nothing extra when the proof has none', async () => {
+test('AcceptCard shows the proof TL;DR in place of the summary, unboxed, and the summary when the proof has none', async () => {
   evidenceNow = { ...EVIDENCE, evidence: { ...EVIDENCE.evidence, tldr: '**Done:** the button works.\n\n**Proven:** tests pass.' } as never }
   await act(async () => { root.render(<AppHarness />); openAccept(TASK_ID) })
   await flush()
   const box = document.querySelector('[data-testid="accept-tldr"]')
   expect(box).toBeTruthy()
-  expect(box?.textContent).toContain('TL;DR')
+  expect(box?.textContent).not.toContain('TL;DR')
   expect(box?.textContent).toContain('the button works.')
   expect(box?.textContent).toContain('tests pass.')
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).not.toContain('Added a full-screen button')
   await act(async () => { root.unmount() })
 
   evidenceNow = EVIDENCE

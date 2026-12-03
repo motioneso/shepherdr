@@ -147,13 +147,11 @@ export function AcceptCard() {
       <div className="flex max-h-[60dvh] min-w-0 flex-col gap-4 overflow-y-auto pt-2 pb-1 text-fg">
         {!t ? <p className={error ? 'text-need-fg' : 'text-fg3'} role={error ? 'alert' : undefined}>{error ?? A.ACCEPT.reading}</p> : (
           <>
-            <p className={clsx('max-w-[560px] text-pretty', !w.summary && 'text-fg3')}>{w.summary || A.ACCEPT.noSummary}</p>
             {e.tldr ? (
-              <section data-testid="accept-tldr" className="flex flex-col gap-1.5 rounded-[var(--row-radius)] bg-well p-3 shadow-soft">
-                <h3 className="text-[0.8125rem] font-medium text-fg3 phone:text-sm">{A.ACCEPT.tldr}</h3>
-                <div data-selectable><Markdown text={e.tldr} /></div>
-              </section>
-            ) : null}
+              <div data-testid="accept-tldr" data-selectable className="max-w-[560px]"><Markdown text={e.tldr} /></div>
+            ) : (
+              <p className={clsx('max-w-[560px] text-pretty', !w.summary && 'text-fg3')}>{w.summary || A.ACCEPT.noSummary}</p>
+            )}
             <Section label={A.ACCEPT.changes}><Changes e={e} /></Section>
             <Section label={A.ACCEPT.checks}>
               <p className="flex items-center gap-2">
