@@ -507,6 +507,12 @@ async function handle(req: Request, srv: Srv, url: URL, path: string, socket: bo
       try {
         const card = body.card && typeof body.card.chat === "string" ? { address: compat.addrOf(body.card.chat) ?? "" } : undefined;
         if (card && !card.address) throw new Error("That agent isn't here any more.");
+        if (body.dismiss === true) {
+          if (!card) throw new Error("That agent isn't here any more.");
+          await secrets.dismiss(body.name, card);
+          await refreshSecrets();
+          return json({ ok: true });
+        }
         // only an explicit null declines or removes; a missing or odd value is a failed request, never a "declined"
         if (body.value !== null && typeof body.value !== "string") throw new Error("No value came with that. Nothing was kept.");
         await secrets.keep(body.level, body.name, body.value, card);

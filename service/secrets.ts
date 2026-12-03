@@ -7,7 +7,7 @@ import type { Hub } from "./hub.ts";
 import { HOME } from "./paths.ts";
 import * as SC from "../core/secrets.js";
 
-const { NAME, ASK, asksIn, keptLine, declinedLine } = SC as any;
+const { NAME, ASK, asksIn, keptLine, declinedLine, dismissedLine } = SC as any;
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
 const BIN = [join(APP, "bin", "herdr-secret"), join(HOME, ".local", "share", "shepherdr", "bin", "herdr-secret"), join(HOME, ".local", "bin", "herdr-secret")].find(existsSync) ?? "herdr-secret";
 
@@ -65,6 +65,14 @@ export class Secrets {
         machine: e.scope === "machine" ? e.machine || null : null,
         space: e.scope === "space" ? (e.machine && !String(e.space).includes("/") ? `${e.machine}/${e.space}` : e.space) : null }));
     } catch { return []; }
+  }
+
+  /** The card's x: clears the ask's label (so the card is gone for every screen) and tells the agent in one line. No
+   *  value is kept and none is sent. A failed label clear is an error, so the card never seems gone while it stays. */
+  async dismiss(name: string, card: { address: string }) {
+    if (!NAME.test(name)) throw new Error("Name it like an environment variable: GITHUB_TOKEN.");
+    if ((await hc(["label", card.address, `${ASK}${name}=`])) !== 0) throw new Error("Couldn't close that request. Try again.");
+    await this.hub.send(card.address, dismissedLine(name));
   }
 
   /** Keeps a value (or removes it: null), then tells each agent that asked for it there, by name. */

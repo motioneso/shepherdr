@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { act, definePlugin, goPlace, openTask, setUI, useSnap, useUI } from '@client/kernel.ts'
 import { BackIcon, CheckIcon, Empty, Ghost, Head, InboxIcon, PhoneTop, Primary, RoundButton, TextBox, XIcon, field, ic } from '@client/ui.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
+import { DismissX } from '@plugins/chat/client.tsx'
 import { toast } from '@plugins/alerts/toasts.tsx'
 import { chatDestination, doneCards, linkify, openCards, type InboxCard } from '@shared/inbox.ts'
 
@@ -64,6 +65,16 @@ function errorWords(e: unknown) {
   return "That didn't go through."
 }
 
+/** the x on an open row: marks the card done with no reply, and nothing is sent to the agent */
+async function dismissRow(card: InboxCard) {
+  try {
+    const r = (await act({ type: 'inbox-dismiss', id: card.id, machine: card.machine ?? null })) as { ok?: boolean; error?: string }
+    if (r?.ok === false) toast({ title: "Couldn't dismiss it", body: r.error ?? 'Try again.', level: 'alert' })
+  } catch (e) {
+    toast({ title: "Couldn't dismiss it", body: errorWords(e), level: 'alert' })
+  }
+}
+
 function CardRow({ card, isDone, onOpen }: { card: InboxCard; isDone: boolean; onOpen: () => void }) {
   const kind = KIND[card.kind] ?? card.kind
   const when = ago(isDone ? card.answered_at : card.created)
@@ -72,6 +83,8 @@ function CardRow({ card, isDone, onOpen }: { card: InboxCard; isDone: boolean; o
     .filter(Boolean)
     .join(' · ')
   return (
+    <div className="group/card relative min-w-0">
+    {isDone ? null : <DismissX onClick={() => void dismissRow(card)} label="Dismiss card" className="absolute top-2 right-2 z-10 phone:top-3 phone:right-2.5" />}
     <button
       type="button"
       data-inbox-card={card.id}
@@ -79,6 +92,8 @@ function CardRow({ card, isDone, onOpen }: { card: InboxCard; isDone: boolean; o
       onClick={onOpen}
       className={clsx(
         'press flex min-h-12 w-full min-w-0 flex-col gap-1 rounded-row px-3 py-2.5 text-left transition-colors hover:bg-hover active:bg-hover phone:min-h-[60px] phone:px-3.5 phone:py-3',
+        // room for the x, 8px clear of the time beside it
+        !isDone && 'pr-10 phone:pr-11',
       )}
     >
       <div className="flex w-full min-w-0 items-baseline gap-2">
@@ -112,6 +127,7 @@ function CardRow({ card, isDone, onOpen }: { card: InboxCard; isDone: boolean; o
         </div>
       ) : null}
     </button>
+    </div>
   )
 }
 

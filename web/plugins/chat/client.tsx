@@ -26,6 +26,7 @@ import { typing, working } from './typing.ts'
 import { JobsSheet, JobsTag, NeedsYou, TurnLine, WorkingLine } from './activity.tsx'
 import { ClockIcon, PaperClipIcon } from '@heroicons/react/16/solid'
 import { AskedRow, Band, BriefRow, Chips, EndedRow, ErrorRow, NoteRow, Notice, HeadRow, ImagesLine, NewsRow, onTerminal, pinnedPreview, pinnedUserInBounds, PublishingRow, questionsBelow, ReplyLine, Thumbs, WORDS } from './rows.tsx'
+import { toast } from '@plugins/alerts/toasts.tsx'
 import { AgentLine, openModelMenu, openRestart, RestartSheet } from '@client/restart.tsx'
 
 /* ---------- messages ---------- */
@@ -1222,13 +1223,40 @@ const Messages = memo(function Messages({ chat, from }: { chat: Chat; from: stri
  *  question mark, or a list for a plan. The title wraps onto as many lines as it needs, the mark on its first line */
 type CardSource = { id: string; title?: string }
 
-export function CardShell({ title, plan, icon, action, source, head, children }: { title: string; plan?: boolean; icon?: ComponentType<{ className?: string }>; action?: ReactNode; source?: CardSource; head?: { who: string; links: { label: string; fn: () => void }[] }; children: ReactNode }) {
-  const Icon = icon ?? (plan ? PlanIcon : QuestionIcon)
+/** the x at a card's top right: out on hover and on focus, always shown where there is no hover (a phone, a tablet).
+ *  It closes the card for good and tells the agent it was dismissed; it never answers for the person */
+export function DismissX({ onClick, label = 'Dismiss', className }: { onClick: () => void; label?: string; className?: string }) {
   return (
-    <div data-card className="mt-2 w-[440px] max-w-full cursor-default overflow-hidden rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line2)]">
+    <button type="button" data-dismiss aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); onClick() }}
+      className={clsx('hit grid size-6 place-items-center rounded-full text-fg3 transition-opacity hover:bg-hover hover:text-fg phone:size-7',
+        'opacity-0 group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 phone:opacity-100', className)}>
+      <XIcon className="size-3.5" />
+    </button>
+  )
+}
+
+/** a question card's x (not a CLI's start screen: nothing waits on those): its hook ask is closed with a note, never an answer */
+function dismissQuestion(q: Question, chat: Chat) {
+  if (q.sent !== undefined || q.closed || q.id.startsWith('scr-')) return undefined
+  return dismissing(() => act({ type: 'answer', chat: chat.key, question: q.id, dismiss: true } as never))
+}
+
+/** a card's x: the agent hears the person dismissed it, and nothing is answered. A refusal shows as a toast */
+function dismissing(send: () => Promise<unknown>) {
+  return () => void send().then((r) => { if ((r as { ok?: boolean })?.ok === false) toast({ title: "Couldn't dismiss it", body: (r as { error?: string }).error ?? 'Try again.', level: 'alert' }) },
+    (e) => toast({ title: "Couldn't dismiss it", body: reasonOf(e), level: 'alert' }))
+}
+
+export function CardShell({ title, plan, icon, action, source, head, dismiss, children }: { title: string; plan?: boolean; icon?: ComponentType<{ className?: string }>; action?: ReactNode; source?: CardSource; head?: { who: string; links: { label: string; fn: () => void }[] }; dismiss?: () => void; children: ReactNode }) {
+  const Icon = icon ?? (plan ? PlanIcon : QuestionIcon)
+  // the topmost row leaves room at its right for the x (8px clear of the links beside it)
+  const room = dismiss ? 'pr-9' : ''
+  return (
+    <div data-card className="group/card relative mt-2 w-[440px] max-w-full cursor-default overflow-hidden rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line2)]">
+      {dismiss ? <DismissX onClick={dismiss} className="absolute top-1.5 right-1.5 z-10" /> : null}
       {/* the window's card header: a red dot, "Claude asks", quiet links at the right */}
       {head ? (
-        <div data-card-head className="flex items-center gap-2 px-3 pt-2 text-[0.75rem] phone:text-[0.8125rem]">
+        <div data-card-head className={clsx('flex items-center gap-2 px-3 pt-2 text-[0.75rem] phone:text-[0.8125rem]', room)}>
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-need" />
           <span className="min-w-0 flex-1 truncate font-medium text-fg2">{`${head.who} asks`}</span>
           {head.links.map((l) => (
@@ -1237,11 +1265,11 @@ export function CardShell({ title, plan, icon, action, source, head, children }:
         </div>
       ) : null}
       {source ? (
-        <div data-card-source className="px-3 pt-2 text-[0.8125rem] break-words text-fg2">
+        <div data-card-source className={clsx('px-3 pt-2 text-[0.8125rem] break-words text-fg2', !head && room)}>
           <span className="font-semibold">{source.id}</span>{source.title ? ` · ${source.title}` : ''}
         </div>
       ) : null}
-      <div className="flex items-start gap-2 border-b border-line py-2 pr-2 pl-3 text-[0.9375rem]">
+      <div className={clsx('flex items-start gap-2 border-b border-line py-2 pl-3 text-[0.9375rem]', dismiss && !head && !source ? 'pr-9' : 'pr-2')}>
         <Icon className={clsx(ic, 'mt-[3px] text-fg2')} />
         <b data-card-title className="min-w-0 flex-1 font-semibold text-pretty break-words">{title}</b>
         {action}
@@ -1354,7 +1382,7 @@ function StepsCard({ q, chat, source, steady }: { q: Question & { parts: NonNull
   }
   const part = step < n ? q.parts[step] : null
   return (
-    <CardShell title={q.title} source={source} head={q.sent !== undefined || q.closed ? undefined : askHead(q, chat)}>
+    <CardShell title={q.title} source={source} head={q.sent !== undefined || q.closed ? undefined : askHead(q, chat)} dismiss={dismissQuestion(q, chat)}>
       <div role="tablist" aria-label="Questions" className="flex flex-wrap gap-1.5">
         {[...q.parts.map((p, i) => p.header || `Question ${i + 1}`), 'Submit'].map((label, i) => (
           <button key={i} type="button" role="tab" aria-selected={i === step} disabled={sent} onClick={() => setStep(i)}
@@ -1473,7 +1501,7 @@ function OneQuestionCard({ q, chat, msg, from, source, steady }: { q: Question; 
     if (composing) noteRef.current?.focus()
   }, [composing])
   return (
-    <CardShell title={q.title} plan={q.kind === 'Plan'} source={source} head={sent ? undefined : askHead(q, chat)}>
+    <CardShell title={q.title} plan={q.kind === 'Plan'} source={source} head={sent ? undefined : askHead(q, chat)} dismiss={sent ? undefined : dismissQuestion(q, chat)}>
       {q.screen ? <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs text-fg2">{q.press ? q.screen.split(/(https?:\/\/\S+)/).map((part, j) => j % 2 ? <a key={j} href={part} target="_blank" rel="noreferrer" className="text-accent">{part}</a> : part) : q.screen}</pre> : null}
       {q.terminal && !sent && has('terminal') ? <button type="button" className="text-left text-accent" onClick={() => openTerminal(chat.key)}>{WORDS.openTerminal}</button> : null}
       {q.evidence ? <Evidence e={q.evidence} open={!sent} /> : null}
@@ -1608,7 +1636,8 @@ export function SecretCard({ ask, chat, source }: { ask: SecretAsk; chat: Chat; 
     }
   }
   return (
-    <CardShell title={`Secret: ${ask.name}`} icon={KeyIcon} source={source}>
+    <CardShell title={`Secret: ${ask.name}`} icon={KeyIcon} source={source}
+      dismiss={ask.saved ? undefined : dismissing(() => act({ type: 'secret', level: ask.levels[0]?.id ?? 'all', name: ask.name, value: null, dismiss: true, card: { chat: chat.key, id: ask.id } } as never))}>
       {ask.why ? <p className="text-pretty break-words">{ask.why}</p> : null}
       {ask.saved ? (
         <Sent>

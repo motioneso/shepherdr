@@ -81,6 +81,9 @@ export const answer = (req, label) => out({ behavior: "allow", updatedInput: { .
 export const answers = (req, map) => out({ behavior: "allow", updatedInput: { ...(req.tool_input ?? {}), answers: map } });
 // "Chat about this": no answers; Claude hears the person wants to talk it over first.
 export const chatAbout = () => deny("The person wants to talk about these questions before answering. Don't ask them again now: wait for their message in the chat and answer it.");
+// "x" on a card: no decision and no answer. Claude hears the card is no longer needed and goes on without it.
+export const DISMISSED = "The person dismissed this card: it is no longer needed. Go on without it, and don't ask again unless it comes up anew.";
+export const dismissed = () => deny(DISMISSED);
 // No decision: Claude shows its own prompt in the terminal.
 export const release = () => "";
 
@@ -92,6 +95,7 @@ export function howAnswered(ask, text, where) {
   if (!d) return null;
   const plan = ask.words.kind === "plan";
   if (d.behavior === "allow") return `${plan ? "Approved" : d.updatedInput ? "Answered" : "Allowed"} ${where}`;
+  if (d.message === DISMISSED) return `Dismissed ${where}`;
   if (ask.words.kind === "questions") return `Left to talk over ${where}`;
   return plan ? `Sent back to planning ${where}` : `Denied ${where}`;
 }
