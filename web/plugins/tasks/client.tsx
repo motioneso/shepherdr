@@ -261,7 +261,7 @@ function Line({ flip, sel = false, kb = false, glyph, ref_, provider, title, sub
 
 /** A task's one menu, in its row's ⋯ and its chat's, as 3.0's (core/menus.js taskMenu): Pin or Unpin, a To do task's
  *  Move to top, up, down and bottom, and Hold or Take off hold */
-function TaskActions({ task: t, close }: { task: Task; close: () => void }) {
+export function TaskActions({ task: t, close }: { task: Task; close: () => void }) {
   const hold = t.status === 'done' || t.archived ? null : t.status === 'hold' ? 'unhold' : 'hold'
   const items = (MN.taskMenu as (o: object) => { id: string; label: string }[])({ pinned: !!t.pinned, place: t.status === 'todo' ? t.slot : null, hold })
   // the new place of a To do task, from the one it has now
