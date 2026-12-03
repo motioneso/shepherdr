@@ -29,7 +29,7 @@ cat > "$d/ans/$1.json.tmp" && mv "$d/ans/$1.json.tmp" "$d/ans/$1.json"`;
 // Its hook still waits here: the request is there, unanswered, and the hook (the id's last part) runs.
 function waiting(id: string) {
   if (!existsSync(join(DIR, "req", `${id}.json`)) || existsSync(join(DIR, "ans", `${id}.json`))) return false;
-  try { process.kill(Number(id.split(".").pop()), 0); return true; } catch { return false; }
+  try { process.kill(Number(id.split(".").pop()), 0); return true; } catch (e: any) { return e?.code === "EPERM"; }
 }
 
 /** machine and local: another machine's ask, by that machine's name and its own id there (its id here: <machine>/<local>) */
