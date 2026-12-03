@@ -93,8 +93,18 @@ async function addedMachines() {
   const r = await hc(["machine", "ls", "--json"]).catch(() => null);
   try { return r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m: any) => !m.temporary) : []; } catch { return []; }
 }
-const task = (args: string[], folder: string, machine: string | null) =>
-  run(["herdr-task", ...(machine ? ["--on", machine] : []), ...args, "--folder", folder, "--json"]);
+// `tail` is typed words and the task's ref: after "--", so words starting with a dash stay words
+const task = (args: string[], folder: string, machine: string | null, tail: string[] = []) =>
+  run(["herdr-task", ...(machine ? ["--on", machine] : []), ...args, "--folder", folder, "--json", ...(tail.length ? ["--", ...tail] : [])]);
+
+/** herdr-task's answer to a call that changes a task: its JSON, or the reason it gave. */
+async function change(args: string[], folder: string, machine: string | null, tail: string[] = []) {
+  const r = await task(args, folder, machine, tail);
+  let out: any = null;
+  try { out = JSON.parse(r.stdout); } catch {}
+  if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || `herdr-task ${args[0]} failed`);
+  return out ?? {};
+}
 
 function str(v: unknown, max = 100_000) {
   if (typeof v !== "string" || v.length > max) throw new Error("bad input");
@@ -105,6 +115,9 @@ function addr(v: unknown) {
   if (!ADDR.test(a)) throw new Error("bad terminal");
   return a;
 }
+/** The calls that name a task (its id in `task`): the service finds its ref, folder and machine. */
+const TASK_CALLS = new Set(["task-comment", "task-reject", "task-note", "task-edit", "task-hold", "task-move", "task-show"]);
+
 function taskOf(b: any) {
   const ref = str(b.ref, 40), folder = str(b.folder, 4096), machine = b.machine == null ? null : str(b.machine, 80);
   if (!REF.test(ref) || !folder.startsWith("/") || (machine && !MACHINE.test(machine))) throw new Error("bad task");
@@ -486,7 +499,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!t) throw new Error("That task isn't here any more.");
     b = { ...b, ref: t.ref, folder: t.folder, machine: t.machine };
   }
-  else if ((b?.type === "evidence" || b?.type === "accept") && typeof b.task === "string") {
+  else if ((b?.type === "evidence" || b?.type === "accept" || TASK_CALLS.has(b?.type)) && typeof b.task === "string") {
     const t = compat.taskOf(b.task);
     if (!t) throw new Error("That task isn't here any more.");
     b = { ...b, ref: t.ref, folder: t.folder, machine: t.machine };
@@ -562,11 +575,57 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     }
     case "accept": {
       const { ref, folder, machine } = taskOf(b);
-      const r = await task(["accept", ref], folder, machine);
+      // an optional comment goes to the Coordinator with it (Accept with a comment)
+      const comment = str(b.comment ?? "", 4000).trim();
+      const r = await task(["accept", ...(comment ? [`--comment=${comment}`] : []), ref], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "herdr-task accept failed");
       return out ?? { ok: true };
+    }
+    // what the person types into a task: the Accept card's comment, rejection and note, and the Description tab's edit
+    case "task-comment": case "task-reject": case "task-note": case "task-edit": {
+      const { ref, folder, machine } = taskOf(b);
+      const text = str(b.text ?? "", 4000).trim();
+      if (b.type === "task-edit") {
+        if (!text) throw new Error("A task needs a description.");
+        await change(["edit", `--prompt=${text}`], folder, machine, [ref]);
+      }
+      else if (b.type === "task-reject") await change(["reject"], folder, machine, text ? [ref, text] : [ref]);
+      else {
+        if (!text) throw new Error("Write something first.");
+        await change([b.type === "task-comment" ? "comment" : "note"], folder, machine, [ref, text]);
+      }
+      return { ok: true };
+    }
+    case "task-hold": {
+      const { ref, folder, machine } = taskOf(b);
+      await change([b.on === false ? "unhold" : "hold"], folder, machine, [ref]);
+      return { ok: true };
+    }
+    case "task-move": {
+      // a To do task's place: first, last or the number (1 is the top), as `herdr-task order` takes it
+      const { ref, folder, machine } = taskOf(b);
+      const to = b.to === "first" ? ["--first"] : b.to === "last" ? ["--last"] : Number.isInteger(b.to) && b.to >= 1 ? [] : null;
+      if (!to) throw new Error("Move it to the top, the bottom or a place.");
+      await change(["order", ...to], folder, machine, Number.isInteger(b.to) ? [ref, String(b.to)] : [ref]);
+      return { ok: true };
+    }
+    case "task-show": {
+      // the Description tab: its words and its notes (the comments the person and the agents left)
+      const { ref, folder, machine } = taskOf(b);
+      const t = await change(["show"], folder, machine, [ref]);
+      return { title: t.title ?? "", prompt: t.prompt ?? "", state: t.state ?? "", held: !!t.on_hold, holdWhy: t.hold_why ?? null, notes: Array.isArray(t.notes) ? t.notes.map((n: any) => ({ at: n.at ?? null, by: n.by ?? null, text: String(n.text ?? "") })) : [] };
+    }
+    case "task-add": {
+      // Add task, in a space: its folder and machine, its title and its words
+      const sp = compat.spaceOf(str(b.place, 200));
+      if (!sp) throw new Error("That space isn't here any more.");
+      const title = str(b.title ?? "", 300).trim(), prompt = str(b.prompt ?? "", 4000).trim();
+      if (!title) throw new Error("Give the task a title.");
+      const bare = String(b.place).includes("/") ? String(b.place).split("/").pop()! : String(b.place);
+      const out = await change(["add", ...(prompt ? [`--prompt=${prompt}`] : []), `--space=${bare}`], sp.folder, sp.machine, [title]);
+      return { ok: true, ref: out.ref ?? null };
     }
     case "task-resume": {
       // an ended task's Resume (the window's): herdr-task starts its agent again on its session

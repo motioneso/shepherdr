@@ -190,7 +190,10 @@ export class Model {
     const pins = new Set<string>(Array.isArray(pinList) ? pinList : []);
     const lists = [null, ...this.machines].flatMap((m) => this.lists.get(m) ?? []);
 
-    const rows = lists.flatMap((list) => list.tasks.map((task: any) => {
+    const rows = lists.flatMap((list) => {
+      // the To do order of this list (core order("todo")), for each To do row's place
+      const todo = list.tasks.filter((x: any) => x.state === "todo" && !x.archived).map((x: any) => ({ task: x })).sort((T as any).order("todo")).map((x: any) => x.task);
+      return list.tasks.map((task: any) => {
       const live = this.agentsOf(list, task);
       const p = place(list, task, { live });
       const own = live.map((a) => (this.hub.terminals.get(a.address) as any)?.report).find((r) => typeof r?.progress === "number" && r.progress >= 0);
@@ -213,8 +216,10 @@ export class Model {
         worktree: task.worktree ?? list.folder, base: task.base ?? null, start: task.start ?? null, branch: task.branch ?? null,
         provider: last?.agent ?? null, model: providerModel(task),
         lastLog: !worker && last?.log ? { path: last.log, kind: last.agent ?? "claude" } : null,
+        slot: todo.includes(task) ? { at: todo.indexOf(task) + 1, of: todo.length } : null,
       };
-    }));
+    });
+    });
     this.live.put("tasks", rows);
 
     const bar = sidebarOf(this.value("spaces-chat"));

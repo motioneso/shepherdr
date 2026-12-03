@@ -308,6 +308,8 @@ export interface Task {
   sub?: string
   /** Working: the minutes left under its row's dot, in the window's words ("6m", "<1m", "2h"), once its agent gave them */
   left?: string
+  /** To do: its place in the list's To do order (1 is the top), as `herdr-task order` sets it */
+  slot?: { at: number; of: number }
   /** Ready, its accept under way from the window's Accept card: its row and header say "Accepting…" */
   accepting?: boolean
   /** still Working, its turn over: what Shepherdr itself knows it waits for */
