@@ -981,3 +981,11 @@
 [data-theme="dark"] .attention-badge { color: black; }
 [data-device="phone"] .attention-badge { height: 18px; border-radius: 9px; font-size: 12px; line-height: 18px; }
 [data-device="phone"] .attention-badge > span { min-width: 18px; padding: 0 5px; }
+
+/* Unlayered so a stray unlayered button rule cannot erase solid button fills. */
+button.bg-fg {
+  background-color: var(--fg) !important;
+}
+button.bg-accent {
+  background-color: var(--accent) !important;
+}
