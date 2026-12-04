@@ -134,3 +134,18 @@ test("a retry reads the evidence only, and a slow Git answer asks for one", asyn
   expect(needsRetry({ slow: [] }, null)).toBe(false);
   expect(needsRetry(undefined, null)).toBe(false);
 });
+
+test("a herdr-task without --snapshot is asked again the old way, so the card still reads", async () => {
+  const asked = [];
+  const call = (args) => {
+    asked.push(args.join(" "));
+    return args.includes("--snapshot") ? Promise.reject(new Error("herdr-task: error: unrecognized arguments: --snapshot")) : Promise.resolve({ ...task, evidence: { slow: [] } });
+  };
+  const seen = {};
+  await readCard("RG-1", call, (p) => Object.assign(seen, p));
+  expect(seen.task.state).toBe("ready");
+  expect(seen.evidence).toEqual({ slow: [] });
+  expect(seen.taskError).toBeUndefined();
+  expect(asked).toContain("show RG-1");
+  expect(asked).toContain("show RG-1 --evidence");
+});

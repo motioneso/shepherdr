@@ -2148,3 +2148,21 @@ class AcceptEvidence(unittest.TestCase):
                 self.assertFalse(s.write)
                 self.assertIsNone(s.lock)
             self.assertTrue(held.write)
+
+    def test_snapshot_never_asks_about_agents_or_writes(self):
+        from herdr_task import commands
+        loc = {"folder": self.tmp, "kind": "folder", "name": "tmp", "common": None}
+        with self.store.Store(loc) as s:
+            s.data["tasks"].append({"id": 1, "title": "T", "state": "ready", "summary": "S."})
+            s.dirty = True
+        path = self.store.store_path(self.tmp)[1]
+        before = Path(path).read_bytes()
+        boom = mock.Mock(side_effect=AssertionError("asked hc"))
+        args = __import__("argparse").Namespace(id="1", folder=self.tmp, evidence=False, snapshot=True, json=True)
+        out = io.StringIO()
+        with mock.patch.object(commands, "live_agents", boom), mock.patch.object(commands, "detail", boom), \
+                mock.patch.object(commands, "refresh_sessions", boom), mock.patch.object(self.base, "hc_json", boom), \
+                contextlib.redirect_stdout(out):
+            commands.cmd_show(args)
+        self.assertEqual(json.loads(out.getvalue())["state"], "ready")
+        self.assertEqual(Path(path).read_bytes(), before)

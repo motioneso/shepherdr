@@ -40,7 +40,7 @@ export const ACCEPT = {
   taskFailed: (why) => `Couldn't read the task: ${why}`,
   evidenceFailed: (why) => `Couldn't read this in time: ${why}`,
   slowChanges: "Git didn't answer in time, so the changes aren't shown.",
-  slowChecks: "GitHub didn't answer in time.",
+  slowChecks: "Couldn't read GitHub's checks.",
 };
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -123,13 +123,20 @@ export function readable(text) {
 
 // How long each read may take in the window (ms): its exec stops a command at 30 s unless told otherwise.
 export const SNAPSHOT_WAIT = 45000;
-export const EVIDENCE_WAIT = 90000;
+// (herdr-task --on ends a hop at 60 s by itself, so more than that would not be used.)
+export const EVIDENCE_WAIT = 65000;
 
 const why = (e) => String(e?.message ?? e ?? "herdr-task failed");
+
+// A herdr-task that predates --snapshot (a machine not yet updated) refuses it: ask again as before, with the whole
+// show (--evidence), which the card then reads the same way.
+const oldServer = (call) => (args, wait) => call(args, wait).catch((e) => (/unrecognized arguments/.test(why(e)) && args.includes("--snapshot")
+  ? call(args.filter((a) => a !== "--snapshot"), wait) : Promise.reject(e)));
 
 // call(args, wait) runs herdr-task and resolves its JSON (or rejects); on(patch) gets what arrives:
 // { task }, { taskError }, { evidence }, { evidenceError }. Resolves when both reads have ended; never rejects.
 export async function readCard(ref, call, on) {
+  call = oldServer(call);
   await Promise.all([
     call(["show", ref, "--snapshot"], SNAPSHOT_WAIT).then((task) => on({ task }), (e) => on({ taskError: why(e) })),
     readEvidence(ref, call, on),
@@ -138,6 +145,7 @@ export async function readCard(ref, call, on) {
 
 // The evidence on its own (Retry). Its answer carries the task too, so one that beats the first look still fills the card.
 export async function readEvidence(ref, call, on) {
+  call = oldServer(call);
   await call(["show", ref, "--snapshot", "--evidence"], EVIDENCE_WAIT).then(
     (x) => { on({ task: x }); on({ evidence: x?.evidence ?? {} }); },
     (e) => on({ evidenceError: why(e) }));
