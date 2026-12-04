@@ -18,7 +18,7 @@ import { openViewer } from "./artview.js";
 import { appHome, closeOverlay, exec, notify, openOverlay, props, shared, setShared, theme } from "herdr";
 import { button, dialogFooter, green, red, amber, H, RADIUS, TEXT } from "./ui.js";
 // The card's words, the summary cut and the details as bullets: core/accept.js, shared with the web app's card.
-import { ACCEPT, words, readable, commitsLine, filesLine, moreLine, proofTitle, whereNow, readCard, readEvidence, actable, needsRetry } from "./core/accept.js";
+import { ACCEPT, words, readable, commitsLine, filesLine, moreLine, proofTitle, whereNow, readCard, readEvidence, actable } from "./core/accept.js";
 
 export { words, readable };
 
@@ -166,7 +166,7 @@ export default class AcceptCard extends View {
       if (patch.task) this.looked = true;
       if ("taskError" in patch) { this.taskError = patch.taskError; this.looked = true; }
       if ("evidence" in patch) { this.evidence = patch.evidence; this.readingEvidence = false; this.retrying = false; }
-      if ("evidenceError" in patch) { this.evidence = null; this.evidenceError = patch.evidenceError; this.readingEvidence = false; this.retrying = false; }
+      if ("evidenceError" in patch) { this.evidenceError = patch.evidenceError; this.readingEvidence = false; this.retrying = false; }
       cx.notify();
     };
     cx.spawn(async (cx) => {
