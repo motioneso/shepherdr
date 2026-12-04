@@ -1,5 +1,5 @@
 // The Accept card (Shepherdr 3's mods/accept-card), in 2.1's dialog: what the person approves before a Ready task
-// merges. Its summary, then Proof, Changes (commits and files), Checks and folded Details, all from
+// merges. Its summary, then the comment box (when Ready), Proof, Changes (commits and files), Checks and folded Details, all from
 // `herdr-task show --evidence`; Accept runs `herdr-task accept`, which merges first when there is something to merge.
 // A task no longer Ready says where it is now, with only Close. On a phone it slides up as a sheet.
 import clsx from 'clsx'
@@ -185,6 +185,17 @@ export function AcceptCard() {
             ) : (
               <p className={clsx('max-w-[560px] text-pretty', !w.summary && 'text-fg3')}>{w.summary || A.ACCEPT.noSummary}</p>
             )}
+            {ready ? (
+              <section className="flex flex-col gap-2 border-t border-line pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[0.8125rem] font-medium text-fg3 phone:text-sm">{A.ACCEPT.commentLabel}</h3>
+                  <Primary soft disabled={busy || !words} onClick={send} className="h-7 text-[0.8125rem] coarse:h-9 phone:h-9">{doing === 'comment' ? A.ACCEPT.sendingComment : A.ACCEPT.sendComment}</Primary>
+                </div>
+                <TextBox label={A.ACCEPT.commentLabel} value={comment} onChange={(v) => { setComment(v); setSent(null) }} placeholder={A.ACCEPT.commentPlaceholder}
+                  className="min-h-[3.5rem] w-full rounded-[var(--row-radius)] bg-bg px-3 py-2 text-fg shadow-[inset_0_0_0_1px_var(--line2)] outline-none placeholder:text-fg3 focus:shadow-[inset_0_0_0_1px_var(--fg3)] phone:text-base" />
+                {sent ? <p role="status" className="text-ready-fg">{sent}</p> : null}
+              </section>
+            ) : null}
             <Section label={A.ACCEPT.proof}>
               {e.proof ? (
                 // the proof artifact opens full screen over this card; Close, Esc or phone Back lands right back here
@@ -211,17 +222,6 @@ export function AcceptCard() {
                   {A.ACCEPT.details}
                 </button>
                 {details ? <div data-selectable className="pl-5"><Markdown text={A.readable(w.details)} /></div> : null}
-              </section>
-            ) : null}
-            {ready ? (
-              <section className="flex flex-col gap-2 border-t border-line pt-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-[0.8125rem] font-medium text-fg3 phone:text-sm">{A.ACCEPT.commentLabel}</h3>
-                  <Primary soft disabled={busy || !words} onClick={send} className="h-7 text-[0.8125rem] coarse:h-9 phone:h-9">{doing === 'comment' ? A.ACCEPT.sendingComment : A.ACCEPT.sendComment}</Primary>
-                </div>
-                <TextBox label={A.ACCEPT.commentLabel} value={comment} onChange={(v) => { setComment(v); setSent(null) }} placeholder={A.ACCEPT.commentPlaceholder}
-                  className="min-h-[3.5rem] w-full rounded-[var(--row-radius)] bg-bg px-3 py-2 text-fg shadow-[inset_0_0_0_1px_var(--line2)] outline-none placeholder:text-fg3 focus:shadow-[inset_0_0_0_1px_var(--fg3)] phone:text-base" />
-                {sent ? <p role="status" className="text-ready-fg">{sent}</p> : null}
               </section>
             ) : null}
           </>

@@ -237,15 +237,17 @@ function AppHarness() {
   )
 }
 
-test('AcceptCard lists Proof above Changes, then Checks', async () => {
+test('AcceptCard lists comments above Proof, Proof above Changes, then Checks', async () => {
   await act(async () => {
     root.render(<AppHarness />)
     openAccept(TASK_ID)
   })
   await flush()
 
-  const heads = [...document.querySelectorAll('[role="alertdialog"] section > h3')].map((h) => h.textContent ?? '')
+  const heads = [...document.querySelectorAll('[role="alertdialog"] section h3')].map((h) => h.textContent ?? '')
   const at = (re: RegExp) => heads.findIndex((h) => re.test(h))
+  expect(at(/comment|say|note/i)).toBeGreaterThanOrEqual(0)
+  expect(at(/comment|say|note/i)).toBeLessThan(at(/proof/i))
   expect(at(/proof/i)).toBeGreaterThanOrEqual(0)
   expect(at(/proof/i)).toBeLessThan(at(/changes/i))
   expect(at(/changes/i)).toBeLessThan(at(/checks/i))
