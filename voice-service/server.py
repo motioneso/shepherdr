@@ -109,6 +109,8 @@ stt_pool = ThreadPoolExecutor(1, "stt")
 tts_pool = ThreadPoolExecutor(1, "tts")
 stats = {"calls": 0, "turns": 0}
 ALT_PORT = {"ming": MING_PORT, "qwen": QWEN_PORT}.get(ENGINE, 0)
+if ENGINE in ("ming", "qwen") and not ALT_PORT:
+    log(ENGINE, "engine chosen but its port is not set; using Kokoro")
 ming = MingClient("127.0.0.1", ALT_PORT) if ALT_PORT else None  # the second voice engine, whichever VOICE_ENGINE names
 ming_pool = ThreadPoolExecutor(2, "ming")
 

@@ -52,7 +52,9 @@ def split_text(text, limit=MAX_PIECE):
         if cut < limit // 2:
             cut = text.rfind(" ", 0, limit)
         if cut <= 0:
-            cut = limit
+            out.append(text[:limit].strip())
+            text = text[limit:].strip()
+            continue
         out.append(text[:cut + 1].strip())
         text = text[cut + 1:].strip()
     if text:
@@ -201,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         try:
-            n = int(self.headers.get("Content-Length", "0"))
+            n = max(0, min(int(self.headers.get("Content-Length", "0")), 1 << 20))
             req = json.loads(self.rfile.read(n) or b"{}")
             text = str(req.get("text", "")).strip()
             voice = req.get("voice")

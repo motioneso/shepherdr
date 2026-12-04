@@ -18,6 +18,9 @@ class SplitText(unittest.TestCase):
         self.assertTrue(all(len(p) <= 50 for p in parts))
         self.assertEqual(" ".join(parts).replace(",", "").split(), ["word"] * 80)
 
+    def test_text_without_spaces_stays_within_limit(self):
+        self.assertTrue(all(len(p) <= 200 for p in split_text("x" * 450)))
+
 
 if __name__ == "__main__":
     unittest.main()

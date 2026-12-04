@@ -200,6 +200,7 @@ def stream_codes(talker, tie, tam, tth, tpe, cfg, pg, tg, chunk_first, chunk, te
         e = last + sum(emb_p[i](cb[i].view(1, 1)) for i in range(15))
         e = e + (tth[:, gen_step].unsqueeze(1) if gen_step < tth.shape[1] else tpe)
         if n + step >= tg.max_seq - 1:
+            print("qwen: cache full, sentence cut short", flush=True)
             break
         h = tg.run(e, n + step)
         logits = talker.codec_head(h[:, -1, :])
