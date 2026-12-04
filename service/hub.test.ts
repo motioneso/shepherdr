@@ -28,3 +28,15 @@ test("no core: it says so at once", async () => {
   const r = await new Hub("hc").send("t7", "hi");
   expect(refusal(r).kind).toBe("unavailable");
 });
+
+// herdr-core's "created" record has no foreground program; a "foreground" event brings it (its data is the program).
+test("a new terminal's foreground program comes from its foreground event", () => {
+  const hub = new Hub("hc"), event = (type: string, data: any) => (hub as any).event({ method: "event", params: { type, terminal: "t9", data } });
+  event("created", { address: "t9", state: "live", pid: 100, labels: {} });
+  expect((hub.terminals.get("t9") as any).foreground).toBeUndefined();
+  event("foreground", { argv: ["claude"], cwd: "/home/x", name: "claude", pid: 101 });
+  expect((hub.terminals.get("t9") as any).foreground).toEqual({ argv: ["claude"], cwd: "/home/x", name: "claude", pid: 101 });
+  expect(hub.terminals.get("t9")!.pid).toBe(100);
+  event("foreground", { argv: ["sh"], cwd: "/home/x", name: "sh", pid: 102 });
+  expect((hub.terminals.get("t9") as any).foreground.pid).toBe(102);
+});

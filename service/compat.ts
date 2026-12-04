@@ -318,7 +318,13 @@ export class Compat {
         const e = known.find((a) => a.key === k?.labels?.["herdr.agent"]) ?? known.find((a) => Array.isArray(a.run) && base(a.run[0]) === base(k?.foreground?.argv?.[0] ?? k?.argv?.[0]));
         return e ? { key: e.key as string, name: e.name as string } : null;
       };
-      const tabs =(s.tabs ?? []).map((t: any) => ({ id: t.id, raw: t.name, addr: (t.terminals ?? [])[0] })).filter((t: any) => t.addr && t.addr !== s.assistant)
+      // the Coordinator's own tab (first in the bar): the tab its terminal or chat is in
+      const ak: any = s.assistant ? (this as any).terminalsOf?.(s.assistant) : null;
+      const atLabel = ak?.labels?.["herdr.coordinator.tab"] ?? ak?.labels?.["herdr.tab"];
+      const own = (s.tabs ?? []).find((t: any) => (t.terminals ?? []).includes(s.assistant) || (atLabel && (t.id === atLabel || t.id === `${s.machine}/${atLabel}`)));
+      // its other tabs leave out the Coordinator's own: a restarted Coordinator's chat block can still name the agent
+      // it replaced, which would show it twice
+      const tabs =(s.tabs ?? []).filter((t: any) => t !== own).map((t: any) => ({ id: t.id, raw: t.name, addr: (t.terminals ?? [])[0] })).filter((t: any) => t.addr && t.addr !== s.assistant)
         .map((t: any) => {
           chats.set(`t:${t.addr}`, t.addr);
           const k: any = (this as any).terminalsOf?.(t.addr), cli = kindOfTerm(k), agent = agentIn(k);
@@ -328,10 +334,6 @@ export class Compat {
             // what its pane header calls it: the agent, else the program in front, else its title
             prog: prog ?? (k?.foreground?.name || k?.title || "Shell") };
         });
-      // the Coordinator's own tab (first in the bar): the tab its terminal or chat is in
-      const ak: any = s.assistant ? (this as any).terminalsOf?.(s.assistant) : null;
-      const atLabel = ak?.labels?.["herdr.coordinator.tab"] ?? ak?.labels?.["herdr.tab"];
-      const own = (s.tabs ?? []).find((t: any) => (t.terminals ?? []).includes(s.assistant) || (atLabel && (t.id === atLabel || t.id === `${s.machine}/${atLabel}`)));
       const assistantTab = { ...(own ? { id: own.id } : {}), name: named(own?.name) ? own.name : "Coordinator", named: named(own?.name), state: s.assistant ? stateOf(ak) : "idle", live: !!s.assistant, ...(kindOfTerm(ak) ? { cli: kindOfTerm(ak) } : {}),
         ...(agentIn(ak) || kindOfTerm(ak) ? { agent: agentIn(ak)?.key ?? kindOfTerm(ak) } : {}) };
       const name = spaceName(s, { home: s.machine ? null : HOME, repo: s.git?.name ?? null });

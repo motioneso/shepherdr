@@ -1406,8 +1406,9 @@ export function panelHere(ui: UI, snap: Snapshot) {
 /** the side panel item on screen now, if any: the open panel's tab on a desktop, the sheet on a phone or tablet */
 export function shownItem(ui: UI, snap: Snapshot): string | null {
   if (!agentChat(ui, snap)) return null
-  if (ui.device === 'desktop') return panelHere(ui, snap) && ui.sidebars.panelOpen ? ui.sidebars.item : null
-  return ui.sheet
+  // the task view's tab, in place on every device (openItem)
+  if (ui.sheet) return ui.sheet
+  return ui.device === 'desktop' && panelHere(ui, snap) && ui.sidebars.panelOpen ? ui.sidebars.item : null
 }
 
 /** the task's terminal is on screen in its side panel: the server sends its screen while it is */
