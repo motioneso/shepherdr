@@ -20,3 +20,15 @@ test('with no tab chosen the open side panel item shows, and nothing without a t
   expect(shownItem(ui({ sidebars: { panelOpen: false, item: 'chat' } }), snap)).toBeNull()
   expect(shownItem(ui({ task: null, sheet: 'terminal' }), snap)).toBeNull()
 })
+
+test("another space opens on its Coordinator, not on a tab picked in the last space", async () => {
+  const { setUI, getState, goPlace, goChat } = await import('./kernel.ts')
+  setUI({ place: 'sp-a', term: 't:t1', task: null })
+  goPlace('sp-a')
+  expect(getState().ui.term).toBe('t:t1')
+  goPlace('sp-b')
+  expect(getState().ui.term).toBeNull()
+  setUI({ term: 't:t2' })
+  goChat('sp-a')
+  expect(getState().ui.term).toBeNull()
+})

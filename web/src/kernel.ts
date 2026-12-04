@@ -1477,7 +1477,7 @@ export function togglePlaces() {
 }
 
 export function goPlace(id: string) {
-  setUI((ui) => ({ ...placeInPane(ui, id), place: id, task: null, inboxCard: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
+  setUI((ui) => ({ ...placeInPane(ui, id), ...termLeft(ui, id), place: id, task: null, inboxCard: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
 }
 
 /** an Inbox card opens in the Inbox, on a phone and beside the chat alike */
@@ -1497,20 +1497,29 @@ export function openTask(id: string) {
   // the tab it was opened from stays: Back goes to it, as on iOS
   // one from the lists beside it stays over this place's chat; another goes to its own place. Split, the panes stay
   // as they are (the place is the focused pane's) and the task takes the keys
-  setUI((ui) => ({
-    ...(panesHere(ui).length ? { split: { ...ui.split, pane: -1 } } : {}),
-    task: id,
-    inboxCard: null,
-    pick: null,
-    cur: 0,
-    drawer: false,
-    place: t && !panesHere(ui).length && t.place && t.place !== ui.place && !inList(snap!, listChips(ui, snap!), t.place, taskSpaceKey(snap!, t)) ? t.place : ui.place,
-  }))
+  setUI((ui) => {
+    const place = t && !panesHere(ui).length && t.place && t.place !== ui.place && !inList(snap!, listChips(ui, snap!), t.place, taskSpaceKey(snap!, t)) ? t.place : ui.place
+    return {
+      ...(panesHere(ui).length ? { split: { ...ui.split, pane: -1 } } : {}),
+      ...termLeft(ui, place),
+      task: id,
+      inboxCard: null,
+      pick: null,
+      cur: 0,
+      drawer: false,
+      place,
+    }
+  })
 }
 
 export function goChat(key: string) {
   if (key.includes('/')) openTask(taskChatId(key)!)
-  else setUI({ place: key, task: null, inboxCard: null, tab: 'chat', drawer: false })
+  else setUI((ui) => ({ ...termLeft(ui, key), place: key, task: null, inboxCard: null, tab: 'chat', drawer: false }))
+}
+
+/** another space opens on its Coordinator: a tab picked in the last one would show, and take the keys, in its place */
+function termLeft(ui: UI, id: string): Partial<UI> {
+  return id === ui.place ? {} : { term: null }
 }
 
 export type Children = { children?: ReactNode }
