@@ -58,3 +58,15 @@ test("Herdr Accept card, proof modal and pane viewer expose full screen safely",
   expect(view).toContain("...(a.fromAccept ? { fromAccept: true } : {})");
   expect(view).toContain("{ width: 1, height: 1 }");
 });
+
+test("the window's accept card orders summary, comment box, Proof, Changes, Checks", () => {
+  const card = read("mods/accept-card/main.js");
+  const body = card.slice(card.indexOf("const body = !x"), card.indexOf('return v_flex().id("accept-card")'));
+  const at = (s) => body.indexOf(s);
+  expect(at("e.tldr")).toBeGreaterThan(-1);
+  expect(at("commentSection")).toBeGreaterThan(at("e.tldr"));
+  expect(at("ACCEPT.proof")).toBeGreaterThan(at("commentSection"));
+  expect(at("ACCEPT.changes")).toBeGreaterThan(at("ACCEPT.proof"));
+  expect(at("ACCEPT.checks")).toBeGreaterThan(at("ACCEPT.changes"));
+  expect(card.slice(card.indexOf('id("accept-body")'))).not.toContain("commentSection(");
+});

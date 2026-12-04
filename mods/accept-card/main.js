@@ -336,7 +336,7 @@ export default class AcceptCard extends View {
       .child(div().text_color(t.foreground).child(text));
   }
 
-  // Comment box for the space's Coordinator, pinned above the footer while Ready.
+  // Comment box for the space's Coordinator, under the summary while Ready.
   commentSection(t, ready) {
     const hasText = Boolean(this.commentText());
     const disabled = !ready || Boolean(this.busy);
@@ -391,9 +391,10 @@ export default class AcceptCard extends View {
           ? div().w_full().max_w(560).child(mdView(t, e.tldr))
           : div().max_w(560).text_size(TEXT.body).line_height("20px").text_color(w.summary ? t.foreground : t.muted)
             .child(w.summary || ACCEPT.noSummary))
+        .when(Boolean(ready && this.commentBox), (el) => el.child(this.commentSection(t, ready)))
+        .child(this.section(t, ACCEPT.proof, this.proof(t, e)))
         .child(this.section(t, ACCEPT.changes, this.changes(t, e)))
         .child(this.section(t, ACCEPT.checks, this.checks(t, e)))
-        .child(this.section(t, ACCEPT.proof, this.proof(t, e)))
         .when(Boolean(w.details), (el) => el.child(this.detailsSection(t, w.details)));
     return v_flex().id("accept-card").track_focus(this.handle)
       .on_key_down((ev, cx) => {
@@ -411,7 +412,6 @@ export default class AcceptCard extends View {
         .child(div().mt(-2).mr(-6).child(this.closeButton(t))))
       .child(div().id("accept-body").flex_1().min_h(0).overflow_y_scrollbar().pr(6).child(body))
       .child(v_flex().flex_none().gap(10)
-        .when(Boolean(ready && this.commentBox), (el) => el.child(this.commentSection(t, ready)))
         .when(Boolean(x && this.error), (el) => el.child(div().text_color(red()).child(this.error)))
         .when(settled, (el) => el.child(this.where(t, x)))
         .child(settled ? dialogFooter({ onCancel: () => this.close(), cancelLabel: ACCEPT.close })
