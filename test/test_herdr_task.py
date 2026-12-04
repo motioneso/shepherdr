@@ -2129,12 +2129,20 @@ class AcceptEvidence(unittest.TestCase):
         self.assertTrue(self.base.timed_out(r.stderr))
         self.assertFalse(self.base.timed_out("fatal: bad revision"))
 
-    def test_unanswered_github_is_slow_too(self):
+    def test_unanswered_github_is_slow_but_a_missing_gh_is_not(self):
         s, t = self.shown(self.repo())
         t["pr"] = {"number": 4, "repo": "o/r"}
-        with mock.patch.object(self.proof, "proof_tldr", return_value=None), mock.patch.object(self.proof, "pr_view", return_value=None):
-            e = self.proof.evidence(s, t)
-        self.assertEqual((e["checks"]["state"], e["slow"]), ("unknown", ["checks"]))
+
+        def stopped(task, timeout=None, outcome=None):
+            outcome["timed_out"] = True
+
+        with mock.patch.object(self.proof, "proof_tldr", return_value=None):
+            with mock.patch.object(self.proof, "pr_view", side_effect=stopped):
+                e = self.proof.evidence(s, t)
+            self.assertEqual((e["checks"]["state"], e["slow"]), ("unknown", ["checks"]))
+            with mock.patch.object(self.proof, "pr_view", return_value=None):
+                e = self.proof.evidence(s, t)
+            self.assertEqual((e["checks"]["state"], e["slow"]), ("unknown", []))
 
     def test_snapshot_reads_while_another_command_holds_the_lock(self):
         loc = {"folder": self.tmp, "kind": "folder", "name": "tmp", "common": None}

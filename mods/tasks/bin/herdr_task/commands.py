@@ -157,6 +157,10 @@ def set_notes(t, args):
 
 def cmd_show(args):
     snapshot = getattr(args, "snapshot", False)
+    if snapshot:
+        with open_store(args, lock=False) as s0:
+            # An old list with no id prefix yet gets it from a locked read (the Store tidies it up there).
+            snapshot = bool(s0.data.get("prefix"))
     # --snapshot: the task as stored, read without its list's lock and without asking hc about its agents, so it
     # answers at once however busy the list is (the Accept card's first look). Nothing is written.
     with open_store(args, lock=not snapshot) as s:

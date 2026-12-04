@@ -131,6 +131,7 @@ export default class AcceptCard extends View {
     this.evidence = null; // Git, GitHub and the proof, when they arrive
     this.evidenceError = null; // why they didn't
     this.readingEvidence = true;
+    this.retrying = false; // Retry was pressed and its read hasn't ended
     this.error = null;    // why it couldn't be accepted, rejected or commented
     this.busy = null;     // "accept" | "reject" | "comment" | null
     this.opening = null;  // "modal" | "full" | null while pulling the proof
@@ -164,8 +165,8 @@ export default class AcceptCard extends View {
       if (patch.task && !this.t) this.t = patch.task;
       if (patch.task) this.looked = true;
       if ("taskError" in patch) { this.taskError = patch.taskError; this.looked = true; }
-      if ("evidence" in patch) { this.evidence = patch.evidence; this.readingEvidence = false; }
-      if ("evidenceError" in patch) { this.evidenceError = patch.evidenceError; this.readingEvidence = false; }
+      if ("evidence" in patch) { this.evidence = patch.evidence; this.readingEvidence = false; this.retrying = false; }
+      if ("evidenceError" in patch) { this.evidence = null; this.evidenceError = patch.evidenceError; this.readingEvidence = false; this.retrying = false; }
       cx.notify();
     };
     cx.spawn(async (cx) => {
@@ -174,9 +175,9 @@ export default class AcceptCard extends View {
     });
   }
 
-  // Accept, Reject and comments may be tried: Ready, or the first look ended without an answer (the server refuses what isn't Ready).
+  // Accept, Reject and comments may be tried once the task was read as Ready; the evidence may still be coming.
   ready() {
-    return actable(this.t, this.looked);
+    return actable(this.t);
   }
 
   close() {
@@ -287,6 +288,7 @@ export default class AcceptCard extends View {
   // Read the evidence again (the whole task when even the first look failed).
   retry(cx) {
     if (this.readingEvidence || !this.looked) return;
+    this.retrying = true;
     this.read(cx, Boolean(this.t));
     cx.notify();
   }
@@ -294,9 +296,10 @@ export default class AcceptCard extends View {
   // A quiet line saying what isn't shown, with Retry beside it.
   retryRow(t, text) {
     const again = this.readingEvidence;
+    const label = this.retrying ? ACCEPT.retrying : ACCEPT.retry;
     return h_flex().w_full().gap(8).items_center().justify_between()
       .child(div().flex_1().min_w(0).text_color(t.muted).child(text))
-      .child(button("accept-retry", again ? ACCEPT.retrying : ACCEPT.retry,
+      .child(button("accept-retry", label,
         { kind: "secondary", size: "sm", disabled: again, onClick: (_e, cx) => this.retry(cx) }));
   }
 

@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 
-from .base import Fail, GH, git, now, run, STORE
+from .base import Fail, GH, git, now, run, STORE, timed_out
 from .agents import agent_running, live_agents
 
 
@@ -92,10 +92,13 @@ BAD = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP
 PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"}
 
 
-def pr_view(task, timeout=None):
+def pr_view(task, timeout=None, outcome=None):
+    """The pull request's state and checks, or None. outcome (a dict) gets timed_out=True when gh was stopped for taking too long."""
     pr = task["pr"]
-    ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "state,mergeable,headRefOid,statusCheckRollup,mergeCommit",
+    ok, out, err = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "state,mergeable,headRefOid,statusCheckRollup,mergeCommit",
                     timeout=timeout)
+    if outcome is not None and timed_out(err):
+        outcome["timed_out"] = True
     try:
         return json.loads(out) if ok else None
     except ValueError:

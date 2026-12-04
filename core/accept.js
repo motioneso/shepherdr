@@ -151,9 +151,8 @@ export async function readEvidence(ref, call, on) {
     (e) => on({ evidenceError: why(e) }));
 }
 
-// Whether Accept and Reject may be tried: the task says Ready, or the first look has ended without one (the server then
-// refuses what is not Ready, and says so).
-export const actable = (task, looked) => task ? task.state === "ready" : Boolean(looked);
+// Whether Accept and Reject may be tried: only on a task that was read and says Ready (the evidence may still be coming).
+export const actable = (task) => task?.state === "ready";
 
 // What of the evidence to read again: Git or GitHub's slow answer, or the whole read failed.
 export const needsRetry = (evidence, error) => Boolean(error) || (Array.isArray(evidence?.slow) && evidence.slow.length > 0);

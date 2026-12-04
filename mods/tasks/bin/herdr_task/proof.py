@@ -122,9 +122,11 @@ def checks_of(t, timeout=None):
     so a green one is never assumed."""
     if not t.get("pr"):
         return {"state": "none", "text": "No GitHub checks here"}
-    v = pr_view(t, timeout=timeout)
+    outcome = {}
+    v = pr_view(t, timeout=timeout, outcome=outcome)
     if not v:
-        return {"state": "unknown", "text": "Couldn't ask GitHub"}
+        # slow: GitHub didn't answer in time, which a retry may fix (not gh missing or signed out).
+        return {"state": "unknown", "text": "Couldn't ask GitHub", **({"slow": True} if outcome.get("timed_out") else {})}
     rows = v.get("statusCheckRollup") or []
     word = lambda c: (c.get("conclusion") or c.get("state") or "").upper()
     bad = [c.get("name") or c.get("context") or "a check" for c in rows if word(c) in BAD]
@@ -160,7 +162,7 @@ def evidence(s, t, budget=BUDGET):
     fmt = "--format=%h%x09%s"
     if s.loc["kind"] != "repo":
         out.update(git=False, commits={"count": 0, "list": []}, diff=None, checks=checks_of(t, timeout=left()))
-        out["slow"] = ["checks"] if out["checks"]["state"] == "unknown" else []
+        out["slow"] = ["checks"] if out["checks"].get("slow") else []
         return out
     if t.get("mode") == "worktree" and t.get("branch"):
         # Its branch past where it meets its base: exactly what Accept merges.
@@ -196,5 +198,5 @@ def evidence(s, t, budget=BUDGET):
         "files": len(files), "added": sum(v[0] for v in files.values()), "removed": sum(v[1] for v in files.values()),
         "list": [{"path": p, "added": v[0], "removed": v[1]} for p, v in sorted(files.items(), key=lambda x: -(x[1][0] + x[1][1]))[:FEW]]}
     out["checks"] = checks_of(t, timeout=left())
-    out["slow"] = slow + (["checks"] if out["checks"]["state"] == "unknown" else [])
+    out["slow"] = slow + (["checks"] if out["checks"].get("slow") else [])
     return out

@@ -17,6 +17,7 @@ type Evidence = {
   proof?: { id: string; title: string } | null
   tldr?: string | null
   git?: boolean
+  slow?: string[]
   commits?: { count: number; list: { sha: string; subject: string }[] }
   diff?: { files: number; added: number; removed: number; list: { path: string; added: number; removed: number }[] } | null
   checks?: { state: 'passed' | 'failed' | 'running' | 'none' | 'unknown'; text: string }
@@ -49,6 +50,7 @@ function Section({ label, children }: { label: string; children: React.ReactNode
 
 function Changes({ e }: { e: Evidence }) {
   if (e.git === false) return <p className="text-fg3">{A.ACCEPT.notGit}</p>
+  if (e.slow?.includes('changes')) return <p className="text-fg3">{A.ACCEPT.slowChanges} Close this and open it again to retry.</p>
   const c = e.commits ?? { count: 0, list: [] }, d = e.diff
   if (!c.count && !d?.files) return <p className="text-fg3">{A.ACCEPT.noCommits}</p>
   return (

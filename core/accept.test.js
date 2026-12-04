@@ -104,18 +104,17 @@ test("evidence that never comes in time leaves the task readable, with an error 
   expect(seen.evidence).toBeUndefined();
   expect(seen.evidenceError).toContain("took longer than 30 s");
   expect(needsRetry(null, seen.evidenceError)).toBe(true);
-  expect(actable(seen.task, true)).toBe(true);
+  expect(actable(seen.task)).toBe(true);
 });
 
-test("when even the first look fails, Accept and Reject are still offered once it has ended", async () => {
+test("when even the first look fails, nothing is offered to accept, only a retry", async () => {
   const seen = {};
   const call = () => later(0, "hc took longer than 30 s", true);
   await readCard("RG-1", call, (p) => Object.assign(seen, p));
   expect(seen.taskError).toContain("took longer");
   expect(seen.evidenceError).toContain("took longer");
-  expect(actable(null, false)).toBe(false);
-  expect(actable(null, true)).toBe(true);
-  expect(actable({ state: "done" }, true)).toBe(false);
+  expect(actable(null)).toBe(false);
+  expect(actable({ state: "done" })).toBe(false);
 });
 
 test("the first look and the evidence are asked side by side, the evidence given more time", async () => {
