@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""herdr-qwen-voice: Qwen3-TTS 0.6B (CustomVoice presets) for the call, as its own small service.
+"""herdr-qwen-voice: Qwen3-TTS 0.6B (CustomVoice presets, or the Base model cloning one reference clip) for the call, as its own small service.
 
 Runs in the Qwen Python environment, on the RTX 5060 Ti only. The call service posts one sentence and reads
 back 16 kHz mono PCM16 while it is still being made. Same wire format as the Ming service.
@@ -7,7 +7,8 @@ back 16 kHz mono PCM16 while it is still being made. Same wire format as the Min
   POST /speak  {"text": "...", "voice": "ryan"}  ->  raw PCM16 until the sentence ends (connection close ends it)
   GET  /health                                   ->  JSON
 
-Environment: QWEN_PORT (required), QWEN_HOST (127.0.0.1), QWEN_MODEL (Hub id or folder), QWEN_SPEAKER (ryan),
+Environment: QWEN_PORT (required), QWEN_HOST (127.0.0.1), QWEN_MODEL (Hub id or folder; a Base model clones QWEN_REF with
+its words in QWEN_REF_TEXT), QWEN_SPEAKER (ryan, presets only),
 QWEN_FIRST (frames before the first audio, 4), QWEN_CHUNK (frames per later chunk, 8), QWEN_TEMP (0.9),
 QWEN_GPU_MATCH (5060), QWEN_MAX_SEQ (1024).
 """
@@ -26,6 +27,9 @@ PORT = int(os.environ.get("QWEN_PORT", "0") or 0)
 HOST = os.environ.get("QWEN_HOST", "127.0.0.1")
 MODEL = os.environ.get("QWEN_MODEL", "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
 SPEAKER = os.environ.get("QWEN_SPEAKER", "ryan").lower()
+REF = os.environ.get("QWEN_REF", os.path.expanduser("~/.local/share/herdr-voice/ming/ref.wav"))
+REF_TEXT = os.environ.get("QWEN_REF_TEXT", os.path.expanduser("~/.local/share/herdr-voice/ming/ref.txt"))
+FX = os.environ.get("QWEN_FX", "") not in ("", "0")
 FIRST = int(os.environ.get("QWEN_FIRST", "4"))
 CHUNK = int(os.environ.get("QWEN_CHUNK", "8"))
 TEMP = float(os.environ.get("QWEN_TEMP", "0.9"))
@@ -98,6 +102,47 @@ class Resampler:
         return self._run(True)
 
 
+class TechFilter:
+    """Light real-time effect on 16 kHz PCM16 blocks: a little presence, a slow short-delay flanger and a faint ring.
+
+    It only looks backwards, so it adds no delay and no pauses. Switch it on with QWEN_FX=1.
+    """
+
+    RATE = 16000
+    HIST = 128  # samples of past input kept for the delay tap
+
+    def __init__(self):
+        import numpy as np
+        self.n = 0
+        self.hist = np.zeros(self.HIST)
+        self.prev = 0.0
+
+    def run(self, pcm):
+        import numpy as np
+        x = np.frombuffer(pcm, np.int16).astype(np.float64) / 32768
+        if not len(x):
+            return pcm
+        t = (self.n + np.arange(len(x))) / self.RATE
+        self.n += len(x)
+        full = np.concatenate([self.hist, x])
+        off = self.HIST + np.arange(len(x))
+        # presence: add a share of the high-passed signal
+        lead = np.concatenate([[self.prev], x[:-1]])
+        y = x + 0.45 * (x - 0.92 * lead)
+        # flanger: one delayed copy, delay swings between 1 and 3.5 ms
+        d = (2.25 + 1.25 * np.sin(2 * np.pi * 0.35 * t)) * self.RATE / 1000
+        pos = off - d
+        i0 = np.floor(pos).astype(int)
+        fr = pos - i0
+        tap = full[i0] * (1 - fr) + full[i0 + 1] * fr
+        y = (y + 0.45 * tap) / 1.25
+        # ring: faint metallic edge
+        y = y * (1 - 0.12) + 0.12 * y * np.sin(2 * np.pi * 110 * t)
+        self.hist = full[-self.HIST:]
+        self.prev = x[-1]
+        return (np.clip(y, -1, 1) * 32767).astype(np.int16).tobytes()
+
+
 class Engine:
     def __init__(self):
         import torch
@@ -112,12 +157,19 @@ class Engine:
         self.qf = qwen_fast
         self.wrap = Qwen3TTSModel.from_pretrained(MODEL, device_map="cuda:0", dtype=torch.bfloat16)
         self.m = self.wrap.model
-        if self.m.tts_model_type != "custom_voice":
-            log("QWEN_MODEL must be a CustomVoice model")
+        self.clone = self.m.tts_model_type == "base"
+        if not self.clone and self.m.tts_model_type != "custom_voice":
+            log("QWEN_MODEL must be a CustomVoice or Base model")
             sys.exit(4)
         self.talker, self.cfg = self.m.talker, self.m.config.talker_config
-        self.speakers = [s.lower() for s in self.wrap.get_supported_speakers()]
-        if SPEAKER not in self.speakers:
+        self.speakers = [] if self.clone else [s.lower() for s in self.wrap.get_supported_speakers()]
+        self.ref_code = None
+        if self.clone:
+            with open(REF_TEXT, encoding="utf-8") as f:
+                ref_text = f.read().strip()
+            self.prompt = self.wrap.create_voice_clone_prompt(ref_audio=REF, ref_text=ref_text)
+            self.ref_code = self.prompt[0].ref_code.to("cuda:0")  # earlier speech for the vocoder to start from
+        elif SPEAKER not in self.speakers:
             log("unknown speaker", SPEAKER, "of", self.speakers)
             sys.exit(5)
         dt = torch.bfloat16
@@ -141,7 +193,10 @@ class Engine:
     def _prompt(self, text, speaker):
         self.stash.clear()
         try:
-            self.wrap.generate_custom_voice(text=text, language="English", speaker=speaker)
+            if self.clone:
+                self.wrap.generate_voice_clone(text=text, language="English", voice_clone_prompt=self.prompt)
+            else:
+                self.wrap.generate_custom_voice(text=text, language="English", speaker=speaker)
         except self.Stash:
             pass
         s = self.stash
@@ -155,7 +210,8 @@ class Engine:
         torch = self.torch
         args = self._prompt(text, speaker)
         rs = Resampler(torch, self.torchaudio)
-        codes = None
+        fx = TechFilter() if FX else None
+        codes = None if self.ref_code is None else self.ref_code[-CTX_FRAMES:]
         for c in self.qf.stream_codes(self.talker, *args, self.cfg, self.pg, self.tg, FIRST, CHUNK, TEMP):
             codes = c if codes is None else torch.cat([codes, c])
             n_new = c.shape[0]
@@ -163,10 +219,10 @@ class Engine:
             audio = self._wave(codes[-(n_new + ctx):])
             out = rs.feed(audio[ctx * SAMPLES_PER_FRAME:])
             if out:
-                yield out
+                yield fx.run(out) if fx else out
         out = rs.finish()
         if out:
-            yield out
+            yield fx.run(out) if fx else out
 
     def speak(self, text, voice=None):
         """Yields 16 kHz PCM16 byte blocks for `text`."""
@@ -191,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             self.send_error(404)
             return
-        body = json.dumps({"ok": ENGINE is not None, "model": MODEL, "speaker": SPEAKER,
+        body = json.dumps({"ok": ENGINE is not None, "model": MODEL, "speaker": "clone" if ENGINE.clone else SPEAKER,
                            "speakers": ENGINE.speakers, "gpu": ENGINE.torch.cuda.get_device_name(0)}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

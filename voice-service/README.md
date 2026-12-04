@@ -88,4 +88,8 @@ service, so the call service reuses the Ming client and the same Kokoro fallback
 - Switch back to George: set `VOICE_ENGINE=kokoro` (or remove it), restart `herdr-voice`, and stop `herdr-qwen-voice`
   to free about 2.6 GB.
 - Memory: about 2.6 GB on the card beside the call service's 2.2 GB.
-- Base model (voice cloning from a clip) is not wired in; only the presets are.
+- Cloning: set `QWEN_MODEL=Qwen/Qwen3-TTS-12Hz-0.6B-Base` in `qwen.env` and the service clones the clip in
+  `QWEN_REF` (default the Ming clip `~/.local/share/herdr-voice/ming/ref.wav`, words in `QWEN_REF_TEXT`). Speed is
+  about 0.4 to 0.6x real time, still faster than playback. Go back to the presets by removing that line.
+- Effect: `QWEN_FX=1` adds a light real-time filter (presence, slow flanger, faint ring) that uses only past samples,
+  so it adds no delay. Use it with a clean reference when the clip's own effects clone badly.
