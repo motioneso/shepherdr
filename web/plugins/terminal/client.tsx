@@ -226,10 +226,10 @@ function TerminalView({ chatKey, panel }: { chatKey: string; panel?: boolean }) 
   const screen = useStore((s) => s.terms[chatKey])
   const streaming = useStore((s) => s.snap?.terminalTransport === 'core')
   const input = useRef<HTMLTextAreaElement>(null)
-  const phone = ui.device === 'phone'
-  // a mouse or keyboard types into a task's terminal while its screen has the focus; a finger, through the hidden box
-  const typed = panel && !phone && ui.device === 'desktop'
-  const touch = phone || (panel && !typed)
+  // on a desktop a task's terminal takes keys while its screen has the focus, a space's from anywhere (the keys
+  // handler); a phone or tablet types through the hidden box
+  const typed = panel && ui.device === 'desktop'
+  const touch = ui.device !== 'desktop'
   const keys = (keys: string[]) => terminalInput(chatKey, { type: 'keys', keys })
   return (
     <>
