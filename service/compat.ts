@@ -321,7 +321,8 @@ export class Compat {
       // the Coordinator's own tab (first in the bar): the tab its terminal or chat is in
       const ak: any = s.assistant ? (this as any).terminalsOf?.(s.assistant) : null;
       const atLabel = ak?.labels?.["herdr.coordinator.tab"] ?? ak?.labels?.["herdr.tab"];
-      const own = (s.tabs ?? []).find((t: any) => (t.terminals ?? []).includes(s.assistant) || (atLabel && (t.id === atLabel || t.id === `${s.machine}/${atLabel}`)));
+      const own = (s.tabs ?? []).find((t: any) => (t.terminals ?? []).includes(s.assistant))
+        ?? (atLabel ? (s.tabs ?? []).find((t: any) => t.id === atLabel || t.id === `${s.machine}/${atLabel}`) : undefined);
       // its other tabs leave out the Coordinator's own: a restarted Coordinator's chat block can still name the agent
       // it replaced, which would show it twice
       const tabs =(s.tabs ?? []).filter((t: any) => t !== own).map((t: any) => ({ id: t.id, raw: t.name, addr: (t.terminals ?? [])[0] })).filter((t: any) => t.addr && t.addr !== s.assistant)

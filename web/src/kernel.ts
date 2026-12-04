@@ -718,11 +718,14 @@ function onPopState(e: Event) {
   // iOS's own swipe already slid the screen: it lands still
   if (systemSwipe()) hush()
   const before = state.ui
+  const screen = st?.shep ? st.screen : screenOfUrl(location.search, state.ui.device === 'desktop', tabOf)
   state = {
     ...state,
     ui: {
       ...state.ui,
-      ...(st?.shep ? st.screen : screenOfUrl(location.search, state.ui.device === 'desktop', tabOf)),
+      ...screen,
+      // a step names no tab: another place opens on its Coordinator (as setUI)
+      ...(screen.place !== undefined && screen.place !== before.place ? { term: null } : {}),
       menu: false,
       taskMenu: false,
       plus: null,
@@ -1031,7 +1034,7 @@ function stayOnPlace() {
     if (new URLSearchParams(location.search).get('place') !== slugOf(snap, ui.place)) syncUrl(true)
     return
   }
-  state = { ...state, ui: { ...ui, place: home(snap), task: null } }
+  state = { ...state, ui: { ...ui, place: home(snap), task: null, term: null } }
   syncUrl(true)
 }
 
@@ -1415,8 +1418,10 @@ export function shownItem(ui: UI, snap: Snapshot): string | null {
 /** whether the open task's terminal is on screen: in the task view's tab (openItem, every device; Settings covers it
  *  on a desktop) or in the desktop's side panel beside it */
 export function terminalShown(ui: UI, snap: Snapshot) {
-  if (!agentChat(ui, snap)) return false
-  return (ui.sheet === 'terminal' && !(ui.device === 'desktop' && ui.settings)) || shownItem(ui, snap) === 'terminal'
+  const g = agentChat(ui, snap)
+  if (!g) return false
+  // the task view's Terminal tab shows its chat again once the agent ends (Panel's TabBody)
+  return (ui.sheet === 'terminal' && !!g.running && !(ui.device === 'desktop' && ui.settings)) || shownItem(ui, snap) === 'terminal'
 }
 
 /** the task's terminal is on screen: the server sends its screen while it is */
