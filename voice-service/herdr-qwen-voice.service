@@ -1,0 +1,15 @@
+[Unit]
+Description=Herdr Qwen3-TTS voice for the call, RTX 5060 Ti only
+After=network-online.target
+
+[Service]
+Environment=CUDA_DEVICE_ORDER=PCI_BUS_ID
+Environment=CUDA_VISIBLE_DEVICES=1
+Environment=HF_HOME=%h/.local/share/herdr-voice/qwen/hf
+EnvironmentFile=%h/.config/herdr-voice/qwen.env
+ExecStart=%h/.local/share/herdr-voice/qwen/venv/bin/python -I %h/.local/share/shepherdr-src/current/voice-service/qwen_server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

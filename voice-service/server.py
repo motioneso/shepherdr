@@ -20,7 +20,7 @@ Haiku only tidies the person's words (tidy.py) before they are sent; replies are
 
 Environment (see ~/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
 VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_SPEED, VOICE_GPU_MATCH,
-VOICE_ENGINE (kokoro, or ming to speak in the Ming clone voice with Kokoro as the fallback), MING_PORT.
+VOICE_ENGINE (kokoro, ming for the Ming clone voice, or qwen for Qwen3-TTS; both fall back to Kokoro), MING_PORT, QWEN_PORT.
 """
 import asyncio
 import json
@@ -54,6 +54,7 @@ def _speed():
 SPEED = _speed()
 ENGINE = os.environ.get("VOICE_ENGINE", "kokoro").strip().lower()
 MING_PORT = int(os.environ.get("MING_PORT", "0") or 0)
+QWEN_PORT = int(os.environ.get("QWEN_PORT", "0") or 0)
 MING_CPS = float(os.environ.get("MING_CPS", "16"))  # speech rate used to guess a sentence length
 MING_MARGIN = float(os.environ.get("MING_MARGIN", "1.15"))
 HOSTS = [h.strip() for h in os.environ.get("VOICE_HOSTS", "127.0.0.1").split(",") if h.strip()]
@@ -107,7 +108,8 @@ turn_pool = ThreadPoolExecutor(1, "turn")
 stt_pool = ThreadPoolExecutor(1, "stt")
 tts_pool = ThreadPoolExecutor(1, "tts")
 stats = {"calls": 0, "turns": 0}
-ming = MingClient("127.0.0.1", MING_PORT) if ENGINE == "ming" and MING_PORT else None
+ALT_PORT = {"ming": MING_PORT, "qwen": QWEN_PORT}.get(ENGINE, 0)
+ming = MingClient("127.0.0.1", ALT_PORT) if ALT_PORT else None  # the second voice engine, whichever VOICE_ENGINE names
 ming_pool = ThreadPoolExecutor(2, "ming")
 
 
@@ -542,9 +544,9 @@ class Call:
                 if b is None or isinstance(b, Exception):
                     if isinstance(b, Exception):
                         if not sent:
-                            log("ming voice unavailable, using Kokoro:", str(b)[:120])
+                            log(ENGINE, "voice unavailable, using Kokoro:", str(b)[:120])
                             return False
-                        log("ming voice stopped part way:", str(b)[:120])
+                        log(ENGINE, "voice stopped part way:", str(b)[:120])
                         return True
                     for h in held:
                         await self.audio(h, metric=False)
@@ -658,7 +660,7 @@ def health(connection, request):
     if request.path == "/health":
         import json as j
         body = j.dumps({"ok": True, "calls": stats["calls"], "turns": stats["turns"], "gpu": torch.cuda.get_device_name(0),
-                        "stt": STT_MODEL, "voice_engine": "ming" if ming else "kokoro", "cpu_s": round(time.process_time(), 1),
+                        "stt": STT_MODEL, "voice_engine": ENGINE if ming else "kokoro", "cpu_s": round(time.process_time(), 1),
                         "rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}).encode()
         return connection.respond(200, body.decode())
     return None
