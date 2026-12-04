@@ -76,7 +76,8 @@ export class Hub {
       case "created": case "restarted": this.terminals.set(t, data); break;
       case "removed": this.terminals.delete(t); break;
       case "labels":
-        if (data.record) this.terminals.set(t, data.record);
+        // a whole record (as "created": no foreground) keeps the program a "foreground" event named
+        if (data.record) this.terminals.set(t, { foreground: (old as any)?.foreground, ...data.record });
         else if (old) this.terminals.set(t, { ...old, labels: data.labels });
         break;
       case "finished": if (old) this.terminals.set(t, { ...old, ...data, state: "finished" }); break;

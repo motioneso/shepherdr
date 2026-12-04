@@ -6,7 +6,7 @@ import clsx from 'clsx'
 import { useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { act, agentChat, definePlugin, getState, openItem, placeOf, setUI, shownItem, useStore, useUI } from '@client/kernel.ts'
+import { act, agentChat, definePlugin, getState, openItem, placeOf, setUI, terminalShown, useStore, useUI } from '@client/kernel.ts'
 import { CTRL, ic, MenuItem, MenuSeparator, MenuSetting, ModelIcon, shortcut, Small, Tab, Tabs, TermIcon } from '@client/ui.tsx'
 import type { Place, TermScreen } from '@shared/types.ts'
 import { connectTerminal, streamInput } from './stream.ts'
@@ -403,7 +403,7 @@ export default definePlugin({
           setUI({ term: ui.term === c ? null : c, arts: null, kb: true })
           return true
         }
-        if (focused && shownItem(getState().ui, snap) === 'terminal') {
+        if (focused && terminalShown(getState().ui, snap)) {
           const k = toKey(e)
           if (!k) return true
           e.preventDefault()

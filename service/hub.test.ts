@@ -39,4 +39,7 @@ test("a new terminal's foreground program comes from its foreground event", () =
   expect(hub.terminals.get("t9")!.pid).toBe(100);
   event("foreground", { argv: ["sh"], cwd: "/work", name: "sh", pid: 102 });
   expect((hub.terminals.get("t9") as any).foreground.pid).toBe(102);
+  event("labels", { record: { address: "t9", state: "live", pid: 100, labels: { a: "1" } } });
+  expect((hub.terminals.get("t9") as any).foreground.pid).toBe(102);
+  expect(hub.terminals.get("t9")!.labels).toEqual({ a: "1" });
 });

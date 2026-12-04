@@ -529,6 +529,8 @@ export function setUI(patch: Partial<UI> | ((ui: UI) => Partial<UI>)) {
   if (p.task !== undefined && p.task !== state.ui.task) p = { sheet: null, taskMenu: false, ...p }
   // a link to a place the screen doesn't list (All machines with a single machine) goes to the top
   if (p.place !== undefined && state.snap) p.place = placeOf(state.snap, p.place).id
+  // another place opens on its Coordinator: a tab picked in the last one would show, and take the keys, in its place
+  if (p.place !== undefined && p.place !== state.ui.place && !('term' in p)) p = { ...p, term: null }
   // following, another place puts back its own chips: what was edited stayed with the place it was edited at
   if (p.place !== undefined && p.place !== state.ui.place && !p.lists && !state.ui.lists.pinned && state.ui.lists.at) p = { ...p, lists: { pinned: false, chips: [], at: null } }
   // split, a place picked (the sidebar, search, a key) opens in the focused pane
@@ -1403,17 +1405,23 @@ export function panelHere(ui: UI, snap: Snapshot) {
   return ui.device === 'desktop' && !ui.settings && !!agentChat(ui, snap)
 }
 
-/** the side panel item on screen now, if any: the open task view's tab on every device, else the open panel's item on a desktop */
+/** the side panel item on screen now, if any: the open panel's tab on a desktop, the sheet on a phone or tablet */
 export function shownItem(ui: UI, snap: Snapshot): string | null {
   if (!agentChat(ui, snap)) return null
-  // the task view's tab, in place on every device (openItem)
-  if (ui.sheet) return ui.sheet
-  return ui.device === 'desktop' && panelHere(ui, snap) && ui.sidebars.panelOpen ? ui.sidebars.item : null
+  if (ui.device === 'desktop') return panelHere(ui, snap) && ui.sidebars.panelOpen ? ui.sidebars.item : null
+  return ui.sheet
 }
 
-/** the task's terminal is on screen in its side panel: the server sends its screen while it is */
+/** whether the open task's terminal is on screen: in the task view's tab (openItem, every device; Settings covers it
+ *  on a desktop) or in the desktop's side panel beside it */
+export function terminalShown(ui: UI, snap: Snapshot) {
+  if (!agentChat(ui, snap)) return false
+  return (ui.sheet === 'terminal' && !(ui.device === 'desktop' && ui.settings)) || shownItem(ui, snap) === 'terminal'
+}
+
+/** the task's terminal is on screen: the server sends its screen while it is */
 function panelTerm(ui: UI, snap: Snapshot) {
-  return shownItem(ui, snap) === 'terminal' ? (agentChat(ui, snap)?.chat ?? null) : null
+  return terminalShown(ui, snap) ? (agentChat(ui, snap)?.chat ?? null) : null
 }
 
 /** an open task in focus: it has the whole window, its coordinator chat and places hidden (desktop and tablet) */
@@ -1477,7 +1485,7 @@ export function togglePlaces() {
 }
 
 export function goPlace(id: string) {
-  setUI((ui) => ({ ...placeInPane(ui, id), ...termLeft(ui, id), place: id, task: null, inboxCard: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
+  setUI((ui) => ({ ...placeInPane(ui, id), place: id, task: null, inboxCard: null, drawer: false, settings: null, tab: 'chat', pick: null, menu: false, cur: 0, archived: null }))
 }
 
 /** an Inbox card opens in the Inbox, on a phone and beside the chat alike */
@@ -1497,29 +1505,20 @@ export function openTask(id: string) {
   // the tab it was opened from stays: Back goes to it, as on iOS
   // one from the lists beside it stays over this place's chat; another goes to its own place. Split, the panes stay
   // as they are (the place is the focused pane's) and the task takes the keys
-  setUI((ui) => {
-    const place = t && !panesHere(ui).length && t.place && t.place !== ui.place && !inList(snap!, listChips(ui, snap!), t.place, taskSpaceKey(snap!, t)) ? t.place : ui.place
-    return {
-      ...(panesHere(ui).length ? { split: { ...ui.split, pane: -1 } } : {}),
-      ...termLeft(ui, place),
-      task: id,
-      inboxCard: null,
-      pick: null,
-      cur: 0,
-      drawer: false,
-      place,
-    }
-  })
+  setUI((ui) => ({
+    ...(panesHere(ui).length ? { split: { ...ui.split, pane: -1 } } : {}),
+    task: id,
+    inboxCard: null,
+    pick: null,
+    cur: 0,
+    drawer: false,
+    place: t && !panesHere(ui).length && t.place && t.place !== ui.place && !inList(snap!, listChips(ui, snap!), t.place, taskSpaceKey(snap!, t)) ? t.place : ui.place,
+  }))
 }
 
 export function goChat(key: string) {
   if (key.includes('/')) openTask(taskChatId(key)!)
-  else setUI((ui) => ({ ...termLeft(ui, key), place: key, task: null, inboxCard: null, tab: 'chat', drawer: false }))
-}
-
-/** another space opens on its Coordinator: a tab picked in the last one would show, and take the keys, in its place */
-function termLeft(ui: UI, id: string): Partial<UI> {
-  return id === ui.place ? {} : { term: null }
+  else setUI({ place: key, task: null, inboxCard: null, tab: 'chat', drawer: false })
 }
 
 export type Children = { children?: ReactNode }
