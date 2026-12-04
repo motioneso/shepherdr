@@ -222,6 +222,7 @@ def main():
     c.add_argument("--order", type=int, metavar="N", help="its place in To do: 1 is the top (default: after the ordered tasks)")
     c = cmd("show", cmd_show, "one task")
     c.add_argument("--evidence", action="store_true", help="with what its Accept card shows: commits, changed files, checks and its proof")
+    c.add_argument("--snapshot", action="store_true", help="as stored, at once: no waiting for the list's lock, no asking its agents (nothing is written)")
     c = cmd("start", cmd_start, "start a task's agent (no tab: an hc child of the space's coordinator)")
     agent_opts(c)
     c.add_argument("--space")

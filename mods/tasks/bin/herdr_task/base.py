@@ -101,17 +101,29 @@ def guard(args):
                    "HC_SESSION and HC_SOCKET: changed ones can reach the real window and wipe its spaces.")
 
 
-def run(args, cwd=None, check=False, env=None):
+TIMED_OUT = 124
+
+
+def run(args, cwd=None, check=False, env=None, timeout=None):
+    """timeout (seconds): a command that runs longer is stopped and answers returncode TIMED_OUT."""
     guard(args)
-    r = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=env)
+    try:
+        r = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess(args, TIMED_OUT, "", f"{os.path.basename(args[0])} took longer than {timeout} s and was stopped")
     if check and r.returncode != 0:
         raise Fail((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r
 
 
-def git(cwd, *args):
-    r = run(["git", "-C", cwd, *args])
+def git(cwd, *args, timeout=None):
+    r = run(["git", "-C", cwd, *args], timeout=timeout)
     return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
+
+
+def timed_out(err):
+    """True when err is the message run() gives a command it stopped for taking too long."""
+    return "was stopped" in (err or "") and "took longer than" in (err or "")
 
 
 def hc_json(*args):

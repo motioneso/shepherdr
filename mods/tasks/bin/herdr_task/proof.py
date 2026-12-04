@@ -7,12 +7,17 @@ import json
 import os
 import re
 
-from .base import Fail, HOME, git
+import time
+
+from .base import Fail, HOME, git, timed_out
 from .github import BAD, PENDING, pr_view
 
 ARTIFACTS = os.path.join(HOME, ".herdr", "artifacts")
 # Files named on the card, and commits.
 FEW = 3
+# What reading the Git and GitHub evidence may take in all (seconds). A big repo under disk load can be slow; the card then
+# says what it couldn't read in time (evidence["slow"]) rather than wait for it.
+BUDGET = 20
 
 
 def artifacts_of(folder):
@@ -112,12 +117,12 @@ def numstat(out, files):
             cur[1] += int(r) if r.isdigit() else 0
 
 
-def checks_of(t):
+def checks_of(t, timeout=None):
     """GitHub's checks on its pull request, in words: {state, text}; failed and running say so,
     so a green one is never assumed."""
     if not t.get("pr"):
         return {"state": "none", "text": "No GitHub checks here"}
-    v = pr_view(t)
+    v = pr_view(t, timeout=timeout)
     if not v:
         return {"state": "unknown", "text": "Couldn't ask GitHub"}
     rows = v.get("statusCheckRollup") or []
@@ -133,26 +138,40 @@ def checks_of(t):
     return {"state": "passed", "text": f"All {len(rows)} passed"}
 
 
-def evidence(s, t):
+def evidence(s, t, budget=BUDGET):
     """What an Accept card shows: {summary, details, commits: {count, list}, diff: {files, added, removed,
-    list} or None, git (False: not a git folder), scope, checks, proof, tldr (its proof's TL;DR, or None)}."""
+    list} or None, git (False: not a git folder), scope, checks, proof, tldr (its proof's TL;DR, or None),
+    slow: what Git or GitHub didn't answer within `budget` seconds, from "changes", "checks"}.
+    Reads the task as it was handed over; it holds no lock."""
     main, out = s.loc["folder"], {"summary": t.get("summary"), "details": t.get("details"), "proof": t.get("proof") or find_proof(s, t)}
     out["tldr"] = proof_tldr(s, out["proof"])
+    out["slow"] = []
+    deadline = time.monotonic() + budget
+    left = lambda: max(1.0, deadline - time.monotonic())
+    slow = []
+
+    def g(*args):
+        ok, text, err = git(main, *args, timeout=left())
+        if timed_out(err) and "changes" not in slow:
+            slow.append("changes")
+        return ok, text, err
+
     commits, files = [], {}
     fmt = "--format=%h%x09%s"
     if s.loc["kind"] != "repo":
-        out.update(git=False, commits={"count": 0, "list": []}, diff=None, checks=checks_of(t))
+        out.update(git=False, commits={"count": 0, "list": []}, diff=None, checks=checks_of(t, timeout=left()))
+        out["slow"] = ["checks"] if out["checks"]["state"] == "unknown" else []
         return out
     if t.get("mode") == "worktree" and t.get("branch"):
         # Its branch past where it meets its base: exactly what Accept merges.
-        ok, tip, _ = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{t['branch']}")
+        ok, tip, _ = g("rev-parse", "--verify", "--quiet", f"refs/heads/{t['branch']}")
         tip = tip if ok and tip else t.get("head")
         base = t.get("base") or "main"
-        since = base if git(main, "rev-parse", "--verify", "--quiet", base)[0] else t.get("start")
+        since = base if g("rev-parse", "--verify", "--quiet", base)[0] else t.get("start")
         if tip and since:
-            ok, log, _ = git(main, "log", fmt, f"{since}..{tip}")
+            ok, log, _ = g("log", fmt, f"{since}..{tip}")
             commits = [line.split("\t", 1) for line in log.splitlines() if "\t" in line] if ok else []
-            ok, diff, _ = git(main, "diff", "--numstat", f"{since}...{tip}")
+            ok, diff, _ = g("diff", "--numstat", f"{since}...{tip}")
             if ok:
                 numstat(diff, files)
             else:
@@ -163,9 +182,9 @@ def evidence(s, t):
         # meanwhile counts too, so the card says "while it worked").
         start, end = (t.get("started") or 0) // 1000, ((t.get("ready_at") or 0) // 1000 + 60) or None
         rng = [f"--since=@{start}"] + ([f"--until=@{end}"] if end else [])
-        ok, log, _ = git(main, "log", fmt, *rng)
+        ok, log, _ = g("log", fmt, *rng)
         commits = [line.split("\t", 1) for line in log.splitlines() if "\t" in line] if ok else []
-        ok, diff, _ = git(main, "log", "--numstat", "--format=", *rng)
+        ok, diff, _ = g("log", "--numstat", "--format=", *rng)
         if ok:
             numstat(diff, files)
         else:
@@ -176,5 +195,6 @@ def evidence(s, t):
     out["diff"] = None if files is None else {
         "files": len(files), "added": sum(v[0] for v in files.values()), "removed": sum(v[1] for v in files.values()),
         "list": [{"path": p, "added": v[0], "removed": v[1]} for p, v in sorted(files.items(), key=lambda x: -(x[1][0] + x[1][1]))[:FEW]]}
-    out["checks"] = checks_of(t)
+    out["checks"] = checks_of(t, timeout=left())
+    out["slow"] = slow + (["checks"] if out["checks"]["state"] == "unknown" else [])
     return out

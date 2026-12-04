@@ -2070,3 +2070,81 @@ class ProofTldr(unittest.TestCase):
                 self.assertEqual(self.proof.proof_tldr(s, {"id": "p-1"}), "Newest.")
                 self.assertIsNone(self.proof.proof_tldr(s, {"id": "q"}))
                 self.assertIsNone(self.proof.proof_tldr(s, None))
+
+
+class AcceptEvidence(unittest.TestCase):
+    """The Accept card's evidence: it never holds the task list's lock, and Git or GitHub being slow shows up as
+    "slow" for the card to say, not as a read that hangs."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from herdr_task import base, proof, store
+        self.base, self.proof, self.store = base, proof, store
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        patch = mock.patch.object(store, "STORE", os.path.join(self.tmp, "tasks"))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def repo(self):
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(repo)
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"}
+        for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "base"], ["checkout", "-q", "-b", "task/x"]):
+            subprocess.run(["git", "-C", repo, *args], check=True, env=env)
+        Path(repo, "a.txt").write_text("one\ntwo\n")
+        subprocess.run(["git", "-C", repo, "add", "a.txt"], check=True, env=env)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "add a"], check=True, env=env)
+        subprocess.run(["git", "-C", repo, "checkout", "-q", "main"], check=True, env=env)
+        return repo
+
+    def shown(self, repo):
+        s = mock.Mock(loc={"folder": repo, "kind": "repo"})
+        s.ref = lambda t: "X-1"
+        t = {"id": 1, "mode": "worktree", "branch": "task/x", "base": "main", "summary": "Done.", "proof": {"id": "p", "title": "P"}}
+        return s, t
+
+    def test_reads_commits_and_files_without_a_lock(self):
+        s, t = self.shown(self.repo())
+        with mock.patch.object(self.proof, "proof_tldr", return_value=None):
+            e = self.proof.evidence(s, t)
+        self.assertEqual(e["slow"], [])
+        self.assertEqual(e["commits"]["count"], 1)
+        self.assertEqual((e["diff"]["files"], e["diff"]["added"]), (1, 2))
+
+    def test_slow_git_is_said_not_waited_for(self):
+        s, t = self.shown(self.repo())
+        stuck = (False, "", "git took longer than 3 s and was stopped")
+        with mock.patch.object(self.proof, "proof_tldr", return_value=None), mock.patch.object(self.proof, "git", return_value=stuck) as g:
+            e = self.proof.evidence(s, t, budget=3)
+        self.assertEqual(e["slow"], ["changes"])
+        self.assertEqual(e["commits"], {"count": 0, "list": []})
+        # Every Git call got a timeout, no more than the budget.
+        self.assertTrue(g.call_args_list and all(0 < c.kwargs["timeout"] <= 3 for c in g.call_args_list))
+
+    def test_a_command_over_its_time_is_stopped(self):
+        r = self.base.run(["sleep", "5"], timeout=0.2)
+        self.assertEqual(r.returncode, self.base.TIMED_OUT)
+        self.assertTrue(self.base.timed_out(r.stderr))
+        self.assertFalse(self.base.timed_out("fatal: bad revision"))
+
+    def test_unanswered_github_is_slow_too(self):
+        s, t = self.shown(self.repo())
+        t["pr"] = {"number": 4, "repo": "o/r"}
+        with mock.patch.object(self.proof, "proof_tldr", return_value=None), mock.patch.object(self.proof, "pr_view", return_value=None):
+            e = self.proof.evidence(s, t)
+        self.assertEqual((e["checks"]["state"], e["slow"]), ("unknown", ["checks"]))
+
+    def test_snapshot_reads_while_another_command_holds_the_lock(self):
+        loc = {"folder": self.tmp, "kind": "folder", "name": "tmp", "common": None}
+        with self.store.Store(loc) as held:
+            held.data["tasks"].append({"id": 1, "title": "T", "state": "ready"})
+            held.dirty = True
+        with self.store.Store(loc) as held:
+            # held now has the exclusive lock; a locked reader would wait forever here.
+            with self.store.Store(loc, write=False, lock=False) as s:
+                self.assertEqual(s.find("1")["title"], "T")
+                self.assertFalse(s.write)
+                self.assertIsNone(s.lock)
+            self.assertTrue(held.write)

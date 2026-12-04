@@ -156,16 +156,22 @@ def set_notes(t, args):
 
 
 def cmd_show(args):
-    with open_store(args) as s:
+    snapshot = getattr(args, "snapshot", False)
+    # --snapshot: the task as stored, read without its list's lock and without asking hc about its agents, so it
+    # answers at once however busy the list is (the Accept card's first look). Nothing is written.
+    with open_store(args, lock=not snapshot) as s:
         t = s.find(args.id)
-        live = [detail(k) for k in live_agents(s.key(t))]
-        refresh_sessions(s, t, live)
-        # Back at work since it said ready: saved at once, so the Accept card (which reads this)
-        # says it's Working, not Ready.
-        if busy_again(t, live):
-            back_to_work(s, t, "its agent is at work again")
+        if snapshot:
+            live = None
+        else:
+            live = [detail(k) for k in live_agents(s.key(t))]
+            refresh_sessions(s, t, live)
+            # Back at work since it said ready: saved at once, so the Accept card (which reads this)
+            # says it's Working, not Ready.
+            if busy_again(t, live):
+                back_to_work(s, t, "its agent is at work again")
         v = view(s, t, live)
-        if t["state"] == "queued":
+        if t["state"] == "queued" and not snapshot:
             v["reason"] = queue_reason(s, t)
         v["settings"] = task_settings(s, t)
         on, rounds = review_limits(s, t)
@@ -173,9 +179,10 @@ def cmd_show(args):
             v["review_rounds"] = {"used": rounds_used(t), "of": rounds, "added": int(t.get("review_rounds_added") or 0)}
         v["after_refs"] = after_refs(s, t)
         block = settings_block(s, t)
-        if getattr(args, "evidence", False):
-            # What the Accept card shows: commits, files, checks and the proof (proof.py).
-            v["evidence"] = evidence(s, t)
+    if getattr(args, "evidence", False):
+        # What the Accept card shows: commits, files, checks and the proof (proof.py). After the list's lock is
+        # let go: Git and GitHub can be slow, and nobody else should wait for them.
+        v["evidence"] = evidence(s, t)
     text = [line(v), f"folder: {v['folder']}"]
     if v.get("worktree"):
         text.append(f"worktree: {v['worktree']} (branch {v['branch']}, base {v.get('base')})")

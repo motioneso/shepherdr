@@ -10,10 +10,10 @@ from .agents import agent_running, live_agents
 
 # ---- GitHub ---------------------------------------------------------------------------------
 
-def gh(*args, cwd=None):
+def gh(*args, cwd=None, timeout=None):
     # gh not installed (or not on this caller's PATH, as a background service's): it doesn't work here, said plainly
     try:
-        r = run([GH, *args], cwd=cwd or STORE)
+        r = run([GH, *args], cwd=cwd or STORE, timeout=timeout)
     except FileNotFoundError:
         return False, "", "gh isn't installed here (GitHub CLI)"
     return r.returncode == 0, r.stdout.strip(), (r.stderr or r.stdout).strip()
@@ -92,9 +92,10 @@ BAD = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP
 PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"}
 
 
-def pr_view(task):
+def pr_view(task, timeout=None):
     pr = task["pr"]
-    ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "state,mergeable,headRefOid,statusCheckRollup,mergeCommit")
+    ok, out, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "state,mergeable,headRefOid,statusCheckRollup,mergeCommit",
+                    timeout=timeout)
     try:
         return json.loads(out) if ok else None
     except ValueError:

@@ -1,7 +1,9 @@
 // Accept shows what you approve (as Shepherdr's merge card): a Ready task's Accept (the Tasks
 // panel's row, the task chat's header, the Coordinator chat's live row) opens this dialog first.
-// Props { ref, folder, machine?, title? }. It reads `herdr-task show --evidence` (from Git,
-// GitHub and the task's artifacts, never the agent's own words but its summary and details):
+// Props { ref, folder, machine?, title? }. It reads `herdr-task show --snapshot` at once and, beside
+// it, the same with --evidence (from Git, GitHub and the task's artifacts, never the agent's own words but its summary and
+// details; core/accept.js readCard). A slow read of a big repo never empties the card: Accept and Reject work from the
+// summary, and Proof, Changes and Checks fill in when they arrive, or say they didn't and offer Retry.
 // the proof's TL;DR when it has one, else the short summary, then small sections: Changes (commits, files), Checks, Proof (opens its
 // proof artifact in a modal of a fitting size over this card: the artifact viewer's toolbar,
 // mods/chat-image's bar, over the artifact's mod) and a folded Details with the agent's long
@@ -16,15 +18,16 @@ import { openViewer } from "./artview.js";
 import { appHome, closeOverlay, exec, notify, openOverlay, props, shared, setShared, theme } from "herdr";
 import { button, dialogFooter, green, red, amber, H, RADIUS, TEXT } from "./ui.js";
 // The card's words, the summary cut and the details as bullets: core/accept.js, shared with the web app's card.
-import { ACCEPT, words, readable, commitsLine, filesLine, moreLine, proofTitle, whereNow } from "./core/accept.js";
+import { ACCEPT, words, readable, commitsLine, filesLine, moreLine, proofTitle, whereNow, readCard, readEvidence, actable, needsRetry } from "./core/accept.js";
 
 export { words, readable };
 
 const CLI = () => `${appHome()}/mods/tasks/bin/herdr-task`;
 const MONO = "JetBrains Mono";
 
-async function task(p, args) {
-  const r = await exec(CLI(), [...(p.machine ? ["--on", p.machine] : []), ...args, "--folder", p.folder, "--json"])
+// wait (ms): how long herdr-task may take here before the window stops it (its own default is 30 s).
+async function task(p, args, wait) {
+  const r = await exec(CLI(), [...(p.machine ? ["--on", p.machine] : []), ...args, "--folder", p.folder, "--json"], wait ? { timeout: wait } : undefined)
     .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
   let out = null;
   try { out = JSON.parse(r.stdout || "null"); } catch {}
@@ -122,8 +125,13 @@ export default class AcceptCard extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.handle.focus();
-    this.t = null;        // the task, with its evidence
-    this.error = null;    // why it couldn't be read, or accepted
+    this.t = null;        // the task as stored (the first look)
+    this.looked = false;  // the first look has ended, read or not
+    this.taskError = null; // why the first look failed
+    this.evidence = null; // Git, GitHub and the proof, when they arrive
+    this.evidenceError = null; // why they didn't
+    this.readingEvidence = true;
+    this.error = null;    // why it couldn't be accepted, rejected or commented
     this.busy = null;     // "accept" | "reject" | "comment" | null
     this.opening = null;  // "modal" | "full" | null while pulling the proof
     this.details = false; // Details unfolded
@@ -141,11 +149,34 @@ export default class AcceptCard extends View {
       cx.timer.after(0, () => this.close());
       return;
     }
+    this.read(cx, false);
+  }
+
+  // Reads the task (first look and evidence side by side), or only the evidence again (Retry). The card
+  // draws whatever has arrived at each step.
+  read(cx, evidenceOnly) {
+    const p = props() ?? {};
+    const call = (args, wait) => task(p, args, wait);
+    this.readingEvidence = true;
+    this.evidenceError = null;
+    if (!evidenceOnly) { this.taskError = null; this.looked = false; }
+    const on = (patch) => {
+      if (patch.task && !this.t) this.t = patch.task;
+      if (patch.task) this.looked = true;
+      if ("taskError" in patch) { this.taskError = patch.taskError; this.looked = true; }
+      if ("evidence" in patch) { this.evidence = patch.evidence; this.readingEvidence = false; }
+      if ("evidenceError" in patch) { this.evidenceError = patch.evidenceError; this.readingEvidence = false; }
+      cx.notify();
+    };
     cx.spawn(async (cx) => {
-      try { this.t = await task(p, ["show", p.ref, "--evidence"]); }
-      catch (e) { this.error = String(e?.message ?? e); }
+      await (evidenceOnly ? readEvidence(p.ref, call, on) : readCard(p.ref, call, on));
       cx.notify();
     });
+  }
+
+  // Accept, Reject and comments may be tried: Ready, or the first look ended without an answer (the server refuses what isn't Ready).
+  ready() {
+    return actable(this.t, this.looked);
   }
 
   close() {
@@ -161,7 +192,7 @@ export default class AcceptCard extends View {
 
   sendComment(cx) {
     const text = this.commentText();
-    if (this.busy || !this.t || this.t.state !== "ready" || !text) return;
+    if (this.busy || !this.ready() || !text) return;
     const p = props() ?? {};
     this.busy = "comment";
     this.error = null;
@@ -180,7 +211,7 @@ export default class AcceptCard extends View {
   }
 
   reject(cx) {
-    if (this.busy || !this.t || this.t.state !== "ready") return;
+    if (this.busy || !this.ready()) return;
     const p = props() ?? {};
     const reason = this.commentText();
     this.busy = "reject";
@@ -194,7 +225,7 @@ export default class AcceptCard extends View {
         this.error = String(e?.message ?? e);
         const now = await task(p, ["show", p.ref]).catch(() => null);
         if (now && now.state !== "ready") {
-          this.t = { ...now, evidence: this.t.evidence };
+          this.t = now;
           this.error = null;
         }
         this.busy = null;
@@ -204,7 +235,7 @@ export default class AcceptCard extends View {
   }
 
   accept(cx) {
-    if (this.busy || !this.t || this.t.state !== "ready") return;
+    if (this.busy || !this.ready()) return;
     const p = props() ?? {};
     const comment = this.commentText();
     this.busy = "accept";
@@ -230,7 +261,7 @@ export default class AcceptCard extends View {
         // Accepted (or changed) from elsewhere meanwhile: show where it is now, not the refusal.
         const now = await task(p, ["show", p.ref]).catch(() => null);
         if (now && now.state !== "ready") {
-          this.t = { ...now, evidence: this.t.evidence };
+          this.t = now;
           this.error = null;
         }
         this.busy = null;
@@ -243,7 +274,7 @@ export default class AcceptCard extends View {
   // task's machine); full=true fills the window, full=false opens a fitting modal with a
   // full-screen button in its bar. Closing either comes back here as it was.
   openProof(cx, full = false) {
-    const proof = this.t?.evidence?.proof, machine = props()?.machine ?? null;
+    const proof = this.evidence?.proof, machine = props()?.machine ?? null;
     if (!proof || this.opening) return;
     this.opening = full ? "full" : "modal";
     cx.spawn(async (cx) => {
@@ -251,6 +282,42 @@ export default class AcceptCard extends View {
       this.opening = null;
       cx.notify();
     });
+  }
+
+  // Read the evidence again (the whole task when even the first look failed).
+  retry(cx) {
+    if (this.readingEvidence || !this.looked) return;
+    this.read(cx, Boolean(this.t));
+    cx.notify();
+  }
+
+  // A quiet line saying what isn't shown, with Retry beside it.
+  retryRow(t, text) {
+    const again = this.readingEvidence;
+    return h_flex().w_full().gap(8).items_center().justify_between()
+      .child(div().flex_1().min_w(0).text_color(t.muted).child(text))
+      .child(button("accept-retry", again ? ACCEPT.retrying : ACCEPT.retry,
+        { kind: "secondary", size: "sm", disabled: again, onClick: (_e, cx) => this.retry(cx) }));
+  }
+
+  // The evidence's sections: "Reading…" until they arrive, one Retry notice when they didn't, else each
+  // section, with its own Retry when Git or GitHub answered too slowly.
+  evidenceSections(t) {
+    const e = this.evidence;
+    if (!e) {
+      if (this.readingEvidence) {
+        return [ACCEPT.proof, ACCEPT.changes, ACCEPT.checks].map((label) => this.section(t, label, div().text_color(t.dim).child(ACCEPT.readingPart)));
+      }
+      return [v_flex().w_full().pt(14).border_t(1).border_color(t.border).child(this.retryRow(t, ACCEPT.evidenceFailed(this.evidenceError ?? "")))];
+    }
+    const slow = e.slow ?? [];
+    return [
+      this.section(t, ACCEPT.proof, this.proof(t, e)),
+      this.section(t, ACCEPT.changes, slow.includes("changes") ? this.retryRow(t, ACCEPT.slowChanges) : this.changes(t, e)),
+      this.section(t, ACCEPT.checks, slow.includes("checks")
+        ? v_flex().gap(6).child(this.checks(t, e)).child(this.retryRow(t, ACCEPT.slowChecks))
+        : this.checks(t, e)),
+    ];
   }
 
   // One small section: a hairline above, a quiet label, then what it says at reading size.
@@ -380,21 +447,22 @@ export default class AcceptCard extends View {
   render(cx) {
     const t = theme();
     const p = props() ?? {};
-    const x = this.t, e = x?.evidence;
-    const ready = x?.state === "ready";
+    const x = this.t;
+    const ready = this.ready();
     const settled = Boolean(x && !ready);
-    const w = e ? words(e) : null;
+    const w = x ? words(x) : null;
     const body = !x
-      ? div().text_color(this.error ? red() : t.dim).child(this.error ?? ACCEPT.reading)
+      ? (this.looked
+        ? v_flex().w_full().gap(12).child(this.retryRow(t, ACCEPT.taskFailed(this.taskError ?? this.evidenceError ?? "")))
+          .when(Boolean(ready && this.commentBox), (el) => el.child(this.commentSection(t, ready)))
+        : div().text_color(t.dim).child(ACCEPT.reading))
       : v_flex().w_full().gap(16).pb(4)
-        .child(e.tldr
-          ? div().w_full().max_w(560).child(mdView(t, e.tldr))
+        .child(this.evidence?.tldr
+          ? div().w_full().max_w(560).child(mdView(t, this.evidence.tldr))
           : div().max_w(560).text_size(TEXT.body).line_height("20px").text_color(w.summary ? t.foreground : t.muted)
             .child(w.summary || ACCEPT.noSummary))
         .when(Boolean(ready && this.commentBox), (el) => el.child(this.commentSection(t, ready)))
-        .child(this.section(t, ACCEPT.proof, this.proof(t, e)))
-        .child(this.section(t, ACCEPT.changes, this.changes(t, e)))
-        .child(this.section(t, ACCEPT.checks, this.checks(t, e)))
+        .children(this.evidenceSections(t))
         .when(Boolean(w.details), (el) => el.child(this.detailsSection(t, w.details)));
     return v_flex().id("accept-card").track_focus(this.handle)
       .on_key_down((ev, cx) => {
@@ -412,7 +480,7 @@ export default class AcceptCard extends View {
         .child(div().mt(-2).mr(-6).child(this.closeButton(t))))
       .child(div().id("accept-body").flex_1().min_h(0).overflow_y_scrollbar().pr(6).child(body))
       .child(v_flex().flex_none().gap(10)
-        .when(Boolean(x && this.error), (el) => el.child(div().text_color(red()).child(this.error)))
+        .when(Boolean(this.error), (el) => el.child(div().text_color(red()).child(this.error)))
         .when(settled, (el) => el.child(this.where(t, x)))
         .child(settled ? dialogFooter({ onCancel: () => this.close(), cancelLabel: ACCEPT.close })
           : this.actionFooter(t, ready)));

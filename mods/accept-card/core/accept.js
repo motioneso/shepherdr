@@ -34,6 +34,13 @@ export const ACCEPT = {
   sendingComment: "Sending…",
   commentSent: "Sent to Coordinator.",
   noTask: "No task to accept.",
+  readingPart: "Reading…",
+  retry: "Retry",
+  retrying: "Retrying…",
+  taskFailed: (why) => `Couldn't read the task: ${why}`,
+  evidenceFailed: (why) => `Couldn't read this in time: ${why}`,
+  slowChanges: "Git didn't answer in time, so the changes aren't shown.",
+  slowChecks: "GitHub didn't answer in time.",
 };
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -108,3 +115,37 @@ export function readable(text) {
   }
   return items.length < 2 ? codify(s) : items.map((x) => `- ${codify(x)}`).join("\n");
 }
+
+// ---- reading a card's task, slow part last -------------------------------------------------------------------------
+// The first look (the task as stored, no waiting on its list's lock or its agents) and the evidence (Git, GitHub and the
+// proof, which can be slow on a big repo under disk load) are read side by side, so the card shows what is ready and lets
+// Accept and Reject work without waiting for the evidence. `herdr-task show --snapshot [--evidence]`.
+
+// How long each read may take in the window (ms): its exec stops a command at 30 s unless told otherwise.
+export const SNAPSHOT_WAIT = 45000;
+export const EVIDENCE_WAIT = 90000;
+
+const why = (e) => String(e?.message ?? e ?? "herdr-task failed");
+
+// call(args, wait) runs herdr-task and resolves its JSON (or rejects); on(patch) gets what arrives:
+// { task }, { taskError }, { evidence }, { evidenceError }. Resolves when both reads have ended; never rejects.
+export async function readCard(ref, call, on) {
+  await Promise.all([
+    call(["show", ref, "--snapshot"], SNAPSHOT_WAIT).then((task) => on({ task }), (e) => on({ taskError: why(e) })),
+    readEvidence(ref, call, on),
+  ]);
+}
+
+// The evidence on its own (Retry). Its answer carries the task too, so one that beats the first look still fills the card.
+export async function readEvidence(ref, call, on) {
+  await call(["show", ref, "--snapshot", "--evidence"], EVIDENCE_WAIT).then(
+    (x) => { on({ task: x }); on({ evidence: x?.evidence ?? {} }); },
+    (e) => on({ evidenceError: why(e) }));
+}
+
+// Whether Accept and Reject may be tried: the task says Ready, or the first look has ended without one (the server then
+// refuses what is not Ready, and says so).
+export const actable = (task, looked) => task ? task.state === "ready" : Boolean(looked);
+
+// What of the evidence to read again: Git or GitHub's slow answer, or the whole read failed.
+export const needsRetry = (evidence, error) => Boolean(error) || (Array.isArray(evidence?.slow) && evidence.slow.length > 0);

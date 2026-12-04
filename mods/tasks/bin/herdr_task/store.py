@@ -95,15 +95,19 @@ def parse_ref(ref):
 class Store:
     """One folder's tasks, locked while open. `with Store(loc) as s: s.data[...]; s.dirty = True`."""
 
-    def __init__(self, loc, write=True):
-        self.loc, self.write = loc, write
+    def __init__(self, loc, write=True, lock=True):
+        # lock=False (read-only): reads the list without waiting for its lock. Saves replace the file
+        # atomically, so what it reads is always a whole list, as of a moment ago.
+        self.loc, self.write, self.locked = loc, write and lock, lock
         self.slug, self.path = store_path(loc["folder"])
         self.dirty = False
 
     def __enter__(self):
         os.makedirs(STORE, exist_ok=True)
-        self.lock = open(os.path.join(STORE, "." + os.path.basename(self.path) + ".lock"), "a")
-        fcntl.flock(self.lock, fcntl.LOCK_EX if self.write else fcntl.LOCK_SH)
+        self.lock = None
+        if self.locked:
+            self.lock = open(os.path.join(STORE, "." + os.path.basename(self.path) + ".lock"), "a")
+            fcntl.flock(self.lock, fcntl.LOCK_EX if self.write else fcntl.LOCK_SH)
         try:
             with open(self.path) as f:
                 self.data = json.load(f)
@@ -143,8 +147,9 @@ class Store:
                     f.write("\n")
                 os.replace(tmp, self.path)
         finally:
-            fcntl.flock(self.lock, fcntl.LOCK_UN)
-            self.lock.close()
+            if self.lock:
+                fcntl.flock(self.lock, fcntl.LOCK_UN)
+                self.lock.close()
         if kind is None and self.new_prefix:
             # A list that just got its prefix: its running tasks' tabs say it too.
             retag_tabs(self)
@@ -236,7 +241,7 @@ class Store:
             self.dirty = True
 
 
-def open_store(args, write=True):
+def open_store(args, write=True, lock=True):
     """The list a command works on: --folder's, else the one whose prefix the id names (HAT-4
     from anywhere), else the current folder's."""
     folder = getattr(args, "folder", None)
@@ -245,7 +250,7 @@ def open_store(args, write=True):
         m = re.fullmatch(r"([A-Za-z]+[0-9]*)-[Aa]?[0-9]+", str(ref).strip())
         if m:
             folder = prefixes_in_use().get(m.group(1).upper())
-    return Store(locate(folder), write)
+    return Store(locate(folder), write, lock)
 
 
 def is_task_list(d):
