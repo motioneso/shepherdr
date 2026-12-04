@@ -1403,7 +1403,7 @@ export function panelHere(ui: UI, snap: Snapshot) {
   return ui.device === 'desktop' && !ui.settings && !!agentChat(ui, snap)
 }
 
-/** the side panel item on screen now, if any: the open panel's tab on a desktop, the sheet on a phone or tablet */
+/** the side panel item on screen now, if any: the open task view's tab on every device, else the open panel's item on a desktop */
 export function shownItem(ui: UI, snap: Snapshot): string | null {
   if (!agentChat(ui, snap)) return null
   // the task view's tab, in place on every device (openItem)
