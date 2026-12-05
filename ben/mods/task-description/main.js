@@ -59,7 +59,7 @@ export default class Description extends View {
   refresh(cx) {
     if (!shown(DESC) || this.asking) return;
     const key = keyOf();
-    if (key !== this.key) { this.key = key; this.res = null; this.at = 0; this.fail = null; this.notes = []; this.notesAt = 0; this.box.set_value(""); this.saved = ""; this.loaded = false; }
+    if (key !== this.key) { this.key = key; this.res = null; this.at = 0; this.fail = null; this.notes = []; this.notesAt = 0; this.box.set_value(""); this.saved = ""; this.loaded = false; this.codeMark = null; }
     if (!key) return cx.notify();
     // The panel hands over the description when a task opens: shown at once, no program to wait on.
     const given = shared("tasks.thread")?.prompt;

@@ -44,11 +44,11 @@ function mdBlocks(md) {
   let fence = null;
   for (const raw of md.split("\n")) {
     if (fence) {
-      if (/^\s*```/.test(raw)) { out.push({ kind: "code", text: fence.join("\n") }); fence = null; }
-      else fence.push(raw);
+      if (/^\s*```/.test(raw)) { out.push({ kind: "code", text: fence.body.join("\n"), lang: fence.lang }); fence = null; }
+      else fence.body.push(raw);
       continue;
     }
-    if (/^\s*```/.test(raw)) { fence = []; continue; }
+    if (/^\s*```/.test(raw)) { fence = { body: [], lang: raw.replace(/^\s*```/, "").trim().split(/\s+/)[0] ?? "" }; continue; }
     const line = raw.trim(), last = out[out.length - 1];
     let m;
     if (!line) out.push({ kind: "gap" });
@@ -57,7 +57,7 @@ function mdBlocks(md) {
     else if (last && (last.kind === "item" || last.kind === "para")) last.text += ` ${line}`;
     else out.push({ kind: "para", text: line });
   }
-  if (fence) out.push({ kind: "code", text: fence.join("\n") });
+  if (fence) out.push({ kind: "code", text: fence.body.join("\n"), lang: fence.lang });
   return out.filter((b) => b.kind !== "gap");
 }
 
@@ -112,7 +112,7 @@ function inlineRun(t, s) {
 function mdView(t, md, view, key) {
   return v_flex().w_full().gap(8).line_height("21px").text_color(t.foreground)
     .children(mdBlocks(md).map((b, i) => {
-      if (b.kind === "code") return codeBlock(view, `${key}-${i}`, "", b.text);
+      if (b.kind === "code") return codeBlock(view, `${key}-${i}`, b.lang, b.text);
       const run = inlineRun(t, b.text.startsWith("`") ? b.text : capital(b.text));
       if (b.kind === "heading") return div().w_full().pt(4).font_semibold().child(run);
       if (b.kind === "para") return run;

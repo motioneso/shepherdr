@@ -942,8 +942,12 @@ def cmd_pack(o):
 
 def markup_hash():
     try:
-        with open(MARKUP, "rb") as f:
-            return hashlib.sha1(f.read()).hexdigest()[:12]
+        h = hashlib.sha1()
+        # the recipe view and its helpers count too: an installed recipe artifact carries copies of them
+        for path in (MARKUP, RECIPE_VIEW, RECIPE_CODE, RECIPE_CORE):
+            with open(path, "rb") as f:
+                h.update(f.read())
+        return h.hexdigest()[:12]
     except OSError:
         return ""
 

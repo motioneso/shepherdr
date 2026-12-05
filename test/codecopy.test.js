@@ -23,6 +23,16 @@ describe("code blocks in a mod's text", () => {
     expect(splitCode("```\n" + cmd + "\n```")).toEqual([{ type: "code", lang: "", code: cmd }]);
   });
 
+  test("an empty block, CRLF text and a tilde fence", () => {
+    expect(splitCode("```\n```\n\nRun this:\n\n```bash\nls -la\n```")).toEqual([
+      { type: "code", lang: "", code: "" },
+      { type: "md", text: "Run this:" },
+      { type: "code", lang: "bash", code: "ls -la" },
+    ]);
+    expect(splitCode("Run:\r\n```bash\r\nls -la\r\n```\r\ndone")[1].code).toBe("ls -la");
+    expect(splitCode("  ~~~sh\necho a\n~~~")).toEqual([{ type: "code", lang: "sh", code: "echo a" }]);
+  });
+
   test("text with no fence is one text; nothing gives nothing", () => {
     expect(splitCode("just words")).toEqual([{ type: "md", text: "just words" }]);
     expect(splitCode(undefined)).toEqual([]);
