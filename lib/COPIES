@@ -71,3 +71,4 @@ own-pane.js: chat pane-chat coordinator menu-tasks new-menu-tasks newspace sheph
 core/chat-label.js: chat pane-chat coordinator menu-tasks new-menu-tasks newspace shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
 core/broadcast.js: coordinator
 deafen.js: pane-chat coordinator
+codecopy.js: accept-card artifacts

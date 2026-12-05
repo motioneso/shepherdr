@@ -339,6 +339,10 @@ class Repo(unittest.TestCase):
         with open(J("core", "person-send.js"), encoding="utf-8") as a, \
              open(J("ben", "mods", "inbox", "person-send.js"), encoding="utf-8") as b:
             self.assertEqual(a.read(), b.read(), "ben/mods/inbox/person-send.js drifted from core/person-send.js")
+        for mod in ("inbox", "task-description"):
+            with open(J("lib", "codecopy.js"), encoding="utf-8") as a, \
+                 open(J("ben", "mods", mod, "codecopy.js"), encoding="utf-8") as b:
+                self.assertEqual(a.read(), b.read(), f"ben/mods/{mod}/codecopy.js drifted from lib/codecopy.js")
         with open(J("guard", "herdr-app"), encoding="utf-8") as fh:
             self.assertIn("unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_CORE_ID", fh.read())
         with open(J("core", "person-send.js"), encoding="utf-8") as fh:

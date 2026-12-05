@@ -8,6 +8,7 @@ import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
 import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextCommand, settings, run, layout } from "herdr";
 import { button, link, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
+import { codeBlock, splitCode } from "./codecopy.js";
 import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
@@ -294,8 +295,11 @@ export default class Inbox extends View {
         .when(!dest && Boolean(c.task), (el) => el.child(`· ${c.task}`))
         .child(`· ${ago(c.created)}`))
       // The card's own full text, never a summary: markdown with clickable links and selectable text.
-      .child(div().text_size(TEXT.body).text_color(t.foreground)
-        .child(TextView.markdown(`inbox-body-${c.id}`, linkify(c.body) || " ").selectable(true)))
+      .child(v_flex().w_full().gap(8).text_size(TEXT.body).text_color(t.foreground)
+        .children(splitCode(c.body).map((p, i) => p.type === "code"
+          ? codeBlock(this, `${c.id}-c${i}`, p.lang, p.code)
+          : div().w_full().child(TextView.markdown(`inbox-body-${c.id}-${i}`, linkify(p.text) || " ").selectable(true))))
+        .when(!String(c.body ?? "").trim(), (el) => el.child(TextView.markdown(`inbox-body-${c.id}`, " "))))
       .when(isOpen && c.options?.length > 0, (el) => el.child(h_flex().gap(6).flex_wrap()
         .children(c.options.map((o, i) => button(`inbox-opt-${i}`, o, { kind: "secondary", disabled: this.sending, onClick: (_e, cx) => this.send(c, o, cx) })))))
       .when(isOpen, (el) => el.child(v_flex().gap(8)

@@ -6,6 +6,7 @@ import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { button, RADIUS } from "./ui.js";
 import { exec, theme, shared, setShared, appHome } from "herdr";
 import { shown } from "./taskwhere.js";
+import { codeBlock, splitCode } from "./codecopy.js";
 
 const DESC = "tasks-thread-desc";
 const EVERY = 3000;
@@ -128,7 +129,9 @@ export default class Description extends View {
       .child(div().text_size(12).text_color(t.muted).child("Notes"))
       .children(this.notes.map((n, i) => v_flex().id(`task-note-${i}`).gap(2).px(10).py(6).rounded(RADIUS.control).border_1().border_color(t.border)
         .child(div().text_size(11).text_color(t.dim).child(`${stamp(n.at)} · ${n.by || "person"}`))
-        .child(div().text_size(13).text_color(t.foreground).child(String(n.text ?? "")))));
+        .child(v_flex().gap(6).text_size(13).text_color(t.foreground).children(splitCode(n.text).map((p, j) => p.type === "code"
+          ? codeBlock(this, `note-${i}-${j}`, p.lang, p.code)
+          : div().child(p.text))))));
   }
 
   render(cx) {

@@ -8,6 +8,7 @@ import { v_flex, h_flex, TextView, InputState, Input } from "gpui-base";
 import { image } from "gpui-kit";
 import { theme } from "herdr";
 import { asset, reply } from "./artifact.js";
+import { codeBlock, splitCode } from "./codecopy.js";
 import data from "./recipe-data.js";
 import { chartShapes, choiceReply, formReply, withIds } from "./recipe.js";
 
@@ -29,7 +30,10 @@ export default class RecipeView extends View {
   }
 
   md(id, text, t) {
-    return div().w_full().min_w(0).text_size(13).text_color(t.foreground).child(TextView.markdown(`md-${id}`, String(text ?? " ")).selectable(true));
+    const parts = splitCode(text);
+    const view = (key, md) => div().w_full().min_w(0).text_size(13).text_color(t.foreground).child(TextView.markdown(`md-${key}`, String(md || " ")).selectable(true));
+    if (!parts.some((p) => p.type === "code")) return view(id, text);
+    return v_flex().w_full().gap(8).children(parts.map((p, i) => p.type === "code" ? codeBlock(this, `${id}-c${i}`, p.lang, p.code) : view(`${id}-${i}`, p.text)));
   }
 
   send(key, text, cx) {
@@ -99,7 +103,7 @@ export default class RecipeView extends View {
       case "pair": return h_flex().flex_wrap().gap(10).children([["Before", b.before], ["After", b.after]].map(([w, x]) => v_flex().flex_1().min_w(240).gap(4)
         .child(image(asset(x.src)).w_full().rounded(6).border_1().border_color(t.border))
         .child(div().text_size(12).text_color(t.muted).child(x.caption ?? w))));
-      case "code": return div().w_full().p(10).rounded(8).bg(t.surface).font_family("JetBrains Mono").text_size(12).whitespace_normal().child(b.text);
+      case "code": return codeBlock(this, `${b.id}-code`, b.lang, String(b.text ?? ""));
       case "callout": return v_flex().gap(4).p(12).rounded(8).bg(t[TONE[b.tone ?? "info"]] ? t.surface : t.surface).border_l(3).border_color(t[TONE[b.tone ?? "info"]] ?? t.border)
         .when(!!b.title, (e) => e.child(div().text_size(13).font_semibold().child(b.title)))
         .when(!!b.md, (e) => e.child(this.md(b.id, b.md, t)));

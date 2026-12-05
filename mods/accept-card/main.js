@@ -17,6 +17,7 @@ import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { openViewer } from "./artview.js";
 import { appHome, closeOverlay, exec, notify, openOverlay, props, shared, setShared, theme } from "herdr";
 import { button, dialogFooter, green, red, amber, H, RADIUS, TEXT } from "./ui.js";
+import { codeBlock } from "./codecopy.js";
 // The card's words, the summary cut and the details as bullets: core/accept.js, shared with the web app's card.
 import { ACCEPT, words, readable, commitsLine, filesLine, moreLine, proofTitle, whereNow, readCard, readEvidence, actable } from "./core/accept.js";
 
@@ -108,10 +109,10 @@ function inlineRun(t, s) {
       : div().when(Boolean(p.bold), (el) => el.font_semibold()).child(p.text)))));
 }
 
-function mdView(t, md) {
+function mdView(t, md, view, key) {
   return v_flex().w_full().gap(8).line_height("21px").text_color(t.foreground)
-    .children(mdBlocks(md).map((b) => {
-      if (b.kind === "code") return div().w_full().p(10).rounded(RADIUS.control).bg(t.raised).font_family(MONO).text_size(12).line_height("18px").child(b.text);
+    .children(mdBlocks(md).map((b, i) => {
+      if (b.kind === "code") return codeBlock(view, `${key}-${i}`, "", b.text);
       const run = inlineRun(t, b.text.startsWith("`") ? b.text : capital(b.text));
       if (b.kind === "heading") return div().w_full().pt(4).font_semibold().child(run);
       if (b.kind === "para") return run;
@@ -394,7 +395,7 @@ export default class AcceptCard extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); this.details = !open; cx.notify(); })
         .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).flex_none())
         .child(div().text_size(TEXT.label).font_medium().child(ACCEPT.details)))
-      .when(open, (el) => el.child(div().w_full().pl(19).child(mdView(t, readable(text)))));
+      .when(open, (el) => el.child(div().w_full().pl(19).child(mdView(t, readable(text), this, "details"))));
   }
 
   // No longer Ready: where it is now, calmly (a dot in its color, no red error).
@@ -461,7 +462,7 @@ export default class AcceptCard extends View {
         : div().text_color(t.dim).child(ACCEPT.reading))
       : v_flex().w_full().gap(16).pb(4)
         .child(this.evidence?.tldr
-          ? div().w_full().max_w(560).child(mdView(t, this.evidence.tldr))
+          ? div().w_full().max_w(560).child(mdView(t, this.evidence.tldr, this, "tldr"))
           : div().max_w(560).text_size(TEXT.body).line_height("20px").text_color(w.summary ? t.foreground : t.muted)
             .child(w.summary || ACCEPT.noSummary))
         .when(Boolean(ready && this.commentBox), (el) => el.child(this.commentSection(t, ready)))
