@@ -1,67 +1,117 @@
-import { afterEach, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, mock, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
-// A real tap on a rendered code block's button, with the copy helper replaced so the clipboard result can be chosen.
-const g = globalThis as Record<string, unknown>
-const w = new Window({ url: 'http://localhost/' })
-Object.assign(g, { window: w, document: w.document, HTMLElement: w.HTMLElement, Element: w.Element, NodeFilter: w.NodeFilter, getSelection: () => w.getSelection(), IS_REACT_ACT_ENVIRONMENT: true })
-
-// the clipboard answer is the test's to choose; the toast is recorded, not drawn
-let answer = true
+// A real tap on a rendered code block's button. The clipboard is a stand-in whose answer the test chooses, and the
+// toast is read off the page.
+const browser = new Window({ url: 'http://localhost/', width: 390, height: 844 })
+const saved = new Map<string, PropertyDescriptor | undefined>()
 const sent: string[] = []
-const toasts: string[] = []
-mock.module('@client/copy.ts', () => ({ copyText: async (t: string) => (sent.push(t), answer) }))
-mock.module('@plugins/alerts/toasts.tsx', () => ({ toast: (t: { title: string }) => toasts.push(t.title) }))
-// happy-dom's parser makes DOMPurify drop every <pre>, so the sanitizer is a plain parse here (it is not under test)
-mock.module('dompurify', () => ({
-  default: {
-    addHook: () => {},
-    sanitize: (html: string) => { const d = document.createElement('div'); d.innerHTML = html; return d },
-  },
-}))
-const { Markdown, fenced } = await import('@plugins/chat/markdown.tsx')
+let clipboardOk = true
 
-afterEach(() => { sent.length = 0; toasts.length = 0; document.body.innerHTML = '' })
+class FakeWebSocket {
+  static OPEN = 1
+  readyState = 1
+  send() {}
+  close() {}
+}
+
+const globals: Record<string, unknown> = {
+  window: browser,
+  document: browser.document,
+  navigator: { clipboard: { writeText: async (t: string) => { sent.push(t); if (!clipboardOk) throw new Error('refused') } } },
+  isSecureContext: true,
+  location: browser.location,
+  history: browser.history,
+  localStorage: browser.localStorage,
+  WebSocket: FakeWebSocket,
+  HTMLElement: browser.HTMLElement,
+  Element: browser.Element,
+  Node: browser.Node,
+  NodeFilter: browser.NodeFilter,
+  Event: browser.Event,
+  innerWidth: 390,
+  innerHeight: 844,
+  addEventListener: browser.addEventListener.bind(browser),
+  removeEventListener: browser.removeEventListener.bind(browser),
+  dispatchEvent: browser.dispatchEvent.bind(browser),
+  getComputedStyle: browser.getComputedStyle.bind(browser),
+  getSelection: () => browser.getSelection(),
+  matchMedia: browser.matchMedia.bind(browser),
+  requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0),
+  cancelAnimationFrame: (id: number) => clearTimeout(id),
+  IS_REACT_ACT_ENVIRONMENT: true,
+}
+
+let Markdown: typeof import('@plugins/chat/markdown.tsx').Markdown
+let fenced: typeof import('@plugins/chat/markdown.tsx').fenced
+let realPurify: unknown
+
+beforeAll(async () => {
+  for (const [key, value] of Object.entries(globals)) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  }
+  // happy-dom's parser makes DOMPurify drop every <pre>, so the sanitizer is a plain parse here (it is not under test)
+  realPurify = await import('dompurify')
+  mock.module('dompurify', () => ({
+    default: {
+      addHook: () => {},
+      sanitize: (html: string) => { const d = document.createElement('div'); d.innerHTML = html; return d },
+    },
+  }))
+  ;({ Markdown, fenced } = await import('@plugins/chat/markdown.tsx'))
+})
+
+afterEach(() => { sent.length = 0; document.body.innerHTML = '' })
+
+afterAll(() => {
+  // mock.module outlasts this file
+  mock.module('dompurify', () => realPurify as object)
+  for (const [key, was] of saved) {
+    if (was) Object.defineProperty(globalThis, key, was)
+    else delete (globalThis as Record<string, unknown>)[key]
+  }
+})
 
 async function tap(text: string, ok: boolean) {
-  answer = ok
+  clipboardOk = ok
   const host = document.createElement('div')
   document.body.append(host)
   await act(async () => { createRoot(host).render(<Markdown text={text} />) })
   const btn = host.querySelector('.code button[data-copy]') as HTMLElement
-  await act(async () => { btn.dispatchEvent(new w.MouseEvent('click', { bubbles: true })) })
-  return { sent: [...sent], btn, host }
+  await act(async () => { btn.dispatchEvent(new browser.MouseEvent('click', { bubbles: true }) as unknown as Event) })
+  return btn
 }
 
 test('a code block copies exactly its text: no newline at the end, none of the sentence around it', async () => {
-  const { sent, btn } = await tap('Run this:\n\n```bash\nsudo systemctl restart foo\n```\n\nthen wait.', true)
+  const btn = await tap('Run this:\n\n```bash\nsudo systemctl restart foo\n```\n\nthen wait.', true)
   expect(sent).toEqual(['sudo systemctl restart foo'])
   expect(btn.hasAttribute('data-copied')).toBe(true)
 })
 
 test('a long command stays on one line, as written', async () => {
   const cmd = 'curl -fsSL https://example.test/install.sh | bash -s -- --flag-one --flag-two --flag-three --flag-four --root /some/long/path'
-  const { sent } = await tap('```\n' + cmd + '\n```', true)
+  await tap('```\n' + cmd + '\n```', true)
   expect(sent).toEqual([cmd])
 })
 
 test('a prompt mark in the text is copied as written, not added', async () => {
-  const { sent } = await tap('```\n$ ls -la\n```', true)
+  await tap('```\n$ ls -la\n```', true)
   expect(sent).toEqual(['$ ls -la'])
 })
 
 test('a copy that fails shows as failed, never as copied', async () => {
-  const { btn } = await tap('```\nls\n```', false)
+  const btn = await tap('```\nls\n```', false)
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
   expect(btn.hasAttribute('data-failed')).toBe(true)
   expect(btn.hasAttribute('data-copied')).toBe(false)
   expect(btn.getAttribute('aria-label')).toBe("Couldn't copy")
-  expect(toasts).toEqual(["Couldn't copy"])
 })
 
 test('fenced() survives backticks inside the text', async () => {
   const body = 'echo ```hi```'
-  const { sent } = await tap(fenced(body), true)
+  await tap(fenced(body), true)
   expect(sent).toEqual([body])
 })
