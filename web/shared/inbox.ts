@@ -91,9 +91,10 @@ export const doneArgs = (card: Pick<InboxCard, 'id'>, reply: string): string[] =
   ['done', card.id, ...(reply ? [`--reply=${reply}`] : [])]
 
 // Turns bare http(s):// URLs into markdown links so markdown renders them clickable,
-// leaving existing [label](url) links and <url> autolinks alone.
+// leaving code (fenced blocks and `spans`, whose text must stay exactly as written), existing [label](url) links and
+// <url> autolinks alone.
 export const linkify = (text: string): string =>
-  String(text ?? '').replace(/(\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>]+>)|(https?:\/\/[^\s<>()]+)/g, (m, keep, url) => {
+  String(text ?? '').replace(/((`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[`~]*[ \t]*(?=\n|$)|$)|`[^`\n]*`|\[[^\]]*\]\([^)]*\)|<https?:\/\/[^>]+>)|(https?:\/\/[^\s<>()]+)/g, (m, keep, _fence, url) => {
     if (keep) return keep
     let clean: string = url
     let tail = ''

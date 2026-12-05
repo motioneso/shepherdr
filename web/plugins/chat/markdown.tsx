@@ -90,13 +90,16 @@ const shown = new WeakMap<Element, ReturnType<typeof setTimeout>>()
 /** a code block's button, or a bit of inline code, says it copied (or failed) for a moment, to a screen reader too */
 function flash(el: Element, ok: boolean) {
   const mark = ok ? 'data-copied' : 'data-failed'
+  el.removeAttribute('data-copied')
+  el.removeAttribute('data-failed')
   el.setAttribute(mark, '')
   if (el.tagName === 'BUTTON') el.setAttribute('aria-label', ok ? 'Copied' : "Couldn't copy")
   clearTimeout(shown.get(el))
   shown.set(
     el,
     setTimeout(() => {
-      el.removeAttribute(mark)
+      el.removeAttribute('data-copied')
+      el.removeAttribute('data-failed')
       if (el.tagName === 'BUTTON') el.setAttribute('aria-label', 'Copy code')
     }, 1400),
   )
@@ -125,6 +128,7 @@ function onCopy(e: MouseEvent) {
 
 /** plain code as a fenced block, long enough a fence that no run of backticks inside can close it early */
 export function fenced(text: string, lang = '') {
+  lang = lang.replace(/[\s`]/g, '')
   const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)))
   return `${fence}${lang}\n${text}\n${fence}`
 }
