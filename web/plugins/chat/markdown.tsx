@@ -87,18 +87,26 @@ export { copyText }
 
 const shown = new WeakMap<Element, ReturnType<typeof setTimeout>>()
 
-/** a code block's button, or a bit of inline code, says it copied for a moment (to a screen reader too) */
-function copied(el: Element) {
-  el.setAttribute('data-copied', '')
-  if (el.tagName === 'BUTTON') el.setAttribute('aria-label', 'Copied')
+/** a code block's button, or a bit of inline code, says it copied (or failed) for a moment, to a screen reader too */
+function flash(el: Element, ok: boolean) {
+  const mark = ok ? 'data-copied' : 'data-failed'
+  el.setAttribute(mark, '')
+  if (el.tagName === 'BUTTON') el.setAttribute('aria-label', ok ? 'Copied' : "Couldn't copy")
   clearTimeout(shown.get(el))
   shown.set(
     el,
     setTimeout(() => {
-      el.removeAttribute('data-copied')
+      el.removeAttribute(mark)
       if (el.tagName === 'BUTTON') el.setAttribute('aria-label', 'Copy code')
     }, 1400),
   )
+}
+
+/** the words a copy mark stands for: its own text for inline code, the block's text (less the one newline that ends
+    it) for a block's button. The button sits in the block's bar, so the block is found through the box around both. */
+export function copyTarget(el: Element): string | null {
+  const code = el.tagName === 'CODE' ? el : el.closest('.code')?.querySelector('pre')
+  return code?.textContent ? code.textContent.replace(/\n$/, '') : null
 }
 
 function onCopy(e: MouseEvent) {
@@ -107,9 +115,18 @@ function onCopy(e: MouseEvent) {
   // dragging across code selects it; that is not a tap
   if (el.tagName === 'CODE' && getSelection()?.toString()) return
   e.stopPropagation()
-  const code = el.tagName === 'CODE' ? el : el.parentElement?.querySelector('pre')
-  if (!code?.textContent) return
-  void copyText(code.textContent.replace(/\n$/, '')).then((ok) => (ok ? copied(el) : toast({ title: "Couldn't copy", level: 'error' })))
+  const text = copyTarget(el)
+  if (!text) return
+  void copyText(text).then((ok) => {
+    flash(el, ok)
+    if (!ok) toast({ title: "Couldn't copy", level: 'error' })
+  })
+}
+
+/** plain code as a fenced block, long enough a fence that no run of backticks inside can close it early */
+export function fenced(text: string, lang = '') {
+  const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)))
+  return `${fence}${lang}\n${text}\n${fence}`
 }
 
 export function Markdown({ text }: { text: string }) {

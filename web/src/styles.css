@@ -501,6 +501,9 @@
     display: block;
     color: var(--ready);
   }
+  & .code button[data-failed] {
+    color: var(--need-fg, #c0392b);
+  }
   /* the window's code block (mods/chat codehead): a bar on top with its language and Copy / Copied */
   & .code .code-head {
     display: flex;
