@@ -44,6 +44,50 @@ function openAutopilot(_place: Place) {
  *  toast). "Autopilot" and what it waits for beside it (core/autopilot.js headerDetail: "Next 10:00", "Queued",
  *  "Waking", "On events", "Run now only") where the header is 480px or wider, else the switch alone; "Write a
  *  heartbeat" after it while on with its heartbeat still empty. The Coordinator's tab only, on this computer's spaces. */
+async function setAutopilot(place: Place, on: boolean) {
+  const r = await act({ type: 'mode', place: place.id, mode: on ? 'autopilot' : 'regular' })
+  if (r.error) throw new Error(r.error)
+}
+
+async function setDeafen(place: Place, on: boolean) {
+  const r = await act({ type: 'deafen', chat: place.chat, on })
+  if (r.error) throw new Error(r.error)
+}
+
+/** why Deafen can't be used on this coordinator now, or undefined */
+const deafenWhy = (place: Place) => (!place.assistantTab?.live ? 'Start the coordinator first' : !place.deafenGuard ? 'Restart to use Deafen' : undefined)
+
+/** Autopilot and Deafen as items in the ⋯ menu (a phone only; wider screens keep the header switches): each shows on or off and flips when tapped */
+function SwitchItems({ place }: { place: Place }) {
+  const phone = useUI((u) => u.device === 'phone')
+  const other = useUI((u) => !!u.term?.startsWith('t:'))
+  const [busy, setBusy] = useState(false)
+  const pilot = place.pilot && has('autopilot') ? place.pilot : null
+  if (!phone || other) return null
+  const why = deafenWhy(place)
+  const run = (label: string, go: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    void go().catch(failed(label)).finally(() => setBusy(false))
+  }
+  return (
+    <>
+      <MenuSeparator />
+      {pilot ? (
+        <MenuItem role="menuitemcheckbox" aria-checked={pilot.on} hint={pilot.on ? 'On' : 'Off'}
+          onClick={() => run(`Autopilot didn't turn ${pilot.on ? 'off' : 'on'}`, () => setAutopilot(place, !pilot.on))}>
+          Autopilot
+        </MenuItem>
+      ) : null}
+      <MenuItem role="menuitemcheckbox" aria-checked={!!place.deafened} disabled={!!why} className="disabled:opacity-50" hint={why ?? (place.deafened ? `On${place.deafenHeld ? `, ${place.deafenHeld} held` : ''}` : 'Off')}
+          onClick={() => run(`Deafen didn't turn ${place.deafened ? 'off' : 'on'}`, () => setDeafen(place, !place.deafened))}>
+          Deafen
+        </MenuItem>
+      <MenuSeparator />
+    </>
+  )
+}
+
 function AutopilotHeader({ place }: { place: Place }) {
   const a = place.pilot
   const phone = useUI((u) => u.device === 'phone')
@@ -58,7 +102,8 @@ function AutopilotHeader({ place }: { place: Place }) {
   useEffect(() => {
     if (want !== null && a?.on === want) setWant(null)
   }, [a?.on, want])
-  if (!a || other || !has('autopilot')) return null
+  // a phone has the switch in the ⋯ menu (SwitchItems), so the title keeps the header
+  if (!a || other || phone || !has('autopilot')) return null
   const on = want ?? a.on
   const shown = want === null ? a : { ...a, on, ...(on ? {} : { next_run: null, pending: false, inflight: false }) }
   const flip = async () => {
@@ -66,8 +111,7 @@ function AutopilotHeader({ place }: { place: Place }) {
     const next = !on
     setWant(next)
     try {
-      const r = await act({ type: 'mode', place: place.id, mode: next ? 'autopilot' : 'regular' })
-      if (r.error) throw new Error(r.error)
+      await setAutopilot(place, next)
     } catch (e) {
       setWant(null)
       failed(`Autopilot didn't turn ${next ? 'on' : 'off'}`)(e as Error)
@@ -92,13 +136,11 @@ function AutopilotHeader({ place }: { place: Place }) {
 
 function DeafenHeader({ place }: { place: Place }) {
   const other = useUI((u) => !!u.term?.startsWith('t:'))
-  if (other) return null
+  const phone = useUI((u) => u.device === 'phone')
+  if (other || phone) return null
   return <DeafenControl key={place.chat} deafened={!!place.deafened} held={place.deafenHeld ?? 0}
-    unavailable={!place.assistantTab?.live ? "Start the coordinator first" : !place.deafenGuard ? "Restart to use Deafen" : undefined}
-    change={async (on) => {
-    const r = await act({ type: 'deafen', chat: place.chat, on })
-    if (r.error) throw new Error(r.error)
-  }} />
+    unavailable={deafenWhy(place)}
+    change={(on) => setDeafen(place, on)} />
 }
 
 /** The pane header's status (3.0's): a spinner while its agent works, "Needs you" while it waits on you, a dot once done */
@@ -786,6 +828,6 @@ export default definePlugin({
     reg.views.tabBar = TabBar
     reg.views.spacePanel = SpacePanel
     reg.overlays.push(CloseAssistant, TabRename, TabMenu, CloseSpace)
-    reg.placeMenu.push({ order: 80, View: PhoneTabItems, joined: true })
+    reg.placeMenu.push({ order: 70, View: SwitchItems, joined: true }, { order: 80, View: PhoneTabItems, joined: true })
   },
 })

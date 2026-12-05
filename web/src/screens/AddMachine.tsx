@@ -94,9 +94,9 @@ function AddMachine() {
       return (
         <div className={clsx('flex items-center gap-2.5 pb-1.5', pad && 'pl-[34px]')}>
           <p className="min-w-0 flex-1 text-[0.75rem] text-fg2 phone:text-[0.8125rem]">{W.manual}</p>
-          <Ghost onClick={() => { void copyText(MA.command(target)); setCopied(target) }}>
+          <Ghost onClick={() => void copyText(MA.command(target)).then((ok) => setCopied(ok ? target : `!${target}`))}>
             {copied === target ? <CheckIcon className={ic} /> : <CopyIcon className={ic} />}
-            {copied === target ? W.copied : W.copy}
+            {copied === target ? W.copied : copied === `!${target}` ? "Couldn't copy" : W.copy}
           </Ghost>
         </div>
       )

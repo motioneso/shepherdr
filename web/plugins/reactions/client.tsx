@@ -11,8 +11,9 @@ import { act, definePlugin, setUI, useStore, useUI } from '@client/kernel.ts'
 import { AWAY, buzz, moveTo, project, settleMs, SPRING, useMotion } from '@client/motion.ts'
 import { useDialogFocus } from '@client/focus.ts'
 import { copyText } from '@client/copy.ts'
+import { toast } from '@plugins/alerts/toasts.tsx'
 import { follow as followFinger, mayPanDown } from '@client/gestures.ts'
-import { ClockIcon, CopyIcon, ic, MenuItem, PlusIcon, ReplyIcon, SearchIcon } from '@client/ui.tsx'
+import { ClockIcon, CopyIcon, ic, MenuItem, PlanIcon, PlusIcon, ReplyIcon, SearchIcon } from '@client/ui.tsx'
 
 /** Fork and Rewind, drawn as the window's (lucide git-fork, rotate-ccw) */
 export const ForkIcon = (p: { className?: string }) => (
@@ -382,11 +383,15 @@ function Lifted({ msg, chat }: { msg: Message; chat: string }) {
                 icon={<CopyIcon className={ic} />}
                 onClick={() => {
                   // in the tap itself: Safari copies only then
-                  copyText(text).catch(() => {})
+                  void copyText(text).then((ok) => ok || toast({ title: "Couldn't copy", level: 'error' }))
                   leave()
                 }}
               >
                 Copy
+              </MenuItem>
+              {/* a touch hold is the bar's, so the words select only on this item; the chat then selects them all and a tap elsewhere ends it */}
+              <MenuItem icon={<PlanIcon className={ic} />} onClick={() => leave(() => setUI({ pick: null, pickAll: false, selecting: msg.id }))}>
+                Select text
               </MenuItem>
               {/* Shepherdr 3: an agent's message forks the conversation into a new tab; yours rewinds it there (the CLI's own) */}
               {/* as the window's: Rewind on yours but a /command, Fork on the agent's */}

@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import { useMemo, type MouseEvent } from 'react'
 import { copyText } from '@client/copy.ts'
+import { toast } from '@plugins/alerts/toasts.tsx'
 
 marked.setOptions({ gfm: true, breaks: false })
 
@@ -108,8 +109,7 @@ function onCopy(e: MouseEvent) {
   e.stopPropagation()
   const code = el.tagName === 'CODE' ? el : el.parentElement?.querySelector('pre')
   if (!code?.textContent) return
-  copyText(code.textContent.replace(/\n$/, ''))
-  copied(el)
+  void copyText(code.textContent.replace(/\n$/, '')).then((ok) => (ok ? copied(el) : toast({ title: "Couldn't copy", level: 'error' })))
 }
 
 export function Markdown({ text }: { text: string }) {

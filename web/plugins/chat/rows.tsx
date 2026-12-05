@@ -7,8 +7,8 @@ import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CheckIcon as TickIcon, ChevronDownIcon, ChevronRightIcon, PaperClipIcon } from '@heroicons/react/16/solid'
 import { act, has, openTask, registry } from '@client/kernel.ts'
-import { copyText } from '@client/copy.ts'
-import { CheckIcon, CopyIcon, PageIcon, ReplyIcon, SmileIcon, TermIcon } from '@client/ui.tsx'
+import { useCopy } from '@client/copy.ts'
+import { CheckIcon, CopyIcon, XIcon, PageIcon, ReplyIcon, SmileIcon, TermIcon } from '@client/ui.tsx'
 import * as CV from '@core/chat-view.js'
 import type { Chat, Message, ReplyQuote } from '@shared/types.ts'
 import { openAccept, useAccepting } from '@client/screens/Accept.tsx'
@@ -52,9 +52,8 @@ export const onTerminal = (fn: (chat: string) => void) => void (showTerminal = f
  *  in room that is always kept, so nothing moves. A finger holds the message instead (its own bar). */
 export function Band({ msg, chat, cli }: { msg: Message; chat: string; cli?: boolean }) {
   const you = msg.who === 'you'
-  const [copied, setCopied] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
+  const [copy, doCopy] = useCopy()
+  const copied = copy === 'copied'
   const acts = bandActs(you ? 'user' : 'agent', msg.text, { fork: cli !== false })
   const react = has('reactions')
   const pills = msg.reactions?.length ? registry.messageEdge.map(({ View }, i) => <View key={i} msg={msg} chat={{ key: chat } as Chat} />) : null
@@ -63,13 +62,15 @@ export function Band({ msg, chat, cli }: { msg: Message; chat: string; cli?: boo
   const hover = 'pointer-coarse:hidden opacity-0 transition-opacity group-hover/msg:opacity-100 focus-visible:opacity-100 group-focus-within/msg:opacity-100'
   const icon = (a: string) => {
     if (a === 'reply') return <button key={a} type="button" aria-label="Reply" title="Reply" className={clsx(btn, hover)} onClick={() => startReply(chat, msg)}><ReplyIcon className="size-3.5" /></button>
-    if (a === 'copy')
+    if (a === 'copy') {
+      const label = copied ? 'Copied' : copy === 'failed' ? "Couldn't copy" : 'Copy'
       return (
-        <button key={a} type="button" aria-label={copied ? 'Copied' : 'Copy'} title={copied ? 'Copied' : 'Copy'} className={clsx(btn, hover, copied && 'text-fg opacity-100')}
-          onClick={() => { void copyText(msg.text ?? '').catch(() => undefined); setCopied(true); clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 1500) }}>
-          {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+        <button key={a} type="button" aria-label={label} title={label} className={clsx(btn, hover, copy !== 'idle' && 'opacity-100', copied && 'text-fg', copy === 'failed' && 'text-need-fg')}
+          onClick={() => doCopy(msg.text ?? '')}>
+          {copied ? <CheckIcon className="size-3.5" /> : copy === 'failed' ? <XIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
         </button>
       )
+    }
     if (a === 'rewind')
       return <button key={a} type="button" aria-label="Rewind" title="Rewind" className={clsx(btn, hover)} onClick={() => void act({ type: 'rewind', chat, message: msg.id } as never).then(() => showTerminal(chat), (e: Error) => alert(e.message))}><RewindIcon className="size-3.5" /></button>
     return <button key={a} type="button" aria-label="Fork" title="Fork" className={clsx(btn, hover)} onClick={() => void act({ type: 'fork', chat } as never).catch((e: Error) => alert(e.message))}><ForkIcon className="size-3.5" /></button>
