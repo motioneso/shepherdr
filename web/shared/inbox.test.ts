@@ -129,11 +129,3 @@ describe('new cards and the open count', () => {
     expect(openCount([{ ...a, state: 'done' }])).toBe(0)
   })
 })
-
-test('linkify leaves a URL inside a code block or code span exactly as written', () => {
-  const block = '```bash\ncurl -fsSL https://example.test/install.sh | bash\n```'
-  expect(linkify(block)).toBe(block)
-  expect(linkify('run `curl https://example.test/x` now')).toBe('run `curl https://example.test/x` now')
-  expect(linkify('see https://a.test/b.\n\n' + block)).toBe('see [https://a.test/b](https://a.test/b).\n\n' + block)
-  expect(linkify('```\nunclosed https://a.test')).toBe('```\nunclosed https://a.test')
-})

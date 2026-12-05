@@ -9,7 +9,7 @@ import { BackIcon, CheckIcon, Empty, Ghost, Head, InboxIcon, PhoneTop, Primary, 
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { DismissX } from '@plugins/chat/client.tsx'
 import { toast } from '@plugins/alerts/toasts.tsx'
-import { chatDestination, doneCards, linkify, openCards, type InboxCard } from '@shared/inbox.ts'
+import { chatDestination, doneCards, openCards, type InboxCard } from '@shared/inbox.ts'
 
 const KIND: Record<string, string> = { question: 'Question', answer: 'Answer' }
 
@@ -405,7 +405,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
           </p>
 
           <div className="prose-reply min-w-0 text-sm/6 text-fg break-words phone:text-[0.9375rem]/6">
-            <Markdown text={linkify(card.body) || ' '} />
+            <Markdown text={card.body || ' '} />
           </div>
 
           {isOpen && card.options.length > 0 ? (
@@ -444,7 +444,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
                       <span>You answered{card.answered_at ? ` · ${ago(card.answered_at)}` : ''}</span>
                     </div>
                     <div className="prose-reply min-w-0 text-fg break-words">
-                      <Markdown text={linkify(card.reply)} />
+                      <Markdown text={card.reply} />
                     </div>
                   </div>
                 ) : (

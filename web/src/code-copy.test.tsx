@@ -115,3 +115,9 @@ test('fenced() survives backticks inside the text', async () => {
   await tap(fenced(body), true)
   expect(sent).toEqual([body])
 })
+
+test('a web address inside a block is copied as written, never turned into a link', async () => {
+  const cmd = 'curl -fsSL https://example.test/install.sh | bash'
+  await tap('See https://example.test/docs.\n\n```bash\n' + cmd + '\n```', true)
+  expect(sent).toEqual([cmd])
+})
