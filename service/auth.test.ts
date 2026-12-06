@@ -99,6 +99,9 @@ describe("a page load opened from another site (a home-screen shortcut, a restor
     expect(pageLoad(at("/", { headers: { "sec-fetch-dest": "embed" } }))).toBe(false);
     expect(pageLoad(at("/"), true)).toBe(false);
     expect(pageLoad(at("/shepherdr/api/me"))).toBe(false);
+    // dot segments resolve before routing, so they can't reach the API past the check
+    for (const p of ["/shepherdr/../api/state", "/shepherdr/%2e%2e/api/state", "/%2e/api/state", "/shepherdr/./api/state"])
+      expect(pageLoad(at(p))).toBe(false);
   });
 });
 
