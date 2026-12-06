@@ -51,7 +51,9 @@ def place():
     try:
         out = subprocess.run(["hc", "get", term, "--json"], capture_output=True, text=True, timeout=5)
         labels = json.loads(out.stdout).get("labels", {})
-        return labels.get("herdr.space", ""), labels.get("herdr.tab", "")
+        space = labels.get("herdr.space") or labels.get("herdr.task.space") or labels.get("herdr.coordinator.space") or ""
+        tab = labels.get("herdr.tab") or labels.get("herdr.coordinator.tab") or ""
+        return space, tab
     except (OSError, ValueError, subprocess.SubprocessError):
         return "", ""
 
@@ -97,6 +99,8 @@ def cmd_done(a):
         print(f"herdr-inbox: no card {a.id}", file=sys.stderr)
         return 1
     card.update(state="done", reply=a.reply or "", answered_at=int(time.time() * 1000))
+    if a.sent_to:
+        card["sent_to"] = a.sent_to
     write(card)
     return 0
 
@@ -119,6 +123,7 @@ def main():
     done = sub.add_parser("done")
     done.add_argument("id")
     done.add_argument("--reply")
+    done.add_argument("--sent-to", dest="sent_to", default="")
     done.set_defaults(fn=cmd_done)
     a = p.parse_args()
     sys.exit(a.fn(a))

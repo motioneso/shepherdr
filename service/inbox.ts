@@ -12,9 +12,11 @@ import {
   addressOf,
   doneArgs,
   doneCards,
-  fallbackTarget,
+  fallbackAgent,
   openCards,
   replyLine,
+  reroutedLabel,
+  reroutedReplyLine,
   type FallbackAgent,
   type InboxCard,
   type InboxData,
@@ -44,6 +46,7 @@ function normalizeCard(raw: any, machine: string | null): InboxCard | null {
     answered_at: Number(raw.answered_at) || 0,
     space: typeof raw.space === "string" ? raw.space : "",
     tab: typeof raw.tab === "string" ? raw.tab : "",
+    ...(typeof raw.sent_to === "string" && raw.sent_to ? { sent_to: raw.sent_to } : {}),
     machine,
   };
 }
@@ -104,6 +107,7 @@ export class Inbox {
   machines: () => string[] = () => [];
   knownMachines: () => string[] = () => this.machines();
   spaces: () => any[] = () => [];
+  tasks: () => { ref?: string; space?: string | null; folder?: string | null; machine?: string | null }[] = () => [];
 
   constructor(opts: InboxOpts = {}) {
     this.dir = opts.dir ?? (process.env.HERDR_INBOX_DIR || join(HOME, ".herdr", "inbox", "cards"));
@@ -284,16 +288,43 @@ export class Inbox {
     const out: FallbackAgent[] = [];
     const seen = new Set<string>();
     const eligible = (addr: string) => (!this.hub ? true : isAgentTerminal(this.hub.terminals.get(addr)));
+    const spaceNames = new Map<string, string>();
     for (const s of this.spaces()) {
+      const spaceName = typeof s.name === "string" ? s.name : "";
+      if (s.id && spaceName) spaceNames.set(s.id, spaceName);
       if (s.assistant && eligible(s.assistant)) {
+        const k = this.hub?.terminals.get(s.assistant);
+        const labels = k?.labels ?? {};
         seen.add(s.assistant);
-        out.push({ address: s.assistant, space: s.id, tab: "", tab_name: "Coordinator" });
+        out.push({
+          address: s.assistant,
+          space: s.id,
+          tab: labels["herdr.coordinator.tab"] ?? "",
+          tab_name: "Coordinator",
+          role: "coordinator",
+          template: (k as any)?.template ?? null,
+          task: labels["herdr.task"] ?? null,
+          parent: (k as any)?.parent ?? null,
+          space_name: spaceName,
+        });
       }
       for (const t of s.tabs ?? []) {
         for (const addr of t.terminals ?? []) {
           if (!addr || seen.has(addr) || !eligible(addr)) continue;
+          const k = this.hub?.terminals.get(addr);
+          const labels = k?.labels ?? {};
           seen.add(addr);
-          out.push({ address: addr, space: s.id, tab: t.id ?? "", tab_name: t.name ?? "" });
+          out.push({
+            address: addr,
+            space: s.id,
+            tab: t.id ?? "",
+            tab_name: t.name ?? "",
+            role: labels["herdr.role"] ?? null,
+            template: (k as any)?.template ?? null,
+            task: labels["herdr.task"] ?? null,
+            parent: (k as any)?.parent ?? null,
+            space_name: spaceName,
+          });
         }
       }
     }
@@ -301,20 +332,60 @@ export class Inbox {
       for (const k of this.hub.terminals.values()) {
         if (seen.has(k.address) || !isAgentTerminal(k)) continue;
         const labels = k.labels ?? {};
-        const rawSpace = labels["herdr.space"] || labels["herdr.coordinator.space"] || "";
+        const rawSpace = labels["herdr.coordinator.space"] || labels["herdr.space"] || labels["herdr.task.space"] || "";
         if (!rawSpace) continue;
         const m = k.address.includes("/") ? k.address.split("/")[0] : null;
         const space = m && !rawSpace.includes("/") ? `${m}/${rawSpace}` : rawSpace;
-        const rawTab = labels["herdr.tab"] || labels["herdr.coordinator.tab"] || "";
+        const rawTab = labels["herdr.coordinator.tab"] || labels["herdr.tab"] || "";
         const tab = rawTab && m && !rawTab.includes("/") ? `${m}/${rawTab}` : rawTab;
-        const isCoord =
-          labels["herdr.role"] === "coordinator" ||
-          (k as any).template === "coordinator" ||
-          (k as any).template === "assistant";
-        out.push({ address: k.address, space, tab, tab_name: isCoord ? "Coordinator" : "" });
+        const where = typeof labels.where === "string" && labels.where.includes(" / ") ? labels.where : "";
+        const whereSpace = where ? where.split(" / ")[0] : "";
+        const whereTab = where ? where.split(" / ").slice(1).join(" / ") : "";
+        out.push({
+          address: k.address,
+          space,
+          tab,
+          tab_name: whereTab,
+          role: labels["herdr.role"] ?? null,
+          template: (k as any).template ?? null,
+          task: labels["herdr.task"] ?? null,
+          parent: (k as any).parent ?? null,
+          space_name: spaceNames.get(space) ?? whereSpace,
+        });
       }
     }
     return out;
+  }
+
+  /** Resolves a card's bare space id when the card was posted without one (e.g. older herdr-inbox). */
+  private resolveSpace(card: InboxCard, addr: string | null): string {
+    if (card.space) return card.space;
+    if (addr && this.hub) {
+      const k = this.hub.terminals.get(addr);
+      const labels = k?.labels ?? {};
+      const raw = labels["herdr.space"] || labels["herdr.task.space"] || labels["herdr.coordinator.space"] || "";
+      if (raw) return String(raw).split("/").pop() ?? "";
+    }
+    if (card.task) {
+      const m = card.machine ?? null;
+      const hit = this.tasks().find((t) => t.ref === card.task && (t.machine ?? null) === m);
+      if (hit?.space) return String(hit.space).split("/").pop() ?? "";
+      if (hit?.folder) {
+        const sp = this.spaces().find((s) => (s.machine ?? null) === m && s.folder === hit.folder);
+        if (sp?.id) return String(sp.id).split("/").pop() ?? "";
+      }
+    }
+    return "";
+  }
+
+  private spaceNameFor(machine: string | null | undefined, bareSpace: string): string {
+    if (!bareSpace) return "";
+    const m = machine ?? null;
+    const hit = this.spaces().find((s) => {
+      const sm = s.machine ?? (String(s.id ?? "").includes("/") ? String(s.id).split("/")[0] : null);
+      return sm === m && String(s.id ?? "").split("/").pop() === bareSpace;
+    });
+    return typeof hit?.name === "string" ? hit.name : "";
   }
 
   private findCard(id: string, machine: string | null | undefined): InboxCard | null {
@@ -337,10 +408,10 @@ export class Inbox {
     return null;
   }
 
-  private closeLocal(card: InboxCard, reply: string) {
+  private closeLocal(card: InboxCard, reply: string, sentTo = "") {
     this.gen++;
     const answered_at = Date.now();
-    const updated: InboxCard = { ...card, state: "done", reply, answered_at };
+    const updated: InboxCard = { ...card, state: "done", reply, answered_at, ...(sentTo ? { sent_to: sentTo } : {}) };
     if (!card.machine) {
       const exists = this.here.some((c) => c.id === card.id);
       this.here = exists ? this.here.map((c) => (c.id === card.id ? updated : c)) : [updated, ...this.here];
@@ -355,11 +426,16 @@ export class Inbox {
     return updated;
   }
 
-  private async runDone(card: InboxCard, reply: string) {
-    const args = doneArgs(card, reply);
-    const r = card.machine
-      ? await this.execOn(card.machine, ["sh", "-c", REMOTE_DONE, "x", ...args], 30)
-      : await this.runLocalFn(this.cli, args, this.dir);
+  private async runDone(card: InboxCard, reply: string, sentTo = "") {
+    const run = (args: string[]) =>
+      card.machine
+        ? this.execOn(card.machine, ["sh", "-c", REMOTE_DONE, "x", ...args], 30)
+        : this.runLocalFn(this.cli, args, this.dir);
+    let r = await run(doneArgs(card, reply, sentTo));
+    // Older herdr-inbox on a remote machine may not know --sent-to yet: retry without it.
+    if (r.code !== 0 && sentTo && /--sent-to|unrecognized arguments/i.test(`${r.stderr}\n${r.stdout}`)) {
+      r = await run(doneArgs(card, reply));
+    }
     if (r.code !== 0) {
       throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || `exit ${r.code}`);
     }
@@ -376,33 +452,39 @@ export class Inbox {
     if (this.inFlight.has(key)) throw new Error("Already sending a reply for this card.");
     this.inFlight.add(key);
     try {
-      const line = replyLine(card, text);
       const addr = addressOf(card.machine, card);
       let sentTo: string | null = null;
+      let sentToLabel = "";
       if (addr) {
+        const line = replyLine(card, text);
         try {
           if ((await this.sendTo(addr, line)).code === 0) sentTo = addr;
         } catch {}
       }
       if (!sentTo) {
-        const alt = fallbackTarget(this.fallbackAgents(), card.machine, card);
-        if (alt && alt !== addr) {
+        const space = this.resolveSpace(card, addr);
+        const alt = fallbackAgent(this.fallbackAgents(), card.machine, { ...card, space });
+        if (alt && alt.address !== addr) {
+          const line = reroutedReplyLine(card, text);
           try {
-            if ((await this.sendTo(alt, line)).code === 0) sentTo = alt;
+            if ((await this.sendTo(alt.address, line)).code === 0) {
+              sentTo = alt.address;
+              sentToLabel = reroutedLabel(alt.space_name || this.spaceNameFor(card.machine, space));
+            }
           } catch {}
         }
       }
       if (!sentTo) throw new Error(INBOX_GONE);
 
       try {
-        await this.runDone(card, text);
+        await this.runDone(card, text, sentToLabel);
       } catch (e) {
         throw new Error(`Sent, but the card did not close. ${(e as Error).message}`.trim());
       }
-      const updated = this.closeLocal(card, text);
+      const updated = this.closeLocal(card, text, sentToLabel);
       if (card.machine) void this.readRemote();
       else this.readLocal();
-      return { ok: true, sentTo, card: updated };
+      return { ok: true, sentTo, ...(sentToLabel ? { sentToLabel } : {}), card: updated };
     } finally {
       this.inFlight.delete(key);
     }

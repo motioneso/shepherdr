@@ -1,5 +1,22 @@
 import { describe, expect, test } from 'bun:test'
-import { addressOf, chatDestination, badgeCount, doneArgs, doneCards, fallbackTarget, freshCards, linkify, openCount, openCards, replyLine, type InboxCard } from './inbox.ts'
+import {
+  addressOf,
+  badgeCount,
+  chatDestination,
+  doneArgs,
+  doneCards,
+  fallbackAgent,
+  fallbackTarget,
+  freshCards,
+  linkify,
+  openCards,
+  openCount,
+  replyLine,
+  reroutedLabel,
+  reroutedReplyLine,
+  type FallbackAgent,
+  type InboxCard,
+} from './inbox.ts'
 
 const card = (over: Partial<InboxCard> = {}): InboxCard => ({
   id: 'c-1',
@@ -42,9 +59,17 @@ describe('shared/inbox pure card helpers', () => {
     expect(badgeCount([card({ id: 'a' }), card({ id: 'b', state: 'done' }), card({ id: 'c' })])).toBe(2)
   })
 
-  test('replyLine uses task ref when present, else title', () => {
+  test('replyLine and reroutedReplyLine format direct and rerouted replies', () => {
     expect(replyLine(card({ task: 'GENE-20', title: 'Foo' }), 'Yes')).toBe('Re: GENE-20 - Yes')
     expect(replyLine(card({ task: '', title: 'Foo' }), 'Yes')).toBe('Re: Foo - Yes')
+    expect(reroutedReplyLine(card({ task: 'GENE-12', title: 'Foo' }), 'Ship it')).toBe(
+      'Re: GENE-12 - Ship it (sent to you because the GENE-12 agent has ended)',
+    )
+    expect(reroutedReplyLine(card({ task: '', title: 'Deploy?' }), 'Go')).toBe(
+      'Re: Deploy? - Go (sent to you because the agent that posted this has ended)',
+    )
+    expect(reroutedLabel('Ranger')).toBe('Sent to the Ranger coordinator')
+    expect(reroutedLabel('')).toBe('Sent to the space coordinator')
   })
 
   test('addressOf prefixes remote machine and returns null without terminal', () => {
@@ -53,20 +78,45 @@ describe('shared/inbox pure card helpers', () => {
     expect(addressOf('xbmx-1', card({ terminal: '' }))).toBeNull()
   })
 
-  test('fallbackTarget prefers Coordinator/Assistant in same space, then same tab', () => {
-    const agents = [
-      { address: 't-other', space: 'sp2', tab: 'tb1', tab_name: 'Coordinator' },
-      { address: 't-tab', space: 'sp1', tab: 'tb1', tab_name: 'Shell' },
-      { address: 't-coord', space: 'sp1', tab: 'tb0', tab_name: 'Coordinator' },
+  test('fallbackTarget finds coordinator by marker, tab name like Ranger Coordinator, or long-lived non-worker agent, never task workers or other spaces', () => {
+    // Tab named "Ranger Coordinator" found even without role/template marker
+    const ranger: FallbackAgent[] = [
+      { address: 't-other', space: 'sp-other', tab: 'tb0', tab_name: 'Moss Coordinator', role: 'coordinator' },
+      { address: 't-ranger', space: 'sp-ranger', tab: 'tb1', tab_name: 'Ranger Coordinator', space_name: 'Ranger' },
     ]
-    expect(fallbackTarget(agents, null, card({ space: 'sp1', tab: 'tb1' }))).toBe('t-coord')
-    expect(
-      fallbackTarget(
-        agents.filter((a) => a.address !== 't-coord'),
-        null,
-        card({ space: 'sp1', tab: 'tb1' }),
-      ),
-    ).toBe('t-tab')
+    expect(fallbackTarget(ranger, null, card({ space: 'sp-ranger', tab: 'tb-gone' }))).toBe('t-ranger')
+    expect(fallbackAgent(ranger, null, card({ space: 'sp-ranger', tab: 'tb-gone' }))?.space_name).toBe('Ranger')
+
+    // "Claude Code" coordinator found by reliable marker (role=coordinator or template=assistant)
+    const general: FallbackAgent[] = [
+      { address: 't-worker', space: 'sp-gen', tab: 'tb-w', tab_name: 'Claude Code', task: 'general#125', parent: 't-coord' },
+      { address: 't-coord-role', space: 'sp-gen', tab: 'tb-c', tab_name: 'Claude Code', role: 'coordinator', space_name: 'general' },
+    ]
+    expect(fallbackTarget(general, null, card({ space: 'sp-gen', tab: 'tb-w' }))).toBe('t-coord-role')
+
+    const byTemplate: FallbackAgent[] = [
+      { address: 't-other-agent', space: 'sp-gen', tab: 'tb-a', tab_name: 'Work' },
+      { address: 't-coord-tpl', space: 'sp-gen', tab: 'tb-c', tab_name: 'Claude Code', template: 'assistant' },
+    ]
+    expect(fallbackTarget(byTemplate, null, card({ space: 'sp-gen', tab: 'tb-a' }))).toBe('t-coord-tpl')
+
+    // Task workers are NEVER chosen as coordinator, even in a Coordinator tab or the card's own tab
+    const onlyWorkers: FallbackAgent[] = [
+      { address: 't-w1', space: 'sp-moss', tab: 'tb-c', tab_name: 'Moss Coordinator', task: 'jarvis#480', parent: 't-dead' },
+      { address: 't-w2', space: 'sp-moss', tab: 'tb1', tab_name: 'Coordinator', role: 'worker' },
+      { address: 't-w3', space: 'sp-moss', tab: 'tb1', tab_name: 'Work', parent: 't-dead' },
+      { address: 't-other-coord', space: 'sp-other', tab: 'tb0', tab_name: 'Ranger Coordinator', role: 'coordinator' },
+    ]
+    expect(fallbackTarget(onlyWorkers, null, card({ space: 'sp-moss', tab: 'tb1' }))).toBeNull()
+
+    // Fallback to long-lived non-worker agent in the same space when no marker or Coordinator tab exists
+    const noMarker: FallbackAgent[] = [
+      { address: 't-worker', space: 'sp1', tab: 'tb1', tab_name: 'Work', task: 'GENE-1', parent: 't-long' },
+      { address: 't-long', space: 'sp1', tab: 'tb2', tab_name: 'Claude Code' },
+    ]
+    expect(fallbackTarget(noMarker, null, card({ space: 'sp1', tab: 'tb1' }))).toBe('t-long')
+
+    // Remote machine scoping: other machines are never chosen
     expect(
       fallbackTarget(
         [{ address: 'm1/t9', space: 'm1/sp1', tab: 'm1/tb2', tab_name: 'Assistant' }],
@@ -74,12 +124,18 @@ describe('shared/inbox pure card helpers', () => {
         card({ space: 'sp1', tab: 'tb1' }),
       ),
     ).toBe('m1/t9')
-    expect(fallbackTarget(agents, 'm1', card({ space: 'sp1', tab: 'tb1' }))).toBeNull()
+    expect(fallbackTarget(ranger, 'm1', card({ space: 'sp-ranger', tab: 'tb1' }))).toBeNull()
   })
 
-  test('doneArgs joins reply to --reply= so leading dashes work', () => {
+  test('doneArgs joins reply and sent-to to flags so leading dashes work', () => {
     expect(doneArgs(card({ id: 'c-1' }), '')).toEqual(['done', 'c-1'])
     expect(doneArgs(card({ id: 'c-1' }), '-no-wait')).toEqual(['done', 'c-1', '--reply=-no-wait'])
+    expect(doneArgs(card({ id: 'c-1' }), 'Yes', 'Sent to the Ranger coordinator')).toEqual([
+      'done',
+      'c-1',
+      '--reply=Yes',
+      '--sent-to=Sent to the Ranger coordinator',
+    ])
   })
 
   test('linkify turns bare URLs into markdown links while preserving existing links and trailing punctuation', () => {

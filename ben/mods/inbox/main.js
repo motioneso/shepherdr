@@ -9,7 +9,7 @@ import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextC
 import { button, link, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
 import { codeBlock, splitCode } from "./codecopy.js";
-import { openCards, doneCards, badgeCount, mergeCards, replyLine, addressOf, fallbackTarget, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
+import { openCards, doneCards, badgeCount, mergeCards, replyLine, reroutedReplyLine, reroutedLabel, addressOf, fallbackAgent, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
 const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
@@ -166,9 +166,9 @@ export default class Inbox extends View {
     cx.notify();
   }
 
-  close(card, reply) {
+  close(card, reply, sentTo = "") {
     this.gen++;
-    const patch = (list) => list.map((c) => (c.id === card.id ? { ...c, state: "done", reply, answered_at: Date.now() } : c));
+    const patch = (list) => list.map((c) => (c.id === card.id ? { ...c, state: "done", reply, answered_at: Date.now(), ...(sentTo ? { sent_to: sentTo } : {}) } : c));
     for (const [k, list] of this.lists.entries()) this.lists.set(k, patch(list));
     this.publish();
   }
@@ -182,6 +182,52 @@ export default class Inbox extends View {
     if (shared("inbox.open") !== n) setShared("inbox.open", n);
   }
 
+  fallbackAgents() {
+    const spList = spaces();
+    const spaceNames = new Map(spList.map((s) => [s.id, s.name ?? ""]));
+    const terms = new Map((terminals() ?? []).map((t) => [t.address, t]));
+    const seen = new Set();
+    const out = [];
+    for (const a of agents() ?? []) {
+      const k = terms.get(a.address);
+      const labels = k?.labels ?? {};
+      seen.add(a.address);
+      out.push({
+        ...a,
+        role: labels["herdr.role"] ?? null,
+        template: k?.template ?? null,
+        task: labels["herdr.task"] ?? null,
+        parent: k?.parent ?? null,
+        space_name: spaceNames.get(a.space) ?? "",
+      });
+    }
+    for (const k of terms.values()) {
+      if (seen.has(k.address) || k.state !== "live") continue;
+      const labels = k.labels ?? {};
+      const isCoord = labels["herdr.role"] === "coordinator" || k.template === "coordinator" || k.template === "assistant";
+      if (!isCoord) continue;
+      const rawSpace = labels["herdr.coordinator.space"] || labels["herdr.space"] || "";
+      if (!rawSpace) continue;
+      const m = k.address.includes("/") ? k.address.split("/")[0] : null;
+      const space = m && !rawSpace.includes("/") ? `${m}/${rawSpace}` : rawSpace;
+      const rawTab = labels["herdr.coordinator.tab"] || labels["herdr.tab"] || "";
+      const tab = rawTab && m && !rawTab.includes("/") ? `${m}/${rawTab}` : rawTab;
+      const where = typeof labels.where === "string" && labels.where.includes(" / ") ? labels.where : "";
+      out.push({
+        address: k.address,
+        space,
+        tab,
+        tab_name: where ? where.split(" / ").slice(1).join(" / ") : "",
+        role: labels["herdr.role"] ?? null,
+        template: k.template ?? null,
+        task: labels["herdr.task"] ?? null,
+        parent: k.parent ?? null,
+        space_name: spaceNames.get(space) ?? (where ? where.split(" / ")[0] : ""),
+      });
+    }
+    return out;
+  }
+
   send(card, text, cx) {
     text = String(text).trim();
     if (!text || this.sending) return;
@@ -190,16 +236,21 @@ export default class Inbox extends View {
     this.note = null;
     cx.notify();
     cx.spawn(async (cx) => {
-      // The posting agent first; if it has ended, the space's Coordinator, else the first agent in that tab.
-      const line = replyLine(card, text);
+      // The posting agent first; if it has ended, the space's coordinator, else a long-lived non-worker agent.
       let sentTo = null;
+      let sentToLabel = "";
       try {
-        if (addr && (await sendAsPerson(exec, addr, line)).code === 0) sentTo = addr;
+        if (addr && (await sendAsPerson(exec, addr, replyLine(card, text))).code === 0) sentTo = addr;
       } catch {}
       if (!sentTo) {
-        const alt = fallbackTarget(agents(), card.machine, card);
+        const k = addr ? (terminals() ?? []).find((x) => x.address === addr) : null;
+        const space = card.space || String(k?.labels?.["herdr.space"] || k?.labels?.["herdr.task.space"] || k?.labels?.["herdr.coordinator.space"] || "").split("/").pop() || "";
+        const alt = fallbackAgent(this.fallbackAgents(), card.machine, { ...card, space });
         try {
-          if (alt && (await sendAsPerson(exec, alt, line)).code === 0) sentTo = alt;
+          if (alt && alt.address !== addr && (await sendAsPerson(exec, alt.address, reroutedReplyLine(card, text))).code === 0) {
+            sentTo = alt.address;
+            sentToLabel = reroutedLabel(alt.space_name);
+          }
         } catch {}
       }
       if (!sentTo) {
@@ -209,10 +260,17 @@ export default class Inbox extends View {
         return;
       }
       try {
-        await this.run(card.machine, doneArgs(card, text));
-        this.close(card, text);
+        try {
+          await this.run(card.machine, doneArgs(card, text, sentToLabel));
+        } catch (e) {
+          if (sentToLabel && /--sent-to|unrecognized arguments/i.test(String(e?.message ?? ""))) {
+            await this.run(card.machine, doneArgs(card, text));
+          } else throw e;
+        }
+        this.close(card, text, sentToLabel);
         this.box.set_value("");
         this.openId = null;
+        if (sentToLabel) this.note = sentToLabel;
         await this.load(cx);
       } catch (e) {
         this.note = `Sent, but the card did not close. ${plainError(e)}`.trim();
@@ -319,7 +377,8 @@ export default class Inbox extends View {
           .child(button("inbox-send", this.sending ? "Sending…" : "Send", { kind: "primary", disabled: this.sending, onClick: (_e, cx) => this.send(c, this.box.value(), cx) }))
           .child(button("inbox-dismiss", "Dismiss", { kind: "plain", onClick: (_e, cx) => this.dismiss(c, cx) })))))
       .when(Boolean(this.note), (el) => el.child(div().p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(this.note)))
-      .when(!isOpen, (el) => el.child(div().text_size(TEXT.label).text_color(t.muted)
+      .when(!isOpen, (el) => el.child(v_flex().gap(4).text_size(TEXT.label).text_color(t.muted)
+        .when(Boolean(c.sent_to), (el) => el.child(div().text_size(TEXT.id).text_color(t.dim).child(c.sent_to)))
         .child(TextView.markdown(`inbox-reply-${c.id}`, c.reply ? `You answered: ${linkify(c.reply)}` : "Dismissed.").selectable(true))));
   }
 }

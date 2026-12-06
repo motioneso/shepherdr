@@ -72,6 +72,7 @@ const globals = {
 }
 
 const CARD = { id: 'c-1', kind: 'question', title: 'Which port?', body: 'Pick one', terminal: 'w1', task: 'GENE-9', options: [], created: Date.now(), state: 'open', reply: '', answered_at: 0, space: 'sp1', tab: '', machine: null }
+const DONE_CARD = { id: 'c-2', kind: 'question', title: 'Old task', body: 'Done?', terminal: 'w-gone', task: 'RG-12', options: [], created: Date.now() - 60_000, state: 'done', reply: 'Ship it', answered_at: Date.now(), space: 'sp2', tab: '', sent_to: 'Sent to the Ranger coordinator', machine: null }
 const SNAP = {
   name: 'Shepherdr', host: 'server', user: 'Ben',
   machines: [{ name: 'server', here: true, state: 'online' }],
@@ -80,7 +81,7 @@ const SNAP = {
   tasks: [{ id: 'p1:GENE-9', ref: 'GENE-9', place: 'p1', name: 'A task', status: 'working' }],
   artifacts: [],
   settings: [],
-  inbox: { cards: [CARD] },
+  inbox: { cards: [CARD, DONE_CARD] },
 }
 
 let root: Root
@@ -169,4 +170,12 @@ test('Enter sends the reply, Shift+Enter does not, an empty box sends nothing', 
   await flush()
   expect(sent.length).toBe(1)
   expect(sent[0].text).toBe('port 5190')
+})
+
+test('an answered rerouted card shows where the reply went', async () => {
+  setUI({ device: 'desktop', place: 'p1', task: null, inboxCard: 'c-2' })
+  await act(async () => { root.render(<InboxDetail cardId="c-2" inline />) })
+  const el = document.querySelector('[data-inbox-sent-to]') as HTMLElement
+  expect(el).not.toBeNull()
+  expect(el.textContent).toBe('Sent to the Ranger coordinator')
 })

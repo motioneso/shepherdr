@@ -172,6 +172,7 @@ inbox.hub = hub;
 inbox.machines = () => model.machineNames();
 inbox.knownMachines = () => model.knownMachineNames();
 inbox.spaces = () => compat.rawSpaces();
+inbox.tasks = () => compat.rawRows();
 inbox.on(() => model.rebuild());
 inbox.start();
 const asks = new Asks();

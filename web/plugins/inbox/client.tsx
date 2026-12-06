@@ -264,19 +264,20 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
         id: targetId,
         text: clean,
         machine: targetMachine,
-      })) as { ok?: boolean; error?: string; sentTo?: string }
+      })) as { ok?: boolean; error?: string; sentTo?: string; sentToLabel?: string }
       if (r?.ok === false) {
         if (stillViewing(targetId)) setNote(r.error || "That didn't go through.")
         return
       }
       const summary = clean.length > 60 ? `${clean.slice(0, 59)}…` : clean
+      const title = r?.sentToLabel || 'Reply sent'
       if (stillViewing(targetId)) {
         setReply('')
-        showNotice('Reply sent', summary)
+        showNotice(title, summary)
         back()
       } else {
         // User already navigated away while sending: notify via toast without hijacking navigation.
-        toast({ title: 'Reply sent', body: summary, level: 'success' })
+        toast({ title, body: summary, level: 'success' })
       }
     } catch (e) {
       if (stillViewing(targetId)) setNote(errorWords(e))
@@ -443,6 +444,11 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
                       <CheckIcon className="size-4 shrink-0" />
                       <span>You answered{card.answered_at ? ` · ${ago(card.answered_at)}` : ''}</span>
                     </div>
+                    {card.sent_to ? (
+                      <p data-inbox-sent-to className="text-xs text-fg3">
+                        {card.sent_to}
+                      </p>
+                    ) : null}
                     <div className="prose-reply min-w-0 text-fg break-words">
                       <Markdown text={card.reply} />
                     </div>

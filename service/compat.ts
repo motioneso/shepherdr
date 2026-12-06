@@ -207,6 +207,8 @@ export class Compat {
   allSpaces() { return this.spaceList.map((s) => ({ id: s.id as string, folder: s.folder as string, machine: (s.machine ?? null) as string | null })); }
   /** Raw spaces as last built, including assistant and tabs (for inbox fallback targeting). */
   rawSpaces() { return this.spaceList; }
+  /** Raw task rows as last built (for resolving a card's space from its task ref). */
+  rawRows() { return this.rows; }
 
   /** The tasks a chat's messages can mention (#HAT-1): its folder's, on its machine, as the window's chat has them. */
   tasksFor(chatKey: string) {

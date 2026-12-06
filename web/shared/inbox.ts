@@ -14,6 +14,8 @@ export interface InboxCard {
   answered_at: number
   space: string
   tab: string
+  /** where a rerouted reply was sent (e.g. "Sent to the Ranger coordinator") */
+  sent_to?: string
   /** machine the card lives on (null/undefined: the server running the service) */
   machine?: string | null
 }
@@ -29,6 +31,16 @@ export interface FallbackAgent {
   space?: string | null
   tab?: string | null
   tab_name?: string | null
+  /** Explicit role label (e.g. "coordinator", "worker") */
+  role?: string | null
+  /** Terminal template (e.g. "assistant", "coordinator") */
+  template?: string | null
+  /** Task label when this terminal is a task worker (never chosen as coordinator) */
+  task?: string | null
+  /** Parent terminal address when spawned by a coordinator (never chosen as coordinator) */
+  parent?: string | null
+  /** Human-readable space name (e.g. "Ranger", "general") */
+  space_name?: string | null
 }
 
 export const INBOX_GONE = 'That agent is gone, and nobody else is in its space. Your reply was not sent.'
@@ -63,32 +75,66 @@ export const badgeCount = openCount
 export const replyLine = (card: Pick<InboxCard, 'task' | 'title'>, text: string): string =>
   `Re: ${card.task || card.title} - ${text}`
 
+export const reroutedReplyLine = (card: Pick<InboxCard, 'task' | 'title'>, text: string): string => {
+  const who = card.task ? `the ${card.task} agent` : 'the agent that posted this'
+  return `${replyLine(card, text)} (sent to you because ${who} has ended)`
+}
+
+export const reroutedLabel = (spaceName?: string | null): string => {
+  const clean = String(spaceName ?? '').trim()
+  return clean ? `Sent to the ${clean} coordinator` : 'Sent to the space coordinator'
+}
+
 export const addressOf = (machine: string | null | undefined, card: Pick<InboxCard, 'terminal'>): string | null => {
   if (!card.terminal) return null
   return machine ? `${machine}/${card.terminal}` : card.terminal
 }
 
-// Where a reply goes when the posting agent has ended: the space's Coordinator tab, else the first
-// agent in the card's tab. Agent spaces and tabs are "<machine>/<id>"; the card holds the bare id.
-export const fallbackTarget = (
+const isTaskWorker = (a: FallbackAgent): boolean =>
+  Boolean(a.task) || a.role === 'worker' || Boolean(a.parent)
+
+const isCoordinatorMarker = (a: FallbackAgent): boolean =>
+  a.role === 'coordinator' || a.template === 'coordinator' || a.template === 'assistant'
+
+const isCoordinatorTabName = (name: string | null | undefined): boolean =>
+  /\b(coordinator|assistant)\b/i.test(String(name ?? ''))
+
+// Where a reply goes when the posting agent has ended: the space's coordinator (by reliable role/template
+// marker, then a Coordinator/Assistant tab name), else a long-lived non-worker agent in the same space
+// (preferring the card's own tab). Task workers and other spaces are never chosen.
+export const fallbackAgent = (
   agents: FallbackAgent[],
   machine: string | null | undefined,
   card: Pick<InboxCard, 'space' | 'tab'>,
-): string | null => {
+): FallbackAgent | null => {
   if (!card.space) return null
   const bare = (x: string | null | undefined) => String(x ?? '').split('/').pop() ?? ''
   const here = (a: FallbackAgent) =>
     machine ? String(a.space ?? '').startsWith(`${machine}/`) : !String(a.space ?? '').includes('/')
-  const inSpace = agents.filter((a) => a.space && here(a) && bare(a.space) === card.space)
-  const assistant = inSpace.find((a) => a.tab_name === 'Coordinator' || a.tab_name === 'Assistant')
+  const inSpace = agents.filter((a) => a.space && here(a) && bare(a.space) === card.space && !isTaskWorker(a))
+  if (!inSpace.length) return null
+  const marked = inSpace.find(isCoordinatorMarker)
+  if (marked) return marked
+  const named = inSpace.find((a) => isCoordinatorTabName(a.tab_name))
+  if (named) return named
   const sameTab = card.tab ? inSpace.find((a) => a.tab && bare(a.tab) === card.tab) : null
-  return (assistant ?? sameTab)?.address ?? null
+  return sameTab ?? inSpace[0] ?? null
 }
 
-// Arguments for herdr-inbox done. The reply is joined to its flag so a reply starting with "-"
-// is not read as another option.
-export const doneArgs = (card: Pick<InboxCard, 'id'>, reply: string): string[] =>
-  ['done', card.id, ...(reply ? [`--reply=${reply}`] : [])]
+export const fallbackTarget = (
+  agents: FallbackAgent[],
+  machine: string | null | undefined,
+  card: Pick<InboxCard, 'space' | 'tab'>,
+): string | null => fallbackAgent(agents, machine, card)?.address ?? null
+
+// Arguments for herdr-inbox done. Flags are joined with "=" so values starting with "-"
+// are not read as another option.
+export const doneArgs = (card: Pick<InboxCard, 'id'>, reply: string, sentTo = ''): string[] => [
+  'done',
+  card.id,
+  ...(reply ? [`--reply=${reply}`] : []),
+  ...(sentTo ? [`--sent-to=${sentTo}`] : []),
+]
 
 // Turns bare http(s):// URLs into markdown links so markdown renders them clickable,
 // leaving existing [label](url) links and <url> autolinks alone.

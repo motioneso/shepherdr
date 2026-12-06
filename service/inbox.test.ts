@@ -99,21 +99,27 @@ describe('service/inbox', () => {
       tab: 'tb1',
     })
 
-    const tried: string[] = []
+    const tried: { addr: string; text: string }[] = []
     const inbox = new Inbox({
       dir,
       cli: HERDR_INBOX,
-      send: async (addr) => {
-        tried.push(addr)
+      send: async (addr, text) => {
+        tried.push({ addr, text })
         return addr === 't-coord' ? { code: 0, stdout: '{}', stderr: '' } : { code: 1, stdout: '', stderr: 'gone' }
       },
     })
-    inbox.spaces = () => [{ id: 'sp1', assistant: 't-coord', tabs: [] }]
+    inbox.spaces = () => [{ id: 'sp1', name: 'Ranger', assistant: 't-coord', tabs: [] }]
     inbox.readLocal()
 
     const res = await inbox.reply('c-fb-1', 'Go')
     expect(res.sentTo).toBe('t-coord')
-    expect(tried).toEqual(['t-dead', 't-coord'])
+    expect(res.sentToLabel).toBe('Sent to the Ranger coordinator')
+    expect(tried).toEqual([
+      { addr: 't-dead', text: 'Re: Fallback card - Go' },
+      { addr: 't-coord', text: 'Re: Fallback card - Go (sent to you because the agent that posted this has ended)' },
+    ])
+    const savedFb = JSON.parse(readFileSync(join(dir, 'c-fb-1.json'), 'utf8'))
+    expect(savedFb.sent_to).toBe('Sent to the Ranger coordinator')
 
     // Card with no live terminal and no space fallback fails cleanly without closing the card
     writeCard(dir, {
@@ -319,5 +325,102 @@ describe('service/inbox', () => {
     expect(res.sentTo).toBe('abl10/t7')
     expect(sent).toEqual([{ addr: 'abl10/t7', text: 'Re: REM-3 - Yes' }])
     expect(remoteCalls.some((c) => c.machine === 'abl10' && c.argv.includes('--reply=Yes'))).toBe(true)
+  })
+
+  test('reroutes ended task agent reply to Ranger Coordinator tab, Claude Code by marker, resolves missing space from task, and never picks task workers or other spaces', async () => {
+    const dir = makeDir()
+    writeCard(dir, {
+      id: 'c-ranger',
+      kind: 'question',
+      title: 'Decimate ranger?',
+      body: 'Keep high poly?',
+      terminal: 't-dead-r',
+      task: 'RG-566',
+      options: [],
+      created: 1000,
+      state: 'open',
+      reply: '',
+      answered_at: 0,
+      space: '',
+      tab: '',
+    })
+    writeCard(dir, {
+      id: 'c-general',
+      kind: 'question',
+      title: 'Merge PR?',
+      body: 'Ready?',
+      terminal: 't-dead-g',
+      task: 'GENE-12',
+      options: [],
+      created: 2000,
+      state: 'open',
+      reply: '',
+      answered_at: 0,
+      space: 'sp-gen',
+      tab: 'tb-gone',
+    })
+    writeCard(dir, {
+      id: 'c-workers-only',
+      kind: 'question',
+      title: 'No coord here',
+      body: 'Only workers',
+      terminal: 't-dead-m',
+      task: 'JS-9',
+      options: [],
+      created: 3000,
+      state: 'open',
+      reply: '',
+      answered_at: 0,
+      space: 'sp-moss',
+      tab: 'tb-moss',
+    })
+
+    const sent: { addr: string; text: string }[] = []
+    const inbox = new Inbox({
+      dir,
+      cli: HERDR_INBOX,
+      send: async (addr, text) => {
+        sent.push({ addr, text })
+        return addr.startsWith('t-dead') ? { code: 1, stdout: '', stderr: 'gone' } : { code: 0, stdout: '{}', stderr: '' }
+      },
+    })
+    inbox.hub = {
+      terminals: new Map<string, any>([
+        ['t-ranger-coord', { address: 't-ranger-coord', state: 'live', foreground: { name: 'claude' }, labels: {} }],
+        ['t-gen-worker', { address: 't-gen-worker', state: 'live', foreground: { name: 'claude' }, parent: 't-gen-coord', labels: { 'herdr.task': 'general#99' } }],
+        ['t-gen-coord', { address: 't-gen-coord', state: 'live', foreground: { name: 'claude' }, template: 'assistant', labels: {} }],
+        ['t-moss-worker', { address: 't-moss-worker', state: 'live', foreground: { name: 'claude' }, parent: 't-gone', labels: { 'herdr.task': 'jarvis#480' } }],
+      ]),
+    } as any
+    inbox.spaces = () => [
+      { id: 'sp-ranger', name: 'Ranger', folder: '/proj/ranger', assistant: null, tabs: [{ id: 'tb-rc', name: 'Ranger Coordinator', terminals: ['t-ranger-coord'] }] },
+      { id: 'sp-gen', name: 'general', folder: '/proj/general', assistant: null, tabs: [{ id: 'tb-gc', name: 'Claude Code', terminals: ['t-gen-worker', 't-gen-coord'] }] },
+      { id: 'sp-moss', name: 'Moss', folder: '/proj/moss', assistant: null, tabs: [{ id: 'tb-moss', name: 'Moss Coordinator', terminals: ['t-moss-worker'] }] },
+    ]
+    inbox.tasks = () => [
+      { ref: 'RG-566', space: 'sp-ranger', folder: '/proj/ranger', machine: null },
+    ]
+    inbox.readLocal()
+
+    // 1. Missing space resolved via task ref -> routed to "Ranger Coordinator" tab
+    const r1 = await inbox.reply('c-ranger', 'Use a pill')
+    expect(r1.sentTo).toBe('t-ranger-coord')
+    expect(r1.sentToLabel).toBe('Sent to the Ranger coordinator')
+    expect(sent[1]).toEqual({
+      addr: 't-ranger-coord',
+      text: 'Re: RG-566 - Use a pill (sent to you because the RG-566 agent has ended)',
+    })
+
+    // 2. "Claude Code" coordinator found by template="assistant" marker (skipping task worker listed before it)
+    const r2 = await inbox.reply('c-general', 'Yes merge')
+    expect(r2.sentTo).toBe('t-gen-coord')
+    expect(r2.sentToLabel).toBe('Sent to the general coordinator')
+    expect(sent[3]).toEqual({
+      addr: 't-gen-coord',
+      text: 'Re: GENE-12 - Yes merge (sent to you because the GENE-12 agent has ended)',
+    })
+
+    // 3. Space with only a task worker (even inside "Moss Coordinator" tab) keeps INBOX_GONE error and never picks another space
+    await expect(inbox.reply('c-workers-only', 'Hello')).rejects.toThrow(INBOX_GONE)
   })
 })

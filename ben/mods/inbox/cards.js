@@ -27,26 +27,52 @@ export const badgeCount = (cards) => cards.filter((c) => c.state === "open").len
 
 export const replyLine = (card, text) => `Re: ${card.task || card.title} - ${text}`;
 
+export const reroutedReplyLine = (card, text) => {
+  const who = card.task ? `the ${card.task} agent` : "the agent that posted this";
+  return `${replyLine(card, text)} (sent to you because ${who} has ended)`;
+};
+
+export const reroutedLabel = (spaceName) => {
+  const clean = String(spaceName ?? "").trim();
+  return clean ? `Sent to the ${clean} coordinator` : "Sent to the space coordinator";
+};
+
 export const addressOf = (machine, card) => {
   if (!card.terminal) return null;
   return machine ? `${machine}/${card.terminal}` : card.terminal;
 };
 
-// Where a reply goes when the posting agent has ended: the space's Coordinator tab, else the first
-// agent in the card's tab. Agent spaces and tabs are "<machine>/<id>"; the card holds the bare id.
-export const fallbackTarget = (agents, machine, card) => {
+const isTaskWorker = (a) => Boolean(a.task) || a.role === "worker" || Boolean(a.parent);
+const isCoordinatorMarker = (a) => a.role === "coordinator" || a.template === "coordinator" || a.template === "assistant";
+const isCoordinatorTabName = (name) => /\b(coordinator|assistant)\b/i.test(String(name ?? ""));
+
+// Where a reply goes when the posting agent has ended: the space's coordinator (by reliable role/template
+// marker, then a Coordinator/Assistant tab name), else a long-lived non-worker agent in the same space
+// (preferring the card's own tab). Task workers and other spaces are never chosen.
+export const fallbackAgent = (agents, machine, card) => {
   if (!card.space) return null;
-  const bare = (x) => String(x).split("/").pop();
-  const here = (a) => (machine ? String(a.space).startsWith(`${machine}/`) : !String(a.space).includes("/"));
-  const inSpace = agents.filter((a) => here(a) && bare(a.space) === card.space);
-  const assistant = inSpace.find((a) => a.tab_name === "Coordinator" || a.tab_name === "Assistant");
-  const sameTab = card.tab ? inSpace.find((a) => bare(a.tab) === card.tab) : null;
-  return (assistant ?? sameTab)?.address ?? null;
+  const bare = (x) => String(x ?? "").split("/").pop();
+  const here = (a) => (machine ? String(a.space ?? "").startsWith(`${machine}/`) : !String(a.space ?? "").includes("/"));
+  const inSpace = agents.filter((a) => a.space && here(a) && bare(a.space) === card.space && !isTaskWorker(a));
+  if (!inSpace.length) return null;
+  const marked = inSpace.find(isCoordinatorMarker);
+  if (marked) return marked;
+  const named = inSpace.find((a) => isCoordinatorTabName(a.tab_name));
+  if (named) return named;
+  const sameTab = card.tab ? inSpace.find((a) => a.tab && bare(a.tab) === card.tab) : null;
+  return sameTab ?? inSpace[0] ?? null;
 };
 
-// Arguments for herdr-inbox done. The reply is joined to its flag so a reply starting with "-"
-// is not read as another option.
-export const doneArgs = (card, reply) => ["done", card.id, ...(reply ? [`--reply=${reply}`] : [])];
+export const fallbackTarget = (agents, machine, card) => fallbackAgent(agents, machine, card)?.address ?? null;
+
+// Arguments for herdr-inbox done. Flags are joined with "=" so values starting with "-"
+// are not read as another option.
+export const doneArgs = (card, reply, sentTo = "") => [
+  "done",
+  card.id,
+  ...(reply ? [`--reply=${reply}`] : []),
+  ...(sentTo ? [`--sent-to=${sentTo}`] : []),
+];
 
 // Wraps an async function so a call made while the last is still running is dropped.
 export const skipWhileRunning = (fn) => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mergeCards, badgeCount, openCards, addressOf, fallbackTarget, chatTarget, boxRows } from "../ben/mods/inbox/cards.js";
+import { mergeCards, badgeCount, openCards, addressOf, fallbackTarget, fallbackAgent, reroutedReplyLine, reroutedLabel, chatTarget, boxRows } from "../ben/mods/inbox/cards.js";
 
 describe("inbox cards merge and local support", () => {
   test("reads local cards and deduplicates remote loopback pointing at same box", () => {
@@ -28,6 +28,22 @@ describe("inbox cards merge and local support", () => {
     ];
     expect(fallbackTarget(agents, null, card)).toBe("t29h");
     expect(fallbackTarget(agents, "xbmx-1", card)).toBe("xbmx-1/t29h");
+  });
+
+  test("fallbackTarget finds Ranger Coordinator, Claude Code by marker, skips task workers and other spaces", () => {
+    const rangerCard = { id: "c-r", terminal: "t-dead", task: "RG-12", space: "sp-ranger", tab: "tb-gone" };
+    const agents = [
+      { space: "sp-other", tab: "tb0", tab_name: "Moss Coordinator", role: "coordinator", address: "t-moss", space_name: "Moss" },
+      { space: "sp-ranger", tab: "tb1", tab_name: "Ranger Coordinator", address: "t-ranger", space_name: "Ranger" },
+      { space: "sp-gen", tab: "tb2", tab_name: "Claude Code", template: "assistant", address: "t-gen", space_name: "general" },
+      { space: "sp-empty", tab: "tb3", tab_name: "Coordinator", task: "X-1", parent: "t-dead", address: "t-worker" },
+    ];
+    expect(fallbackTarget(agents, null, rangerCard)).toBe("t-ranger");
+    expect(fallbackAgent(agents, null, rangerCard)?.space_name).toBe("Ranger");
+    expect(fallbackTarget(agents, null, { id: "c-g", space: "sp-gen", tab: "" })).toBe("t-gen");
+    expect(fallbackTarget(agents, null, { id: "c-e", space: "sp-empty", tab: "tb3" })).toBeNull();
+    expect(reroutedReplyLine(rangerCard, "Ship it")).toBe("Re: RG-12 - Ship it (sent to you because the RG-12 agent has ended)");
+    expect(reroutedLabel("Ranger")).toBe("Sent to the Ranger coordinator");
   });
 });
 
