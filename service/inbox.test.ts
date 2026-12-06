@@ -423,4 +423,62 @@ describe('service/inbox', () => {
     // 3. Space with only a task worker (even inside "Moss Coordinator" tab) keeps INBOX_GONE error and never picks another space
     await expect(inbox.reply('c-workers-only', 'Hello')).rejects.toThrow(INBOX_GONE)
   })
+
+  test('preserves sent_to across readLocal when herdr-inbox lacks --sent-to, and resolves EXTRA_FOLDERS and unnamed spaces', async () => {
+    const dir = makeDir()
+    writeCard(dir, {
+      id: 'c-old-cli',
+      kind: 'question',
+      title: 'Old CLI test',
+      body: 'Check sent_to survival',
+      terminal: 't-dead',
+      task: 'RG-700',
+      options: [],
+      created: 1000,
+      state: 'open',
+      reply: '',
+      answered_at: 0,
+      space: '',
+      tab: '',
+    })
+
+    const cliCalls: string[][] = []
+    const inbox = new Inbox({
+      dir,
+      cli: HERDR_INBOX,
+      send: async (addr) =>
+        addr === 't-ranger' ? { code: 0, stdout: '{}', stderr: '' } : { code: 1, stdout: '', stderr: 'gone' },
+      runLocal: async (_cli, args, d) => {
+        cliCalls.push(args)
+        if (args.some((a) => a.startsWith('--sent-to='))) {
+          return { code: 2, stdout: '', stderr: 'herdr-inbox done: error: unrecognized arguments: --sent-to=...' }
+        }
+        // Simulate older herdr-inbox writing state=done + reply without sent_to
+        const p = join(d, 'c-old-cli.json')
+        const raw = JSON.parse(readFileSync(p, 'utf8'))
+        raw.state = 'done'
+        raw.reply = 'Ship it'
+        raw.answered_at = Date.now()
+        writeFileSync(p, JSON.stringify(raw))
+        return { code: 0, stdout: '', stderr: '' }
+      },
+    })
+    // Ranger space whose folder differs from EXTRA_FOLDERS (/mnt/unity-nvme/projects/ranger-game)
+    inbox.spaces = () => [
+      { id: 'sp-ranger', name: 'Ranger', folder: '/mnt/unity-nvme/projects/ranger-terrain-grass', assistant: 't-ranger', tabs: [] },
+    ]
+    inbox.tasks = () => [
+      { ref: 'RG-700', space: null, folder: '/mnt/unity-nvme/projects/ranger-game', machine: null },
+    ]
+    inbox.readLocal()
+
+    const res = await inbox.reply('c-old-cli', 'Ship it')
+    expect(res.sentTo).toBe('t-ranger')
+    expect(res.sentToLabel).toBe('Sent to the Ranger coordinator')
+    // Retried without --sent-to, patched local JSON, and survived readLocal()
+    expect(cliCalls).toHaveLength(2)
+    expect(inbox.data().cards[0].sent_to).toBe('Sent to the Ranger coordinator')
+    const saved = JSON.parse(readFileSync(join(dir, 'c-old-cli.json'), 'utf8'))
+    expect(saved.sent_to).toBe('Sent to the Ranger coordinator')
+  })
 })

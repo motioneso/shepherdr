@@ -27,6 +27,7 @@ const KIND = { question: "Question", answer: "Answer" };
 export default class Inbox extends View {
   init(_props, cx) {
     this.lists = new Map();     // machine key -> last good cards
+    this.sentTo = new Map();    // "<machine>:<id>" -> rerouted label, preserved across reloads if CLI lacks --sent-to
     this.down = new Set();      // machine keys that failed their last load
     this.machines = [];         // distinct remote machines of the open spaces
     this.drawn = Date.now();    // last draw, so a copy that is gone can be told from a live one
@@ -168,13 +169,18 @@ export default class Inbox extends View {
 
   close(card, reply, sentTo = "") {
     this.gen++;
+    if (sentTo) this.sentTo.set(`${card.machine ?? ""}:${card.id}`, sentTo);
     const patch = (list) => list.map((c) => (c.id === card.id ? { ...c, state: "done", reply, answered_at: Date.now(), ...(sentTo ? { sent_to: sentTo } : {}) } : c));
     for (const [k, list] of this.lists.entries()) this.lists.set(k, patch(list));
     this.publish();
   }
 
   all() {
-    return mergeCards(this.machines, this.lists);
+    return mergeCards(this.machines, this.lists).map((c) => {
+      if (c.sent_to) return c;
+      const saved = this.sentTo.get(`${c.machine ?? ""}:${c.id}`);
+      return saved ? { ...c, sent_to: saved } : c;
+    });
   }
 
   publish() {

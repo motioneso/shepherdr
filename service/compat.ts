@@ -74,7 +74,7 @@ export const taskId = (r: Row, disambiguate = false) => {
 };
 
 // Default extra folders shown under a space (matching mods/tasks/main.js EXTRA_FOLDERS).
-const EXTRA_FOLDERS: Record<string, string[]> = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
+export const EXTRA_FOLDERS: Record<string, string[]> = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
 
 /** What a space's tasks give its Coordinator's news lines (newsTimeline: their status, ready and done): a chat is only
  *  read again when its conversation moves, so a task accepted or done since shows by this changing (SHEP-29: a

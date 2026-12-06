@@ -90,11 +90,11 @@ export const addressOf = (machine: string | null | undefined, card: Pick<InboxCa
   return machine ? `${machine}/${card.terminal}` : card.terminal
 }
 
-const isTaskWorker = (a: FallbackAgent): boolean =>
-  Boolean(a.task) || a.role === 'worker' || Boolean(a.parent)
-
 const isCoordinatorMarker = (a: FallbackAgent): boolean =>
   a.role === 'coordinator' || a.template === 'coordinator' || a.template === 'assistant'
+
+const isTaskWorker = (a: FallbackAgent): boolean =>
+  Boolean(a.task) || a.role === 'worker' || a.role === 'reviewer' || (!isCoordinatorMarker(a) && Boolean(a.parent))
 
 const isCoordinatorTabName = (name: string | null | undefined): boolean =>
   /\b(coordinator|assistant)\b/i.test(String(name ?? ''))

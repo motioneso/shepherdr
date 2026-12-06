@@ -100,14 +100,24 @@ describe('shared/inbox pure card helpers', () => {
     ]
     expect(fallbackTarget(byTemplate, null, card({ space: 'sp-gen', tab: 'tb-a' }))).toBe('t-coord-tpl')
 
-    // Task workers are NEVER chosen as coordinator, even in a Coordinator tab or the card's own tab
+    // Task workers and reviewers are NEVER chosen as coordinator, even in a Coordinator tab or the card's own tab
     const onlyWorkers: FallbackAgent[] = [
       { address: 't-w1', space: 'sp-moss', tab: 'tb-c', tab_name: 'Moss Coordinator', task: 'jarvis#480', parent: 't-dead' },
       { address: 't-w2', space: 'sp-moss', tab: 'tb1', tab_name: 'Coordinator', role: 'worker' },
       { address: 't-w3', space: 'sp-moss', tab: 'tb1', tab_name: 'Work', parent: 't-dead' },
+      { address: 't-w4', space: 'sp-moss', tab: 'tb1', tab_name: 'Coordinator', role: 'reviewer' },
       { address: 't-other-coord', space: 'sp-other', tab: 'tb0', tab_name: 'Ranger Coordinator', role: 'coordinator' },
     ]
     expect(fallbackTarget(onlyWorkers, null, card({ space: 'sp-moss', tab: 'tb1' }))).toBeNull()
+
+    // A coordinator with a parent terminal (no task label) is still recognized as coordinator
+    expect(
+      fallbackTarget(
+        [{ address: 't-coord-parent', space: 'sp-gen', tab: 'tb-c', tab_name: 'Claude Code', role: 'coordinator', parent: 't-root' }],
+        null,
+        card({ space: 'sp-gen', tab: 'tb-gone' }),
+      ),
+    ).toBe('t-coord-parent')
 
     // Fallback to long-lived non-worker agent in the same space when no marker or Coordinator tab exists
     const noMarker: FallbackAgent[] = [

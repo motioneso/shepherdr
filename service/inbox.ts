@@ -1,12 +1,15 @@
 // Inbox cards for the web app (herdr-inbox): reads cards from ~/.herdr/inbox/cards on this machine
 // and connected remote machines, keeps them fresh with fs.watch + polling, and sends replies back
 // into the asking terminal (or its space's Coordinator/tab agent fallback) before marking the card done.
-import { existsSync, readdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { HOME } from "./paths.ts";
 import type { Hub } from "./hub.ts";
 import { exec } from "./model.ts";
+import { EXTRA_FOLDERS } from "./compat.ts";
 import { kindOf } from "../core/chat-reader.js";
+import * as S from "../core/spaces.js";
+const { spaceName } = S as any;
 import {
   INBOX_GONE,
   addressOf,
@@ -99,6 +102,7 @@ export class Inbox {
   private gen = 0;
   private remoteReading: Promise<void> | null = null;
   private inFlight = new Set<string>();
+  private sentToCache = new Map<string, string>();
   private sendFn?: InboxOpts["send"];
   private execRemoteFn?: InboxOpts["execRemote"];
   private runLocalFn: NonNullable<InboxOpts["runLocal"]>;
@@ -179,8 +183,14 @@ export class Inbox {
     }
   }
 
+  private applySentTo(card: InboxCard): InboxCard {
+    if (card.sent_to) return card;
+    const cached = this.sentToCache.get(`${card.machine ?? ""}:${card.id}`);
+    return cached ? { ...card, sent_to: cached } : card;
+  }
+
   private allCards(): InboxCard[] {
-    return [...this.here, ...[...this.there.values()].flat()];
+    return [...this.here, ...[...this.there.values()].flat()].map((c) => this.applySentTo(c));
   }
 
   private publish() {
@@ -283,6 +293,12 @@ export class Inbox {
     return this.hub.send(addr, text);
   }
 
+  private displaySpaceName(s: any): string {
+    if (!s) return "";
+    const named = Boolean(s.name && s.name !== "~");
+    return String(spaceName(s, { home: s.machine ? null : HOME, repo: s.git?.name ?? null, named }) ?? "").trim();
+  }
+
   /** Live agent terminals only (never plain interactive shells), matching desktop `agents()`. */
   private fallbackAgents(): FallbackAgent[] {
     const out: FallbackAgent[] = [];
@@ -290,8 +306,8 @@ export class Inbox {
     const eligible = (addr: string) => (!this.hub ? true : isAgentTerminal(this.hub.terminals.get(addr)));
     const spaceNames = new Map<string, string>();
     for (const s of this.spaces()) {
-      const spaceName = typeof s.name === "string" ? s.name : "";
-      if (s.id && spaceName) spaceNames.set(s.id, spaceName);
+      const name = this.displaySpaceName(s);
+      if (s.id && name) spaceNames.set(s.id, name);
       if (s.assistant && eligible(s.assistant)) {
         const k = this.hub?.terminals.get(s.assistant);
         const labels = k?.labels ?? {};
@@ -305,7 +321,7 @@ export class Inbox {
           template: (k as any)?.template ?? null,
           task: labels["herdr.task"] ?? null,
           parent: (k as any)?.parent ?? null,
-          space_name: spaceName,
+          space_name: name,
         });
       }
       for (const t of s.tabs ?? []) {
@@ -323,7 +339,7 @@ export class Inbox {
             template: (k as any)?.template ?? null,
             task: labels["herdr.task"] ?? null,
             parent: (k as any)?.parent ?? null,
-            space_name: spaceName,
+            space_name: name,
           });
         }
       }
@@ -371,7 +387,11 @@ export class Inbox {
       const hit = this.tasks().find((t) => t.ref === card.task && (t.machine ?? null) === m);
       if (hit?.space) return String(hit.space).split("/").pop() ?? "";
       if (hit?.folder) {
-        const sp = this.spaces().find((s) => (s.machine ?? null) === m && s.folder === hit.folder);
+        const sp = this.spaces().find(
+          (s) =>
+            (s.machine ?? null) === m &&
+            (s.folder === hit.folder || (Array.isArray(EXTRA_FOLDERS[s.name]) && EXTRA_FOLDERS[s.name].includes(hit.folder!))),
+        );
         if (sp?.id) return String(sp.id).split("/").pop() ?? "";
       }
     }
@@ -385,7 +405,7 @@ export class Inbox {
       const sm = s.machine ?? (String(s.id ?? "").includes("/") ? String(s.id).split("/")[0] : null);
       return sm === m && String(s.id ?? "").split("/").pop() === bareSpace;
     });
-    return typeof hit?.name === "string" ? hit.name : "";
+    return this.displaySpaceName(hit);
   }
 
   private findCard(id: string, machine: string | null | undefined): InboxCard | null {
@@ -426,18 +446,35 @@ export class Inbox {
     return updated;
   }
 
+  private patchLocalSentTo(cardId: string, sentTo: string) {
+    const final = join(this.dir, `${cardId}.json`);
+    try {
+      const raw = JSON.parse(readFileSync(final, "utf8"));
+      raw.sent_to = sentTo;
+      const tmp = `${final}.tmp.${process.pid}`;
+      writeFileSync(tmp, JSON.stringify(raw));
+      renameSync(tmp, final);
+    } catch {}
+  }
+
   private async runDone(card: InboxCard, reply: string, sentTo = "") {
     const run = (args: string[]) =>
       card.machine
         ? this.execOn(card.machine, ["sh", "-c", REMOTE_DONE, "x", ...args], 30)
         : this.runLocalFn(this.cli, args, this.dir);
     let r = await run(doneArgs(card, reply, sentTo));
-    // Older herdr-inbox on a remote machine may not know --sent-to yet: retry without it.
+    // Older herdr-inbox may not know --sent-to yet: retry without it and persist sent_to locally if applicable.
+    let droppedSentTo = false;
     if (r.code !== 0 && sentTo && /--sent-to|unrecognized arguments/i.test(`${r.stderr}\n${r.stdout}`)) {
       r = await run(doneArgs(card, reply));
+      droppedSentTo = true;
     }
     if (r.code !== 0) {
       throw new Error((r.stderr || r.stdout).trim().split("\n").pop() || `exit ${r.code}`);
+    }
+    if (sentTo) {
+      this.sentToCache.set(`${card.machine ?? ""}:${card.id}`, sentTo);
+      if (droppedSentTo && !card.machine) this.patchLocalSentTo(card.id, sentTo);
     }
   }
 

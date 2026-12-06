@@ -42,8 +42,8 @@ export const addressOf = (machine, card) => {
   return machine ? `${machine}/${card.terminal}` : card.terminal;
 };
 
-const isTaskWorker = (a) => Boolean(a.task) || a.role === "worker" || Boolean(a.parent);
 const isCoordinatorMarker = (a) => a.role === "coordinator" || a.template === "coordinator" || a.template === "assistant";
+const isTaskWorker = (a) => Boolean(a.task) || a.role === "worker" || a.role === "reviewer" || (!isCoordinatorMarker(a) && Boolean(a.parent));
 const isCoordinatorTabName = (name) => /\b(coordinator|assistant)\b/i.test(String(name ?? ""));
 
 // Where a reply goes when the posting agent has ended: the space's coordinator (by reliable role/template
