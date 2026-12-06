@@ -5,12 +5,13 @@
 // - its Host is the listener's own address and port (a DNS-rebinding page sends its own name),
 // - a write or socket carries the page's own origin, and a write the x-shepherdr header no plain form or link can send.
 // Browsers send no Sec-Fetch-* headers to plain http, so Host and Origin are what stop another site here.
+// When one is sent, cross-site is refused as on the tailnet, except a top-level page load of the app (auth.ts pageLoad).
 //
 // Settings: on unless SHEPHERDR_LAN=off or ~/.herdr/shepherdr.json has "lan": { "on": false }.
 // The address and port: SHEPHERDR_LAN_ADDR / SHEPHERDR_LAN_PORT, else "lan": { "address", "port" }, else the defaults.
 import { readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
-import type { Pass } from "./auth.ts";
+import { pageLoad, type Pass } from "./auth.ts";
 
 export type Lan = { address: string; port: number };
 export const LAN_DEFAULT: Lan = { address: "192.168.50.36", port: 5198 };
@@ -34,7 +35,7 @@ export function onSubnet(peer: string | null | undefined, address: string): bool
 export function lanGate(req: Request, l: Lan, peer: string | null | undefined, socket = false): Pass {
   const h = req.headers;
   if (req.method === "OPTIONS") return { ok: false, status: 403, why: "no cross-site requests" };
-  if (h.get("sec-fetch-site") === "cross-site") return { ok: false, status: 403, why: "cross-site" };
+  if (h.get("sec-fetch-site") === "cross-site" && !pageLoad(req, socket)) return { ok: false, status: 403, why: "cross-site" };
   if (!onSubnet(peer, l.address)) return { ok: false, status: 403, why: "only the home network" };
   const own = `${l.address}:${l.port}`;
   if ((h.get("host") ?? "").toLowerCase() !== own) return { ok: false, status: 421, why: "wrong host" };

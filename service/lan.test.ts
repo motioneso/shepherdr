@@ -51,6 +51,23 @@ describe("the home network listener", () => {
     expect(lanGate(req({ headers: { "sec-fetch-site": "cross-site" } }), l, "192.168.50.20")).toMatchObject({ ok: false });
     expect(lanGate(req({ method: "OPTIONS" }), l, "192.168.50.20")).toMatchObject({ ok: false });
   });
+  test("a page load opened from another site gets in; the API, frames, writes and sockets don't", () => {
+    const NAV = { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+    const page = (path: string, init: { method?: string; headers?: Record<string, string> } = {}) =>
+      new Request(`http://192.168.50.36:5198${path}`, { method: init.method ?? "GET", headers: { host: "192.168.50.36:5198", ...NAV, ...init.headers } });
+    expect(lanGate(page("/"), l, "192.168.50.20")).toMatchObject({ ok: true, via: "lan" });
+    expect(lanGate(page("/", { method: "HEAD" }), l, "192.168.50.20")).toMatchObject({ ok: true });
+    // the other checks still apply
+    expect(lanGate(page("/"), l, "100.64.98.99")).toMatchObject({ ok: false, status: 403 });
+    expect(lanGate(page("/", { headers: { host: "evil.example" } }), l, "192.168.50.20")).toMatchObject({ ok: false, status: 421 });
+    const refused = { ok: false, status: 403, why: "cross-site" };
+    expect(lanGate(page("/api/state"), l, "192.168.50.20")).toMatchObject(refused);
+    expect(lanGate(page("/", { headers: { "sec-fetch-dest": "iframe" } }), l, "192.168.50.20")).toMatchObject(refused);
+    expect(lanGate(page("/api/state", { headers: { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" } }), l, "192.168.50.20")).toMatchObject(refused);
+    expect(lanGate(page("/", { method: "POST", headers: { origin: ORIGIN, "x-shepherdr": "1" } }), l, "192.168.50.20")).toMatchObject(refused);
+    expect(lanGate(page("/api/ws", { headers: { "sec-fetch-mode": "websocket", "sec-fetch-dest": "websocket", origin: ORIGIN } }), l, "192.168.50.20", true)).toMatchObject(refused);
+    expect(lanGate(page("/"), l, "192.168.50.20", true)).toMatchObject(refused);
+  });
 });
 
 describe("the tailnet and local ways in are as before", () => {

@@ -13,7 +13,7 @@ import { join, normalize } from "node:path";
 import { randomBytes } from "node:crypto";
 import { DATA, SOCK, TOKEN, PORT, HOME, ensureData } from "./paths.ts";
 import { holdLock } from "./lock.ts";
-import { gate, type Gate } from "./auth.ts";
+import { gate, pathOf, refusal, type Gate } from "./auth.ts";
 import { trustedPeer } from "./peer.ts";
 import { lanGate, lanSetting, hasAddress, type Lan } from "./lan.ts";
 import { whoami, share, served, unshare, restoreShare, type Me } from "./tailscale.ts";
@@ -336,7 +336,6 @@ function chatView(addr: string): ChatView {
 
 type Srv = { upgrade: (req: Request, o: { data: any }) => boolean };
 const SOCKETS = new Set(["/api/ws", "/api/terminal", "/api/browser", "/api/voice"]);
-const pathOf = (url: URL) => (url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname);
 
 const server = Bun.serve<{ who: string }>({
   hostname: "127.0.0.1",
@@ -358,7 +357,7 @@ const server = Bun.serve<{ who: string }>({
     const socket = SOCKETS.has(path);
     const viaTailnet = req.headers.has("tailscale-user-login");
     const pass = gate(req, g, socket, viaTailnet && trustedPeer(srv.requestIP(req)?.port, PORT));
-    if (!pass.ok) return new Response(pass.why, { status: pass.status });
+    if (!pass.ok) return refusal(req, pass);
     return handle(req, srv, url, path, socket, pass);
   },
   websocket: sockets(),
@@ -631,7 +630,7 @@ let lan: Lan | null = null;
 function lanFetch(req: Request, srv: Srv & { requestIP: (r: Request) => { address: string } | null }) {
   const url = new URL(req.url), path = pathOf(url), socket = SOCKETS.has(path);
   const pass = lan ? lanGate(req, lan, srv.requestIP(req)?.address, socket) : { ok: false as const, status: 503, why: "not listening" };
-  if (!pass.ok) return new Response(pass.why, { status: pass.status });
+  if (!pass.ok) return refusal(req, pass);
   if (!webOn()) return new Response("Bellwethr's web app is off (Bellwethr settings › Window › Add-ons).", { status: 404 });
   if (!host.serving()) return new Response("Bellwethr's web app is served from another machine now.", { status: 404 });
   return handle(req, srv, url, path, socket, pass);
