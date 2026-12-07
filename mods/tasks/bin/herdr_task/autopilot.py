@@ -15,7 +15,7 @@ from .agents import agent_running, status_word
 from .launch import caller_labels, coordinator_in
 from .store import locate, read_list, Store, store_files
 from .output import say
-from .news import news_send, typing
+from .news import news_send, typing, wake_coordinator
 from .automations import EVENTS, events_in, HOW, next_run, parse_every, parse_on, trigger_words
 
 
@@ -330,6 +330,11 @@ def deliver(space, a):
     if typing(to, k):
         p["note"] = "Waiting: you're writing to its Coordinator"
         return None
+    # Autopilot is an explicit user-enabled wake schedule: firing it wakes an asleep coordinator
+    # (and delivers any held messages as a digest), while still respecting manual Deafen.
+    labels = k.get("labels") or {}
+    if labels.get("herdr.asleep") == "1" and labels.get("herdr.deafened") != "1":
+        wake_coordinator(to)
     if not news_send(to, message(space, a, p["reasons"]), check=False):
         p["note"] = "Waiting: its Coordinator couldn't take it yet"
         return None

@@ -104,8 +104,15 @@ class WarmContextTests(unittest.TestCase):
         self.assertAlmostEqual(st["last_real_api_ts"], t0 + 2, places=1)
         self.assertEqual(st["context_tokens"], 2 + 120 + 82150 + 10)
 
+    def _write_store(self, name, folder, tasks):
+        path = os.path.join(self.store_dir, f"{name}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"folder": folder, "tasks": tasks}, f)
+        return path
+
     def test_coordinator_ping_lifecycle_and_stop_after_max_idle(self):
         log = os.path.join(self.tmp.name, "coord.jsonl")
+        self._write_store("sp1", "/tmp/sp1", [{"id": 1, "state": "running", "space": "sp1"}])
         # 2026-11-30 12:00 local (outside 00:00-07:00 quiet hours)
         base_dt = datetime.datetime(2026, 11, 30, 12, 0, 0)
         t0 = base_dt.timestamp()
@@ -617,6 +624,107 @@ class WarmContextTests(unittest.TestCase):
             ok, _, new_sid, _ = wc._clear_and_arm_handoff("t7w", warm_path, k_same, expected_old_sid="sid-old2")
             self.assertFalse(ok)
             self.assertIsNone(new_sid)
+
+    def test_ping_only_when_space_has_task_in_progress(self):
+        log = os.path.join(self.tmp.name, "coord_gate.jsonl")
+        t0 = datetime.datetime(2026, 11, 30, 12, 0, 0).timestamp()
+        make_jsonl(log, [user_line(t0, "Hi"), assistant_line("m1", t0 + 5, cc=1000, cr=60000, out=50)])
+        term = {
+            "address": "t9g", "state": "live", "turn": 5,
+            "status": {"app": "claude-code", "state": "done"},
+            "foreground": {"name": "claude", "pid": 4242},
+            "labels": {"herdr.role": "coordinator", "herdr.space": "sp_idle"},
+        }
+        # Only inactive task states: todo, queued, done, on_hold, restart_paused, ready (not merging)
+        self._write_store("sp_idle", "/tmp/sp_idle", [
+            {"id": 1, "state": "todo", "space": "sp_idle"},
+            {"id": 2, "state": "queued", "space": "sp_idle"},
+            {"id": 3, "state": "done", "space": "sp_idle"},
+            {"id": 4, "state": "running", "on_hold": True, "space": "sp_idle"},
+            {"id": 5, "state": "running", "restart_paused": True, "space": "sp_idle"},
+            {"id": 6, "state": "ready", "space": "sp_idle"},
+            {"id": 7, "state": "running", "space": "other_space"},
+        ])
+        sent = []
+        with mock.patch.object(wc, "hc_json", side_effect=lambda *a: {"terminals": [term]} if a[0] == "ls" else term), \
+             mock.patch.object(wc, "detail", return_value=term), \
+             mock.patch.object(wc, "session_of", return_value=("sid-g", log)), \
+             mock.patch.object(wc, "typing", return_value=False), \
+             mock.patch.object(wc, "held_ask", return_value=None), \
+             mock.patch.object(wc, "news_send", side_effect=lambda a, m, **kw: sent.append((a, m)) or True), \
+             mock.patch("herdr_task.restart.active_run", return_value=False):
+            wc.warm_context_pass({}, now_ms=int((t0 + 56 * 60) * 1000))
+            self.assertEqual(sent, [])
+
+            # Now add a merging task (ready + merge_requested) -> ping fires!
+            self._write_store("sp_idle", "/tmp/sp_idle", [
+                {"id": 6, "state": "ready", "merge_requested": True, "space": "sp_idle"},
+            ])
+            rep = {}
+            wc.warm_context_pass(rep, now_ms=int((t0 + 57 * 60) * 1000))
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0][0], "t9g")
+
+    def test_sleep_coordinators_cold_idle_sleeps_and_wakes(self):
+        log = os.path.join(self.tmp.name, "coord_sleep.jsonl")
+        t0 = datetime.datetime(2026, 11, 30, 12, 0, 0).timestamp()
+        make_jsonl(log, [user_line(t0, "Hi"), assistant_line("m1", t0 + 5, cc=1000, cr=60000, out=50)])
+        term = {
+            "address": "t9s", "state": "live", "turn": 5,
+            "status": {"app": "claude-code", "state": "done"},
+            "foreground": {"name": "claude", "pid": 4242},
+            "labels": {"herdr.role": "coordinator", "herdr.space": "sp_sleep", "herdr.deafen.guard": "1", "herdr.asleep": "0"},
+        }
+        actions = []
+        status_resp = {"deafened": False, "asleep": False, "held": 0}
+        def fake_ctl(addr, action, text=None, timeout=15):
+            actions.append((addr, action))
+            if action == "status":
+                return dict(status_resp)
+            if action == "sleep":
+                term["labels"]["herdr.asleep"] = "1"
+                return {"deafened": False, "asleep": True, "held": 0}
+            if action == "wake":
+                term["labels"]["herdr.asleep"] = "0"
+                return {"deafened": False, "asleep": False, "held": 0}
+            return {}
+
+        with mock.patch.object(wc, "hc_json", side_effect=lambda *a: {"terminals": [term]} if a[0] == "ls" else term), \
+             mock.patch.object(wc, "detail", return_value=term), \
+             mock.patch.object(wc, "session_of", return_value=("sid-s", log)), \
+             mock.patch.object(wc, "deafen_ctl", side_effect=fake_ctl), \
+             mock.patch("herdr_task.restart.active_run", return_value=False):
+            # 1) Warm + idle (30m < 60m TTL): stays awake
+            rep = {}
+            wc.sleep_coordinators(wc.warm_settings(), {}, rep, now_ms=int((t0 + 30 * 60) * 1000))
+            self.assertEqual(actions, [])
+
+            # 2) Cold (65m >= 60m TTL) + busy (running task): stays awake
+            self._write_store("sp_sleep", "/tmp/sp_sleep", [{"id": 1, "state": "running", "space": "sp_sleep"}])
+            wc.sleep_coordinators(wc.warm_settings(), {}, {}, now_ms=int((t0 + 65 * 60) * 1000))
+            self.assertEqual(actions, [])
+
+            # 3) Cold + idle (task done): goes to sleep!
+            self._write_store("sp_sleep", "/tmp/sp_sleep", [{"id": 1, "state": "done", "space": "sp_sleep"}])
+            rep = {}
+            wc.sleep_coordinators(wc.warm_settings(), {}, rep, now_ms=int((t0 + 65 * 60) * 1000))
+            self.assertIn(("t9s", "sleep"), actions)
+            self.assertEqual(len(rep["coordinators_slept"]), 1)
+
+            # 4) Task starts while asleep -> wakes!
+            actions.clear()
+            self._write_store("sp_sleep", "/tmp/sp_sleep", [{"id": 2, "state": "running", "space": "sp_sleep"}])
+            rep = {}
+            wc.sleep_coordinators(wc.warm_settings(), {}, rep, now_ms=int((t0 + 66 * 60) * 1000))
+            self.assertEqual(actions, [("t9s", "wake")])
+            self.assertEqual(rep["coordinators_woken"][0]["why"], "busy")
+
+            # 5) Freshly woken (within WAKE_GRACE_SEC): does NOT immediately re-sleep before new API call logs
+            actions.clear()
+            self._write_store("sp_sleep", "/tmp/sp_sleep", [{"id": 2, "state": "done", "space": "sp_sleep"}])
+            status_resp["woke_at"] = t0 + 66 * 60
+            wc.sleep_coordinators(wc.warm_settings(), {}, {}, now_ms=int((t0 + 66 * 60 + 20) * 1000))
+            self.assertEqual(actions, [("t9s", "status")])
 
 
 if __name__ == "__main__":

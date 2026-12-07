@@ -15,7 +15,7 @@ from .agents import (
     log_tail, own_line, status_word, turn_began,
 )
 from .launch import closing_line, settings_block, where_line
-from .news import news_read, news_send, READ, typing
+from .news import deafen_ctl, news_read, news_send, READ, typing
 from .output import say
 from .sessions import session_of
 from .settings import bare, DEFAULTS, notes, notes_part, SETTINGS
@@ -35,6 +35,51 @@ LOG_FILE = os.path.join(STORE, ".warm-context.jsonl")
 LOCK_FILE = os.path.join(STORE, ".warm-context.lock")
 PENDING_TIMEOUT_MS = 4 * 60000    # a ping or handoff turn not seen finishing after 4m is closed
 PING_COOLDOWN_MS = 10 * 60000     # never ping the same terminal twice within 10m (normal mode)
+WAKE_GRACE_SEC = 60.0             # don't re-sleep a freshly woken coordinator before its first API call logs
+
+# Task states that count as "in progress" for keep-warm and sleep decisions:
+# - running (board: Working, Blocked, Needs you, In review)
+# - ready with merge_requested (board: Merging)
+# Excluded: todo, queued, on_hold (Hold), restart_paused, ready (waiting on human accept), done.
+def task_in_progress(t):
+    if not isinstance(t, dict):
+        return False
+    if t.get("on_hold") or t.get("restart_paused"):
+        return False
+    st = t.get("state")
+    if st == "running":
+        return True
+    if st == "ready" and t.get("merge_requested"):
+        return True
+    return False
+
+
+def busy_spaces_and_folders():
+    """Return (spaces, folders) that currently have at least one task in progress."""
+    spaces, folders = set(), set()
+    for path in store_files():
+        d = read_list(path)
+        if not d:
+            continue
+        raw_folder = d.get("folder") or ""
+        folder = os.path.realpath(raw_folder) if raw_folder and os.path.isdir(raw_folder) else raw_folder
+        for t in d.get("tasks") or []:
+            if task_in_progress(t):
+                if t.get("space"):
+                    spaces.add(bare(t["space"]))
+                if folder:
+                    folders.add(folder)
+    return spaces, folders
+
+
+def space_is_busy(space, cwd, busy_spaces, busy_folders):
+    if space and bare(space) in busy_spaces:
+        return True
+    if cwd:
+        norm = os.path.realpath(cwd) if os.path.isdir(cwd) else cwd
+        if norm in busy_folders:
+            return True
+    return False
 
 PING_MSG = (
     "<herdr-keepwarm>Cache keep-warm ping. Do not run tools or take action. "
@@ -697,6 +742,7 @@ def ping_coordinators(cfg, state, report, now_ms=None, only_addrs=None,
     resp = hc_json("ls", "--label", "herdr.role=coordinator")
     if resp is None:
         return
+    busy_spaces, busy_folders = busy_spaces_and_folders()
     coords = resp.get("terminals", [])
     live_addrs = set()
     for raw in coords:
@@ -710,6 +756,12 @@ def ping_coordinators(cfg, state, report, now_ms=None, only_addrs=None,
             continue
         k = detail(raw)
         if not agent_running(k) or status_word(k) in ("working", "blocked"):
+            continue
+        labels = k.get("labels") or {}
+        if labels.get("herdr.deafened") == "1" or labels.get("herdr.asleep") == "1":
+            continue
+        space = labels.get("herdr.coordinator.space") or labels.get("herdr.space")
+        if not space_is_busy(space, k.get("cwd"), busy_spaces, busy_folders):
             continue
         pid = (k.get("foreground") or {}).get("pid")
         sid, log = session_of(pid) if pid else (None, None)
@@ -952,11 +1004,76 @@ def handoff_tasks(cfg, state, report, now_ms=None, only_addrs=None, only_folder=
             })
 
 
+def sleep_coordinators(cfg, state, report, now_ms=None, only_addrs=None, force_ttl_min=None):
+    """Mark guarded Claude Coordinators as asleep when their prompt cache has expired AND their
+    space has no tasks in progress; wake them when a task starts or their cache becomes warm."""
+    from .restart import active_run
+    if active_run():
+        return
+    now_ms = now() if now_ms is None else now_ms
+    now_s = now_ms / 1000.0
+    ttl_min = cfg["cache_ttl_min"] if force_ttl_min is None else force_ttl_min
+
+    resp = hc_json("ls", "--label", "herdr.role=coordinator")
+    if resp is None:
+        return
+    busy_spaces, busy_folders = busy_spaces_and_folders()
+    for raw in resp.get("terminals", []):
+        addr = raw.get("address")
+        if not addr or raw.get("state") != "live" or "/" in addr:
+            continue
+        if only_addrs is not None and addr not in only_addrs:
+            continue
+        k = detail(raw)
+        if not agent_running(k):
+            continue
+        labels = k.get("labels") or {}
+        if labels.get("herdr.deafen.guard") != "1":
+            continue
+        space = labels.get("herdr.coordinator.space") or labels.get("herdr.space")
+        asleep = labels.get("herdr.asleep") == "1"
+        busy = space_is_busy(space, k.get("cwd"), busy_spaces, busy_folders)
+        if busy or status_word(k) in ("working", "blocked"):
+            if asleep:
+                res = deafen_ctl(addr, "wake", timeout=75)
+                if res is not None and not res.get("asleep"):
+                    report.setdefault("coordinators_woken", []).append({"address": addr, "space": space, "why": "busy" if busy else "active"})
+            continue
+
+        pid = (k.get("foreground") or {}).get("pid")
+        sid, log = session_of(pid) if pid else (None, None)
+        if not sid or not log or not is_claude_terminal(k, log):
+            continue
+        stats = transcript_stats(log)
+        if not stats or not stats.get("last_api_ts"):
+            continue
+        ttl_sec = 300.0 if stats["ttl"] == "5m" else float(ttl_min) * 60.0
+        idle_sec = now_s - stats["last_api_ts"]
+        expired = idle_sec >= ttl_sec
+
+        if expired:
+            if not asleep:
+                st = deafen_ctl(addr, "status") or {}
+                woke_at = float(st.get("woke_at") or 0)
+                if woke_at and (now_s - woke_at) < WAKE_GRACE_SEC:
+                    continue
+                res = deafen_ctl(addr, "sleep")
+                if res is not None and res.get("asleep"):
+                    report.setdefault("coordinators_slept", []).append({
+                        "address": addr, "space": space, "idle_min": round(idle_sec / 60.0, 1),
+                    })
+        else:
+            if asleep:
+                res = deafen_ctl(addr, "wake", timeout=75)
+                if res is not None and not res.get("asleep"):
+                    report.setdefault("coordinators_woken", []).append({"address": addr, "space": space, "why": "warm"})
+
+
 def warm_context_pass(report, now_ms=None, only_addrs=None, only_folder=None,
                       force_idle_min=None, force_min_tokens=None, force_ttl_min=None,
                       ignore_quiet=False, allow_5m=False):
     """One scheduler pass (serialized by .warm-context.lock): finalize completed pings/handoffs,
-    then trigger new ones if enabled."""
+    sleep/wake idle coordinators, then trigger new pings/handoffs if enabled."""
     os.makedirs(STORE, exist_ok=True)
     lock = open(LOCK_FILE, "a")
     try:
@@ -968,6 +1085,9 @@ def warm_context_pass(report, now_ms=None, only_addrs=None, only_folder=None,
         cfg = warm_settings()
         state = _load_state()
         finalize_pending(state, report, now_ms=now_ms)
+        sleep_coordinators(
+            cfg, state, report, now_ms=now_ms, only_addrs=only_addrs, force_ttl_min=force_ttl_min,
+        )
         if cfg.get("enabled", True):
             ping_coordinators(
                 cfg, state, report, now_ms=now_ms, only_addrs=only_addrs,

@@ -318,31 +318,59 @@ def news_read(quiet):
             break
 
 
+def deafen_ctl(address, action, text=None, timeout=15):
+    """Run herdr-deafen <action> for a local or remote coordinator; returns parsed JSON or None."""
+    helper = Path(__file__).resolve().parents[3] / "chat" / "deafen.py"
+    if not helper.is_file():
+        return None
+    if "/" in address:
+        machine, target = address.rsplit("/", 1)
+        cmd = ["hc", "exec", "--on", machine, "--", "sh", "-c",
+               'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", action, target]
+        if text is not None:
+            cmd.append(text)
+    else:
+        cmd = ["python3", str(helper), action, address]
+        if text is not None:
+            cmd.append(text)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def wake_coordinator(address):
+    """Wake an asleep coordinator (delivering its held digest). Returns True if woken, False otherwise."""
+    if not address:
+        return False
+    labels = (hc_json("get", address) or {}).get("labels") or {}
+    if labels.get("herdr.asleep") != "1":
+        return False
+    res = deafen_ctl(address, "wake", timeout=75)
+    return bool(res is not None and not res.get("asleep"))
+
+
 def news_send(address, text, check=True):
     """Delivers news as the chat delivers the person's words: typed in; mid-turn, Claude Code queues it and
     hands it over with the next tool result. Never Ctrl+Enter ("send now"): it cancels a tool call that is
     issued but not yet running. Not as a message from this terminal: no <hc from>.
     False when it can't take it now (a dialog of its own is open, or the person is writing to it:
     typing()): tried again next time. check=False: typing() was just asked."""
-    helper = Path(__file__).resolve().parents[3] / "chat" / "deafen.py"
-    if (hc_json("get", address) or {}).get("labels", {}).get("herdr.deafened") == "1" and helper.is_file():
+    labels = (hc_json("get", address) or {}).get("labels") or {}
+    if labels.get("herdr.deafened") == "1" or labels.get("herdr.asleep") == "1":
         # Queue before typing checks: a durable hold is a successful news receipt.
         # The terminal input guard also catches raw hc and races with the switch.
-        if "/" in address:
-            machine, target = address.rsplit("/", 1)
-            cmd = ["hc", "exec", "--on", machine, "--", "sh", "-c",
-                   'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", "hold", target, text]
-        else:
-            cmd = ["python3", str(helper), "hold", address, text]
-        held = subprocess.run(cmd, capture_output=True, text=True)
-        if held.returncode != 0:
+        res = deafen_ctl(address, "hold", text, timeout=15)
+        if res is None:
             return False
-        if held.returncode == 0:
-            try:
-                if json.loads(held.stdout).get("deafened"):
-                    return True
-            except ValueError:
-                return False
+        if res.get("deafened") or res.get("asleep"):
+            return True
     if check and typing(address):
         return False
     env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}

@@ -233,7 +233,17 @@ def begin(s, t, argv, space, parent=None):
         t["mode"] = "here"
     folder_for(s, t)
     parent = parent_for(parent, space)
-    return launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent)
+    rec = launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent)
+    if space:
+        try:
+            from .launch import coordinator_in
+            from .news import wake_coordinator
+            coord = coordinator_in(space)
+            if coord:
+                wake_coordinator(coord)
+        except Exception:
+            pass
+    return rec
 
 
 def cmd_start(args):

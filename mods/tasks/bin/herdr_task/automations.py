@@ -552,6 +552,10 @@ def cmd_scheduler(args):
             print(f"{time.strftime('%H:%M:%S')} autopilot woke {f['to']} ({f['why']})", flush=True)
         for f in report.get("warm_pings") or []:
             print(f"{time.strftime('%H:%M:%S')} warm ping -> {f['address']} ({f['idle_min']}m idle, {f['context_tokens']} tok)", flush=True)
+        for f in report.get("coordinators_slept") or []:
+            print(f"{time.strftime('%H:%M:%S')} asleep -> {f['address']} ({f['idle_min']}m idle, no active tasks)", flush=True)
+        for f in report.get("coordinators_woken") or []:
+            print(f"{time.strftime('%H:%M:%S')} woke -> {f['address']} ({f['why']})", flush=True)
         for f in report.get("warm_handoffs") or []:
             print(f"{time.strftime('%H:%M:%S')} warm handoff -> {f['address']} ({f['task']}, {f['context_tokens']} tok)", flush=True)
         if args.once:
