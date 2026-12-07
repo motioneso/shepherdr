@@ -79,7 +79,9 @@ def record(t):
 
 
 def mirror(t, data):
-    args = ["label", t["address"], "herdr.deafened=" + ("1" if data["deafened"] else "0"),
+    args = ["label", t["address"],
+            "herdr.deafened=" + ("1" if data.get("deafened") else "0"),
+            "herdr.asleep=" + ("1" if data.get("asleep") else "0"),
             "herdr.deafen.held=" + str(len(data["queue"]))]
     r = hc(args)
     if r.returncode:
@@ -94,6 +96,21 @@ def automatic(prompt):
         return True
     match = re.match(r'<hc\s+from="([^"]+)"', text)
     return bool(match and match[1] != "person")
+
+
+def is_urgent(prompt):
+    text = prompt.lstrip()
+    text = re.sub(r'^<pasted_content\b[^>]*>\s*', '', text)
+    if re.match(r'<hc\s+broadcast\b[^>]*\burgent="1"', text):
+        return True
+    body = re.sub(r'^<hc\s+from="[^"]*"\s*>\s*', '', text)
+    return bool(re.match(r'<hc\s+urgent\s*/?>', body))
+
+
+def coordinator_label(t):
+    where = (t.get("labels") or {}).get("where") or ""
+    space = where.split(" / ")[0].strip() if " / " in where else where.strip()
+    return f"the {space} coordinator" if space else t["address"]
 
 
 def sender(prompt):
@@ -122,9 +139,14 @@ def send_plain(address, text, timeout=25):
     raise RuntimeError(r.stderr.strip() or "No delivery acknowledgement")
 
 
-def hold(t, text, sync=True):
+def hold_with_reason(t, text, sync=True, force=False):
     with record(t) as data:
-        held = data["deafened"]
+        reason = None
+        if data.get("deafened"):
+            reason = "deafened"
+        elif data.get("asleep") and not force and not is_urgent(text):
+            reason = "asleep"
+        held = reason is not None
         if held:
             data["queue"].append({"at": time.time(), "text": text})
         count = len(data["queue"])
@@ -136,26 +158,43 @@ def hold(t, text, sync=True):
                 mirror(t, state)
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
+    return held, count, reason
+
+
+def hold(t, text, sync=True, force=False):
+    held, count, _ = hold_with_reason(t, text, sync=sync, force=force)
     return held, count
 
 
 def summary(state):
-    return {"deafened": state["deafened"], "held": len(state["queue"])}
+    out = {"deafened": bool(state.get("deafened")), "asleep": bool(state.get("asleep")), "held": len(state["queue"])}
+    if state.get("woke_at"):
+        out["woke_at"] = state["woke_at"]
+    return out
 
 
-def digest(entries):
-    return (DIGEST + f"\n{len(entries)} messages held while deafened, oldest first.\n\n"
+def digest(entries, reason="deafened"):
+    why = "while asleep" if reason == "asleep" else "while deafened"
+    return (DIGEST + f"\n{len(entries)} messages held {why}, oldest first.\n\n"
             + "\n\n".join(f'{i}. {x["text"]}' for i, x in enumerate(entries, 1))
             + "\n</herdr-deafen-digest>")
 
 
-def receipt(t, text, failure=None):
+def receipt(t, text, failure=None, reason="deafened"):
     source = sender(text)
     if not source or source == t['address'] or NOTICE in text:
         return
     try:
-        words = failure or 'is deafened. Your message is held until undeafen; do not wait for a reply.'
-        send_plain(source, f'{NOTICE}coordinator="{t["address"]}"/> {t["address"]} {words}')
+        if failure:
+            words = f'{t["address"]} {failure}'
+        elif reason == "asleep":
+            name = coordinator_label(t)
+            words = (f'held: {name} ({t["address"]}) is asleep. Your message is held until it wakes; '
+                     f'do not wait for a reply. For emergencies, send with <hc urgent/> or '
+                     f'herdr-deafen send --force {t["address"]} "<msg>".')
+        else:
+            words = f'{t["address"]} is deafened. Your message is held until undeafen; do not wait for a reply.'
+        send_plain(source, f'{NOTICE}coordinator="{t["address"]}" reason="{reason}"/> {words}')
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         pass  # the durable hold succeeds even if the sender went away
 
@@ -197,22 +236,48 @@ def main():
         from input_guard import run
         raise SystemExit(run(argv))
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=("on", "off", "status", "hold"))
+    p.add_argument("action", choices=("on", "off", "sleep", "wake", "status", "hold", "send"))
     p.add_argument("target", nargs="?", default=os.environ.get("HC_TERMINAL_ID"))
     p.add_argument("text", nargs="?")
+    p.add_argument("--force", action="store_true", help="bypass asleep state for urgent delivery")
     args = p.parse_args()
     try:
         if not args.target:
             raise RuntimeError("Run inside a coordinator or name its terminal")
         t = coordinator(args.target)
         if args.action == "hold":
-            held, count = hold(t, args.text if args.text is not None else sys.stdin.read())
-            out = {"deafened": held, "held": count}
-        elif args.action in ("on", "off"):
+            text = args.text if args.text is not None else sys.stdin.read()
+            held, count, reason = hold_with_reason(t, text, force=args.force)
+            out = {"deafened": reason == "deafened", "asleep": reason == "asleep",
+                   "held": count, "held_now": held, "reason": reason}
+        elif args.action == "send":
+            text = args.text if args.text is not None else sys.stdin.read()
+            if not args.force:
+                held, count, reason = hold_with_reason(t, text, force=False)
+                if held:
+                    out = {"delivered": False, "held": True, "count": count, "reason": reason,
+                           "message": f"held: {coordinator_label(t)} is {reason}"}
+                    print(json.dumps(out))
+                    return
+            else:
+                # Respect manual deafen even with --force; only bypass asleep.
+                held, count, reason = hold_with_reason(t, text, force=True)
+                if held:
+                    out = {"delivered": False, "held": True, "count": count, "reason": reason,
+                           "message": f"held: {coordinator_label(t)} is {reason}"}
+                    print(json.dumps(out))
+                    return
+                if not is_urgent(text):
+                    text = "<hc urgent/> " + text
+            r = hc(["send", t["address"], text])
+            if r.returncode:
+                raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Delivery failed")
+            out = {"delivered": True, "held": False, "forced": bool(args.force)}
+        elif args.action in ("on", "off", "sleep", "wake"):
             out = control(t, args.action)
         else:
             with record(t) as data:
-                out = {"deafened": data["deafened"], "held": len(data["queue"])}
+                out = summary(data)
         print(json.dumps(out))
     except Exception as e:
         print(str(e), file=sys.stderr)

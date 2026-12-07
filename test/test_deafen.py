@@ -129,3 +129,89 @@ class Deafen(unittest.TestCase):
         result = wrap_resume(resume)
         self.assertTrue(result.startswith(b'\x1b]7577;opaque-auth;'))
         self.assertIn(b'"run","--","claude","--resume","session"', result)
+
+    def test_asleep_holds_automatic_messages_and_wakes_on_direct_typing(self):
+        with d.record(self.t) as state:
+            state['asleep'] = True
+        read, write = os.pipe()
+        guard = Guard(self.t, write)
+        guard.output.bracketed = True
+        guard.asleep = True
+        woke = []
+        guard.trigger_wake = lambda: woke.append(True)
+
+        # Broadcast, hc send, worker news are held while asleep
+        self.assertIsNone(guard.paste(b'<hc broadcast from="person"/>hello all'))
+        self.assertIsNone(guard.paste(b'<hc from="t2">ping from other coord</hc>'))
+        self.assertIsNone(guard.paste(b'<herdr-news task="RG-1" event="ready">ready</herdr-news>'))
+        with d.record(self.t) as state:
+            self.assertEqual(len(state['queue']), 3)
+            self.assertTrue(state['asleep'])
+
+        # Direct typing passes through immediately and triggers wake
+        direct = guard.paste(b'Hey Ranger, wake up')
+        self.assertEqual(direct, START + b'Hey Ranger, wake up' + END)
+        self.assertEqual(woke, [True])
+
+        # Release for wake delivers one digest and clears asleep
+        release = {'token': '<herdr-deafen-release token="wake1"/>', 'action': 'wake', 'event': threading.Event()}
+        guard.release = release
+        self.assertIsNone(guard.paste(release['token'].encode()))
+        body = os.read(read, 8192)
+        self.assertIn(b'3 messages held while asleep, oldest first.', body)
+        self.assertIn(b'hello all', body)
+        self.assertIn(b'ping from other coord', body)
+        self.assertIn(b'ready</herdr-news>', body)
+        with d.record(self.t) as state:
+            self.assertFalse(state.get('asleep'))
+            self.assertEqual(state['queue'], [])
+            self.assertGreater(state.get('woke_at', 0), 0)
+        guard.stop(); os.close(read); os.close(write)
+
+    def test_urgent_escape_bypasses_asleep_but_respects_manual_deafen(self):
+        self.assertTrue(d.is_urgent('<hc from="t2"><hc urgent/> disk full</hc>'))
+        self.assertTrue(d.is_urgent('<hc broadcast from="person" to="all coordinators" urgent="1"/>\nDisk full'))
+        self.assertFalse(d.is_urgent('<hc from="t2">not urgent</hc>'))
+
+        with d.record(self.t) as state:
+            state['asleep'] = True
+        read, write = os.pipe()
+        guard = Guard(self.t, write)
+        guard.output.bracketed = True
+        guard.asleep = True
+        woke = []
+        guard.trigger_wake = lambda: woke.append(True)
+
+        # Urgent send passes through while asleep and triggers wake
+        urgent = b'<hc from="t2"><hc urgent/> disk is 99% full</hc>'
+        self.assertEqual(guard.paste(urgent), START + urgent + END)
+        self.assertEqual(woke, [True])
+
+        # Manual deafen still holds even urgent messages
+        with d.record(self.t) as state:
+            state['deafened'] = True
+        self.assertIsNone(guard.paste(urgent))
+        with d.record(self.t) as state:
+            self.assertEqual(len(state['queue']), 1)
+
+        # Wake while manually deafened clears asleep without releasing manual deafen queue
+        release = {'token': '<herdr-deafen-release token="wake2"/>', 'action': 'wake', 'event': threading.Event()}
+        guard.release = release
+        self.assertIsNone(guard.paste(release['token'].encode()))
+        with d.record(self.t) as state:
+            self.assertTrue(state['deafened'])
+            self.assertFalse(state.get('asleep'))
+            self.assertEqual(len(state['queue']), 1)
+        guard.stop(); os.close(read); os.close(write)
+
+    def test_asleep_receipt_names_coordinator(self):
+        self.receipt.stop()
+        sent = []
+        t = {'address': 't2rg', 'labels': {'where': 'Ranger / Ranger Coordinator'}}
+        with patch.object(d, 'send_plain', side_effect=lambda dst, txt: sent.append((dst, txt))):
+            d.receipt(t, '<hc from="t2zw">hello</hc>', reason='asleep')
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], 't2zw')
+        self.assertIn('held: the Ranger coordinator (t2rg) is asleep', sent[0][1])
+        self.assertIn('<hc urgent/>', sent[0][1])
+        self.receipt.start()

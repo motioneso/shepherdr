@@ -138,10 +138,26 @@ class Guard:
         self.output = Output()
         self.labels = ThreadPoolExecutor(max_workers=1)
         self.receipts = ThreadPoolExecutor(max_workers=2)
+        self.wakes = ThreadPoolExecutor(max_workers=1)
         self.release = None
+        self.asleep = False
+        self.waking = threading.Event()
         self.stopped = threading.Event()
         self.server = None
         self.path = d.socket_path(terminal)
+
+    def trigger_wake(self):
+        if not self.asleep or self.waking.is_set() or self.stopped.is_set():
+            return
+        self.waking.set()
+        def run_wake():
+            try:
+                d.control(self.t, 'wake')
+            except Exception:
+                pass
+            finally:
+                self.waking.clear()
+        self.wakes.submit(run_wake)
 
     def mirror(self):
         # Read fresh when the job runs; never publish an old held count after a toggle.
@@ -161,15 +177,24 @@ class Guard:
         text = body.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
         release = self.release
         if release and text == release['token']:
+            action = release.get('action', 'off')
             try:
                 with d.record(self.t) as state:
-                    if state['queue']:
-                        # Native delivery of the token has respected the person's draft.
-                        # Replace it here, so all holds up to this instant form ONE digest.
-                        write_all(self.master, self.frame(d.digest(state['queue']).encode()) + b'\r')
-                    state['queue'] = []
-                    state['deafened'] = False
-                release['result'] = {'deafened': False, 'held': 0}
+                    if action == 'wake':
+                        if not state.get('deafened') and state['queue']:
+                            write_all(self.master, self.frame(d.digest(state['queue'], reason='asleep').encode()) + b'\r')
+                            state['queue'] = []
+                        state.pop('asleep', None)
+                        state['woke_at'] = time.time()
+                        self.asleep = False
+                    else:
+                        if not state.get('asleep') and state['queue']:
+                            # Native delivery of the token has respected the person's draft.
+                            # Replace it here, so all holds up to this instant form ONE digest.
+                            write_all(self.master, self.frame(d.digest(state['queue'], reason='deafened').encode()) + b'\r')
+                            state['queue'] = []
+                        state['deafened'] = False
+                    release['result'] = d.summary(state)
             except Exception as e:
                 release['result'] = {'error': str(e)}
             finally:
@@ -181,17 +206,35 @@ class Guard:
             # frame, never a held message or a prompt to show the coordinator.
             return None
         if not d.automatic(text):
+            if self.asleep:
+                self.trigger_wake()
             return self.frame(body)
         try:
-            held, _ = d.hold(self.t, text, sync=False)
+            held, _, reason = d.hold_with_reason(self.t, text, sync=False)
         except Exception as e:
             self.receipts.submit(d.receipt, self.t, text, 'could not save your message; retry: ' + str(e))
             return None  # fail closed; never spend a turn on failed automatic intake
         if not held:
+            if self.asleep and d.is_urgent(text):
+                self.trigger_wake()
             return self.frame(body)
         self.mirror()
-        self.receipts.submit(d.receipt, self.t, text)
+        self.receipts.submit(d.receipt, self.t, text, reason=reason)
         return None
+
+    def _run_release(self, action):
+        release = {'token': '<herdr-deafen-release token="' + uuid.uuid4().hex + '"/>',
+                   'action': action, 'event': threading.Event(), 'result': None}
+        self.release = release
+        try:
+            # Includes the no-queue case: same serialization with incoming holds.
+            until = time.monotonic() + 70
+            d.send_plain(self.t['address'], release['token'], timeout=70)
+            if not release['event'].wait(max(0, until - time.monotonic())):
+                raise RuntimeError('The coordinator did not acknowledge ' + ('wake' if action == 'wake' else 'undeafen'))
+            return release['result']
+        finally:
+            self.release = None
 
     def controls(self):
         # One control at a time; the PTY pump keeps running during native delivery.
@@ -214,19 +257,26 @@ class Guard:
                             state['deafened'] = True
                             result = d.summary(state)
                         self.mirror()
+                    elif action == 'sleep':
+                        with d.record(self.t) as state:
+                            state['asleep'] = True
+                            self.asleep = True
+                            result = d.summary(state)
+                        self.mirror()
                     elif action == 'off':
-                        release = {'token': '<herdr-deafen-release token="' + uuid.uuid4().hex + '"/>',
-                                   'event': threading.Event(), 'result': None}
-                        self.release = release
-                        try:
-                            # Includes the no-queue case: same serialization with incoming holds.
-                            until = time.monotonic() + 70
-                            d.send_plain(self.t['address'], release['token'], timeout=70)
-                            if not release['event'].wait(max(0, until - time.monotonic())):
-                                raise RuntimeError('The coordinator did not acknowledge undeafen')
-                            result = release['result']
-                        finally:
-                            self.release = None
+                        result = self._run_release('off')
+                    elif action == 'wake':
+                        with d.record(self.t) as state:
+                            manual_deaf = bool(state.get('deafened'))
+                            if manual_deaf:
+                                state.pop('asleep', None)
+                                state['woke_at'] = time.time()
+                                self.asleep = False
+                                result = d.summary(state)
+                        if manual_deaf:
+                            self.mirror()
+                        else:
+                            result = self._run_release('wake')
                     elif action == 'ping':
                         result = {'active': True}
                     else:
@@ -251,6 +301,8 @@ class Guard:
             else:
                 raise RuntimeError('This coordinator already has an input guard')
         self.server.listen(4)
+        with d.record(self.t) as state:
+            self.asleep = bool(state.get('asleep'))
         threading.Thread(target=self.controls, daemon=True).start()
         self.mirror()
         d.hc(['label', self.t['address'], 'herdr.deafen.guard=1'])
@@ -263,6 +315,7 @@ class Guard:
             except FileNotFoundError: pass
         self.labels.shutdown(wait=False, cancel_futures=True)
         self.receipts.shutdown(wait=False, cancel_futures=True)
+        self.wakes.shutdown(wait=False, cancel_futures=True)
 
 
 def run(argv):
@@ -292,7 +345,11 @@ def run(argv):
         tty.setraw(0)
         guard.start()
         write_all(1, ENABLE)
-        incoming = Pastes(guard.paste, lambda data: write_all(master, data))
+        def on_write(data):
+            write_all(master, data)
+            if guard.asleep and (b'\r' in data or b'\n' in data):
+                guard.trigger_wake()
+        incoming = Pastes(guard.paste, on_write)
         last_input = time.monotonic()
         while True:
             pending_key = incoming.pending and incoming.body is None
