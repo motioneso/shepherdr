@@ -85,6 +85,12 @@ export const reroutedLabel = (spaceName?: string | null): string => {
   return clean ? `Sent to the ${clean} coordinator` : 'Sent to the space coordinator'
 }
 
+export const heldLabel = (spaceName?: string | null, reason: 'asleep' | 'deafened' = 'asleep'): string => {
+  const clean = String(spaceName ?? '').trim()
+  const who = clean ? `the ${clean} coordinator` : 'the space coordinator'
+  return `Held for ${who} (${reason})`
+}
+
 export const addressOf = (machine: string | null | undefined, card: Pick<InboxCard, 'terminal'>): string | null => {
   if (!card.terminal) return null
   return machine ? `${machine}/${card.terminal}` : card.terminal

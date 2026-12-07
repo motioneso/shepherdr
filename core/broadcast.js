@@ -16,14 +16,15 @@ export function broadcastTargets(spaces, terminals, machines = []) {
     if (machines.length && !ready.has(machine)) return { ...row, state: "offline", detail: "Machine not reachable" };
     const c = assistantOf(s, terminals);
     if (!c) return { ...row, state: "none", detail: "No coordinator running" };
-    return { ...row, address: c.address, deafened: c.labels?.["herdr.deafened"] === "1" };
+    return { ...row, address: c.address, deafened: c.labels?.["herdr.deafened"] === "1", asleep: c.labels?.["herdr.asleep"] === "1" };
   });
 }
 
 // The message as each coordinator reads it. `names`: every space that gets it.
-export function broadcastBody(text, names) {
+export function broadcastBody(text, names, opts = {}) {
   const n = names.length;
-  return `<hc broadcast from="person" to="all coordinators"/>\n`
+  const urgent = opts.force ? ' urgent="1"' : "";
+  return `<hc broadcast from="person" to="all coordinators"${urgent}/>\n`
     + `Broadcast from the person, sent to ${n} ${n === 1 ? "coordinator" : "coordinators"} (${names.join(", ")}). `
     + `The others were sent the same message, so do not relay it.\n\n${String(text).trim()}`;
 }
@@ -31,7 +32,11 @@ export function broadcastBody(text, names) {
 // A refused send, in a few words. r: { code, stdout, stderr } from hc send.
 export function sendOutcome(r) {
   if (r?.code === 0) {
-    try { if (JSON.parse(r.stdout).deafened) return { state: "deafened", detail: "Held until undeafen" }; } catch { /* ordinary hc result */ }
+    try {
+      const parsed = JSON.parse(r.stdout);
+      if (parsed.deafened) return { state: "deafened", detail: "Held until undeafen" };
+      if (parsed.asleep) return { state: "asleep", detail: "Held while asleep" };
+    } catch { /* ordinary hc result */ }
     return { state: "delivered", detail: "" };
   }
   const raw = String(r?.stderr || r?.stdout || "").trim();
@@ -44,8 +49,8 @@ export function sendOutcome(r) {
 // Sends to every "ready" row at once. send(address, body) -> { code, stdout, stderr }.
 // onRow(row) is called as each result arrives. Returns every row, in order.
 // Never forces a blocked program and never presses keys.
-export async function sendBroadcast(rows, text, send, onRow = () => {}) {
-  const body = broadcastBody(text, rows.filter((r) => r.state === "ready").map((r) => r.name));
+export async function sendBroadcast(rows, text, send, onRow = () => {}, opts = {}) {
+  const body = broadcastBody(text, rows.filter((r) => r.state === "ready").map((r) => r.name), opts);
   const out = rows.map((r) => ({ ...r }));
   await Promise.all(out.map(async (row) => {
     if (row.state !== "ready") return onRow(row);
@@ -59,6 +64,10 @@ export async function sendBroadcast(rows, text, send, onRow = () => {}) {
 
 export const broadcastSummary = (rows) => {
   const ok = rows.filter((r) => r.state === "delivered").length;
-  const held = rows.filter((r) => r.state === "deafened").length;
-  return `${ok} of ${rows.length} delivered` + (held ? `; ${held} deafened, held` : "");
+  const deaf = rows.filter((r) => r.state === "deafened").length;
+  const asleep = rows.filter((r) => r.state === "asleep").length;
+  const parts = [`${ok} of ${rows.length} delivered`];
+  if (deaf) parts.push(`${deaf} deafened, held`);
+  if (asleep) parts.push(`${asleep} asleep, held`);
+  return parts.join("; ");
 };

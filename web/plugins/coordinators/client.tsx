@@ -138,7 +138,7 @@ function DeafenHeader({ place }: { place: Place }) {
   const other = useUI((u) => !!u.term?.startsWith('t:'))
   const phone = useUI((u) => u.device === 'phone')
   if (other || phone) return null
-  return <DeafenControl key={place.chat} deafened={!!place.deafened} held={place.deafenHeld ?? 0}
+  return <DeafenControl key={place.chat} deafened={!!place.deafened} asleep={!!place.asleep} held={place.deafenHeld ?? 0}
     unavailable={deafenWhy(place)}
     change={(on) => setDeafen(place, on)} />
 }

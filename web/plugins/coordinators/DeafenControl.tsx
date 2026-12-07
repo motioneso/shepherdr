@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { Switch } from '@client/Settings.tsx'
 
 /** The header uses the same switch as Autopilot; the queue stays on the coordinator's machine. */
-export function DeafenControl({ deafened, held = 0, unavailable, change }: {
+export function DeafenControl({ deafened, asleep = false, held = 0, unavailable, change }: {
   deafened: boolean
+  asleep?: boolean
   held?: number
   unavailable?: string
   change: (on: boolean) => Promise<void>
@@ -25,7 +26,9 @@ export function DeafenControl({ deafened, held = 0, unavailable, change }: {
       onClick={() => void flip()} className={`shrink-0 font-medium ${on ? 'text-fg' : 'text-fg2'} ${unavailable ? '' : '@max-[30rem]/place:hidden phone:hidden'}`}>
       Deafen
     </button>
-    {unavailable ? <span className="text-fg3">{unavailable}</span> : held > 0 ? <span className="text-fg3 tabular-nums">{held} held</span> : null}
+    {unavailable ? <span className="text-fg3">{unavailable}</span>
+      : asleep && !on ? <span className="text-fg3 tabular-nums">Asleep{held > 0 ? ` · ${held} held` : ''}</span>
+      : held > 0 ? <span className="text-fg3 tabular-nums">{held} held</span> : null}
     {error ? <span role="alert" className="text-bad">{error}</span> : null}
   </span>
 }

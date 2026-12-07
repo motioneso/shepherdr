@@ -79,6 +79,8 @@ export interface PlaceTab {
 export interface Place {
   /** Automatic messages wait for one digest while this coordinator is deafened. */
   deafened?: boolean
+  /** Automatic messages wait for one digest while this coordinator is cold and idle. */
+  asleep?: boolean
   deafenGuard?: boolean
   deafenHeld?: number
   id: string

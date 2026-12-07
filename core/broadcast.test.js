@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { broadcastTargets, broadcastBody, sendBroadcast, sendOutcome } from "./broadcast.js";
+import { broadcastTargets, broadcastBody, sendBroadcast, sendOutcome, broadcastSummary } from "./broadcast.js";
 
 const co = (address, space, machine) => ({ address, state: "live", labels: { "herdr.role": "coordinator", "herdr.coordinator.space": space } });
 const spaces = [
@@ -53,4 +53,22 @@ test("deafened recipients stay eligible, are marked before sending, and report h
   const out = await sendBroadcast(rows, "later", async () => ({ code: 0, stdout: '{"deafened":true}' }));
   assert.equal(out[0].state, "deafened");
   assert.equal(out[0].detail, "Held until undeafen");
+});
+
+test("asleep recipients are marked, held by default, and forced when urgent", async () => {
+  const terminal = co("t1", "gen"); terminal.labels["herdr.asleep"] = "1";
+  const rows = broadcastTargets([spaces[0]], [terminal]);
+  assert.equal(rows[0].asleep, true);
+  const out = await sendBroadcast(rows, "later", async () => ({ code: 0, stdout: '{"asleep":true}' }));
+  assert.equal(out[0].state, "asleep");
+  assert.equal(out[0].detail, "Held while asleep");
+  assert.match(broadcastSummary(out), /1 asleep, held/);
+
+  const bodies = [];
+  const forced = await sendBroadcast(rows, "disk full", async (_addr, body) => {
+    bodies.push(body);
+    return { code: 0, stdout: "" };
+  }, () => {}, { force: true });
+  assert.equal(forced[0].state, "delivered");
+  assert.match(bodies[0], /urgent="1"/);
 });

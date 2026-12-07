@@ -16,6 +16,7 @@ import {
   doneArgs,
   doneCards,
   fallbackAgent,
+  heldLabel,
   openCards,
   replyLine,
   reroutedLabel,
@@ -30,8 +31,10 @@ const CARD_ID = /^[A-Za-z0-9_][\w.-]{0,119}$/;
 const MACHINE = /^[\w.-]{1,64}$/;
 const SHELL = /^(ba|z|fi|da|k|tc|c)?sh$|^nu$|^pwsh$/;
 const DEFAULT_CLI = [join(HOME, ".local", "bin", "herdr-inbox")].find(existsSync) ?? "herdr-inbox";
+const DEFAULT_DEAFEN_CLI = [join(HOME, ".local", "bin", "herdr-deafen")].find(existsSync) ?? "herdr-deafen";
 const REMOTE_LIST = 'if [ -x "$HOME/.local/bin/herdr-inbox" ]; then exec "$HOME/.local/bin/herdr-inbox" list --state all --json; fi';
 const REMOTE_DONE = 'exec "$HOME/.local/bin/herdr-inbox" "$@"';
+const REMOTE_DEAFEN = 'exec "$HOME/.local/bin/herdr-deafen" "$@"';
 
 function normalizeCard(raw: any, machine: string | null): InboxCard | null {
   if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !CARD_ID.test(raw.id)) return null;
@@ -293,6 +296,25 @@ export class Inbox {
     return this.hub.send(addr, text);
   }
 
+  /** If the target coordinator is asleep or deafened, hold the reply in its queue instead of waking it. */
+  private async holdIfQuiet(addr: string, text: string): Promise<"deafened" | "asleep" | null> {
+    const labels = this.hub?.terminals.get(addr)?.labels;
+    if (!labels || (labels["herdr.deafened"] !== "1" && labels["herdr.asleep"] !== "1")) return null;
+    const parts = addr.split("/");
+    const target = parts.pop()!;
+    const machine = parts.length ? parts.join("/") : null;
+    try {
+      const r = machine
+        ? await this.execOn(machine, ["sh", "-c", REMOTE_DEAFEN, "deafen", "hold", target, text], 15)
+        : await this.runLocalFn(DEFAULT_DEAFEN_CLI, ["hold", target, text], this.dir);
+      if (r.code !== 0) return null;
+      const out = JSON.parse(r.stdout);
+      if (out?.deafened) return "deafened";
+      if (out?.asleep) return "asleep";
+    } catch {}
+    return null;
+  }
+
   private displaySpaceName(s: any): string {
     if (!s) return "";
     const named = Boolean(s.name && s.name !== "~");
@@ -494,21 +516,35 @@ export class Inbox {
       let sentToLabel = "";
       if (addr) {
         const line = replyLine(card, text);
-        try {
-          if ((await this.sendTo(addr, line)).code === 0) sentTo = addr;
-        } catch {}
+        const held = await this.holdIfQuiet(addr, line);
+        if (held) {
+          sentTo = addr;
+          const space = this.resolveSpace(card, addr);
+          sentToLabel = heldLabel(this.spaceNameFor(card.machine, space), held);
+        } else {
+          try {
+            if ((await this.sendTo(addr, line)).code === 0) sentTo = addr;
+          } catch {}
+        }
       }
       if (!sentTo) {
         const space = this.resolveSpace(card, addr);
         const alt = fallbackAgent(this.fallbackAgents(), card.machine, { ...card, space });
         if (alt && alt.address !== addr) {
           const line = reroutedReplyLine(card, text);
-          try {
-            if ((await this.sendTo(alt.address, line)).code === 0) {
-              sentTo = alt.address;
-              sentToLabel = reroutedLabel(alt.space_name || this.spaceNameFor(card.machine, space));
-            }
-          } catch {}
+          const spaceName = alt.space_name || this.spaceNameFor(card.machine, space);
+          const held = await this.holdIfQuiet(alt.address, line);
+          if (held) {
+            sentTo = alt.address;
+            sentToLabel = heldLabel(spaceName, held);
+          } else {
+            try {
+              if ((await this.sendTo(alt.address, line)).code === 0) {
+                sentTo = alt.address;
+                sentToLabel = reroutedLabel(spaceName);
+              }
+            } catch {}
+          }
         }
       }
       if (!sentTo) throw new Error(INBOX_GONE);

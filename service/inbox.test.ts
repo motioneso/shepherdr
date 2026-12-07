@@ -481,4 +481,73 @@ describe('service/inbox', () => {
     const saved = JSON.parse(readFileSync(join(dir, 'c-old-cli.json'), 'utf8'))
     expect(saved.sent_to).toBe('Sent to the Ranger coordinator')
   })
+
+  test('holds rerouted inbox reply when the space coordinator is asleep', async () => {
+    const dir = makeDir()
+    writeCard(dir, {
+      id: 'c-asleep',
+      kind: 'question',
+      title: 'Ended worker question',
+      body: 'Proceed?',
+      terminal: 't-dead',
+      task: 'RG-800',
+      space: 'sp-ranger',
+      tab: 'tab-worker',
+      created: 1000,
+    })
+
+    const sent: Array<[string, string]> = []
+    const heldCalls: Array<[string, string[]]> = []
+    const inbox = new Inbox({
+      dir,
+      cli: '/bin/fake-herdr-inbox',
+      send: async (addr, text) => {
+        if (addr === 't-dead') return { code: 1, stdout: '', stderr: 'not found' }
+        sent.push([addr, text])
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      runLocal: async (cli, args) => {
+        if (args[0] === 'hold') {
+          heldCalls.push([cli, args])
+          return { code: 0, stdout: JSON.stringify({ deafened: false, asleep: true, held: 1, reason: 'asleep' }), stderr: '' }
+        }
+        const p = join(dir, 'c-asleep.json')
+        const raw = JSON.parse(readFileSync(p, 'utf8'))
+        raw.state = 'done'
+        raw.reply = 'Yes'
+        const idx = args.indexOf('--sent-to')
+        if (idx >= 0) raw.sent_to = args[idx + 1]
+        writeFileSync(p, JSON.stringify(raw))
+        return { code: 0, stdout: '{}', stderr: '' }
+      },
+    })
+    inbox.hub = {
+      terminals: new Map([
+        ['t-ranger', {
+          address: 't-ranger',
+          state: 'live',
+          status: { app: 'claude-code', state: 'idle' },
+          labels: {
+            'herdr.role': 'coordinator',
+            'herdr.coordinator.space': 'sp-ranger',
+            'herdr.asleep': '1',
+            'herdr.deafen.guard': '1',
+          },
+        }],
+      ]),
+    } as any
+    inbox.spaces = () => [
+      { id: 'sp-ranger', name: 'Ranger', machine: null, assistant: 't-ranger', tabs: [] },
+    ]
+    inbox.readLocal()
+
+    const res = await inbox.reply('c-asleep', 'Yes')
+    expect(res.sentTo).toBe('t-ranger')
+    expect(res.sentToLabel).toBe('Held for the Ranger coordinator (asleep)')
+    expect(sent).toHaveLength(0) // Never woke the asleep coordinator!
+    expect(heldCalls).toHaveLength(1)
+    expect(heldCalls[0][1][0]).toBe('hold')
+    expect(heldCalls[0][1][1]).toBe('t-ranger')
+    expect(heldCalls[0][1][2]).toContain('Re: RG-800 - Yes')
+  })
 })
