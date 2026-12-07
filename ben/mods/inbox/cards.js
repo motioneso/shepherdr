@@ -65,6 +65,12 @@ export const fallbackAgent = (agents, machine, card) => {
 
 export const fallbackTarget = (agents, machine, card) => fallbackAgent(agents, machine, card)?.address ?? null;
 
+export const heldLabel = (spaceName, reason = "asleep") => {
+  const clean = String(spaceName ?? "").trim();
+  const who = clean ? `the ${clean} coordinator` : "the space coordinator";
+  return `Held for ${who} (${reason})`;
+};
+
 // Arguments for herdr-inbox done. Flags are joined with "=" so values starting with "-"
 // are not read as another option.
 export const doneArgs = (card, reply, sentTo = "") => [

@@ -9,7 +9,7 @@ import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextC
 import { button, link, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
 import { codeBlock, splitCode } from "./codecopy.js";
-import { openCards, doneCards, badgeCount, mergeCards, replyLine, reroutedReplyLine, reroutedLabel, addressOf, fallbackAgent, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
+import { openCards, doneCards, badgeCount, mergeCards, replyLine, reroutedReplyLine, reroutedLabel, heldLabel, addressOf, fallbackAgent, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
 const ICON = "mods/inbox/inbox.svg";
 const GONE = "That agent is gone, and nobody else is in its space. Your reply was not sent.";
@@ -234,6 +234,25 @@ export default class Inbox extends View {
     return out;
   }
 
+  async holdIfQuiet(addr, text) {
+    const k = (terminals() ?? []).find((x) => x.address === addr);
+    const labels = k?.labels;
+    if (!labels || (labels["herdr.deafened"] !== "1" && labels["herdr.asleep"] !== "1")) return null;
+    const parts = String(addr).split("/");
+    const target = parts.pop();
+    const machine = parts.length ? parts.join("/") : null;
+    try {
+      const r = await exec("sh", ["-c", 'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", "hold", target, text], { on: machine, timeout: 15000 });
+      if (r.code !== 0) return "error";
+      const out = JSON.parse(r.stdout);
+      if (out?.deafened) return "deafened";
+      if (out?.asleep) return "asleep";
+      return null;
+    } catch {
+      return "error";
+    }
+  }
+
   send(card, text, cx) {
     text = String(text).trim();
     if (!text || this.sending) return;
@@ -245,22 +264,54 @@ export default class Inbox extends View {
       // The posting agent first; if it has ended, the space's coordinator, else a long-lived non-worker agent.
       let sentTo = null;
       let sentToLabel = "";
-      try {
-        if (addr && (await sendAsPerson(exec, addr, replyLine(card, text))).code === 0) sentTo = addr;
-      } catch {}
-      if (!sentTo) {
+      let holdError = false;
+      const spaceNameOf = (bareSpace) => {
+        if (!bareSpace) return "";
+        const m = card.machine ?? null;
+        const sp = (spaces() ?? []).find((s) => (s.machine ?? null) === m && String(s.id ?? "").split("/").pop() === bareSpace);
+        return sp?.name && sp.name !== "~" ? sp.name : "";
+      };
+      if (addr) {
+        const line = replyLine(card, text);
+        const held = await this.holdIfQuiet(addr, line);
+        if (held === "error") {
+          holdError = true;
+        } else if (held) {
+          sentTo = addr;
+          const k = (terminals() ?? []).find((x) => x.address === addr);
+          const space = card.space || String(k?.labels?.["herdr.space"] || k?.labels?.["herdr.task.space"] || k?.labels?.["herdr.coordinator.space"] || "").split("/").pop() || "";
+          sentToLabel = heldLabel(spaceNameOf(space), held);
+        } else {
+          try {
+            if ((await sendAsPerson(exec, addr, line)).code === 0) sentTo = addr;
+          } catch {}
+        }
+      }
+      if (!sentTo && !holdError) {
         const k = addr ? (terminals() ?? []).find((x) => x.address === addr) : null;
         const space = card.space || String(k?.labels?.["herdr.space"] || k?.labels?.["herdr.task.space"] || k?.labels?.["herdr.coordinator.space"] || "").split("/").pop() || "";
         const alt = fallbackAgent(this.fallbackAgents(), card.machine, { ...card, space });
-        try {
-          if (alt && alt.address !== addr && (await sendAsPerson(exec, alt.address, reroutedReplyLine(card, text))).code === 0) {
+        if (alt && alt.address !== addr) {
+          const line = reroutedReplyLine(card, text);
+          const name = alt.space_name || spaceNameOf(space);
+          const held = await this.holdIfQuiet(alt.address, line);
+          if (held === "error") {
+            holdError = true;
+          } else if (held) {
             sentTo = alt.address;
-            sentToLabel = reroutedLabel(alt.space_name);
+            sentToLabel = heldLabel(name, held);
+          } else {
+            try {
+              if ((await sendAsPerson(exec, alt.address, line)).code === 0) {
+                sentTo = alt.address;
+                sentToLabel = reroutedLabel(name);
+              }
+            } catch {}
           }
-        } catch {}
+        }
       }
       if (!sentTo) {
-        this.note = GONE;
+        this.note = holdError ? "Could not hold reply for asleep/deafened coordinator; try again." : GONE;
         this.sending = false;
         cx.notify();
         return;

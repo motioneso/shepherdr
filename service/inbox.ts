@@ -296,8 +296,9 @@ export class Inbox {
     return this.hub.send(addr, text);
   }
 
-  /** If the target coordinator is asleep or deafened, hold the reply in its queue instead of waking it. */
-  private async holdIfQuiet(addr: string, text: string): Promise<"deafened" | "asleep" | null> {
+  /** If the target coordinator is asleep or deafened, hold the reply in its queue instead of waking it.
+   *  Fails closed ("error") if the label says asleep/deafened but the hold command fails. */
+  private async holdIfQuiet(addr: string, text: string): Promise<"deafened" | "asleep" | "error" | null> {
     const labels = this.hub?.terminals.get(addr)?.labels;
     if (!labels || (labels["herdr.deafened"] !== "1" && labels["herdr.asleep"] !== "1")) return null;
     const parts = addr.split("/");
@@ -307,12 +308,14 @@ export class Inbox {
       const r = machine
         ? await this.execOn(machine, ["sh", "-c", REMOTE_DEAFEN, "deafen", "hold", target, text], 15)
         : await this.runLocalFn(DEFAULT_DEAFEN_CLI, ["hold", target, text], this.dir);
-      if (r.code !== 0) return null;
+      if (r.code !== 0) return "error";
       const out = JSON.parse(r.stdout);
       if (out?.deafened) return "deafened";
       if (out?.asleep) return "asleep";
-    } catch {}
-    return null;
+      return null;
+    } catch {
+      return "error";
+    }
   }
 
   private displaySpaceName(s: any): string {
@@ -517,6 +520,9 @@ export class Inbox {
       if (addr) {
         const line = replyLine(card, text);
         const held = await this.holdIfQuiet(addr, line);
+        if (held === "error") {
+          throw new Error("Could not hold reply for asleep/deafened coordinator; try again.");
+        }
         if (held) {
           sentTo = addr;
           const space = this.resolveSpace(card, addr);
@@ -534,6 +540,9 @@ export class Inbox {
           const line = reroutedReplyLine(card, text);
           const spaceName = alt.space_name || this.spaceNameFor(card.machine, space);
           const held = await this.holdIfQuiet(alt.address, line);
+          if (held === "error") {
+            throw new Error("Could not hold reply for asleep/deafened coordinator; try again.");
+          }
           if (held) {
             sentTo = alt.address;
             sentToLabel = heldLabel(spaceName, held);

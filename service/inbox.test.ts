@@ -550,4 +550,56 @@ describe('service/inbox', () => {
     expect(heldCalls[0][1][1]).toBe('t-ranger')
     expect(heldCalls[0][1][2]).toContain('Re: RG-800 - Yes')
   })
+
+  test('fails closed and never wakes asleep coordinator when herdr-deafen hold fails', async () => {
+    const dir = makeDir()
+    writeCard(dir, {
+      id: 'c-asleep-err',
+      kind: 'question',
+      title: 'Ended worker question',
+      body: 'Proceed?',
+      terminal: 't-dead',
+      task: 'RG-801',
+      space: 'sp-ranger',
+      tab: 'tab-worker',
+      created: 1000,
+    })
+
+    const sent: Array<[string, string]> = []
+    const inbox = new Inbox({
+      dir,
+      cli: '/bin/fake-herdr-inbox',
+      send: async (addr, text) => {
+        if (addr === 't-dead') return { code: 1, stdout: '', stderr: 'not found' }
+        sent.push([addr, text])
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      runLocal: async (_cli, args) => {
+        if (args[0] === 'hold') return { code: 1, stdout: '', stderr: 'lock busy' }
+        return { code: 0, stdout: '{}', stderr: '' }
+      },
+    })
+    inbox.hub = {
+      terminals: new Map([
+        ['t-ranger', {
+          address: 't-ranger',
+          state: 'live',
+          status: { app: 'claude-code', state: 'idle' },
+          labels: {
+            'herdr.role': 'coordinator',
+            'herdr.coordinator.space': 'sp-ranger',
+            'herdr.asleep': '1',
+            'herdr.deafen.guard': '1',
+          },
+        }],
+      ]),
+    } as any
+    inbox.spaces = () => [
+      { id: 'sp-ranger', name: 'Ranger', machine: null, assistant: 't-ranger', tabs: [] },
+    ]
+    inbox.readLocal()
+
+    await expect(inbox.reply('c-asleep-err', 'Yes')).rejects.toThrow(/Could not hold reply/)
+    expect(sent).toHaveLength(0)
+  })
 })

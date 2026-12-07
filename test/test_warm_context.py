@@ -631,6 +631,7 @@ class WarmContextTests(unittest.TestCase):
         make_jsonl(log, [user_line(t0, "Hi"), assistant_line("m1", t0 + 5, cc=1000, cr=60000, out=50)])
         term = {
             "address": "t9g", "state": "live", "turn": 5,
+            "cwd": "/tmp/sp_idle",
             "status": {"app": "claude-code", "state": "done"},
             "foreground": {"name": "claude", "pid": 4242},
             "labels": {"herdr.role": "coordinator", "herdr.space": "sp_idle"},
@@ -725,6 +726,36 @@ class WarmContextTests(unittest.TestCase):
             status_resp["woke_at"] = t0 + 66 * 60
             wc.sleep_coordinators(wc.warm_settings(), {}, {}, now_ms=int((t0 + 66 * 60 + 20) * 1000))
             self.assertEqual(actions, [("t9s", "status")])
+
+    def test_news_send_holds_asleep_and_autopilot_checks_wake(self):
+        from herdr_task import autopilot, news
+        asleep_term = {
+            "address": "t9a", "state": "live", "turn": 4,
+            "status": {"app": "claude-code", "state": "done"},
+            "foreground": {"name": "claude", "pid": 1234},
+            "labels": {"herdr.role": "coordinator", "herdr.asleep": "1", "herdr.deafen.guard": "1"},
+        }
+        # news_send holds when asleep without calling hc send
+        with mock.patch.object(news, "hc_json", return_value=asleep_term), \
+             mock.patch.object(news, "deafen_ctl", return_value={"deafened": False, "asleep": True, "held": 1}) as mock_ctl, \
+             mock.patch.object(news.subprocess, "run") as mock_run:
+            self.assertTrue(news.news_send("t9a", "<herdr-news>hi</herdr-news>"))
+            mock_ctl.assert_called_once()
+            mock_run.assert_not_called()
+
+        # autopilot.deliver retries if wake_coordinator fails (does not mark delivered)
+        a = {"pending": {"reasons": ["time"], "at": wc.now()}, "wakes": []}
+        with mock.patch("herdr_task.restart.active_run", return_value=False), \
+             mock.patch.object(autopilot, "coordinator_in", return_value="t9a"), \
+             mock.patch.object(autopilot, "hc_json", return_value=asleep_term), \
+             mock.patch.object(autopilot, "typing", return_value=False), \
+             mock.patch.object(autopilot, "wake_coordinator", return_value=False) as mock_wake, \
+             mock.patch.object(autopilot, "news_send") as mock_ns:
+            self.assertIsNone(autopilot.deliver("sp_a", a))
+            mock_wake.assert_called_once_with("t9a")
+            mock_ns.assert_not_called()
+            self.assertIn("pending", a)
+            self.assertNotIn("inflight", a)
 
 
 if __name__ == "__main__":

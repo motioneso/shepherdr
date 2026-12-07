@@ -237,10 +237,10 @@ def begin(s, t, argv, space, parent=None):
     if space:
         try:
             from .launch import coordinator_in
-            from .news import wake_coordinator
+            from .news import wake_coordinator_async
             coord = coordinator_in(space)
             if coord:
-                wake_coordinator(coord)
+                wake_coordinator_async(coord)
         except Exception:
             pass
     return rec

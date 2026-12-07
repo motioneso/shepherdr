@@ -215,3 +215,17 @@ class Deafen(unittest.TestCase):
         self.assertIn('held: the Ranger coordinator (t2rg) is asleep', sent[0][1])
         self.assertIn('<hc urgent/>', sent[0][1])
         self.receipt.start()
+
+    def test_sender_extracts_herdr_assistant_and_force_bypasses_only_asleep(self):
+        self.assertEqual(d.sender('<herdr-assistant from="t2zw" machine="host">hi</herdr-assistant>'), 't2zw')
+        self.assertEqual(d.sender('<herdr-assistant from="abl10/t9x">hi</herdr-assistant>'), 'abl10/t9x')
+        with d.record(self.t) as state:
+            state['asleep'] = True
+        held, _, reason = d.hold_with_reason(self.t, 'disk full', sync=False, force=True)
+        self.assertFalse(held)
+        self.assertIsNone(reason)
+        with d.record(self.t) as state:
+            state['deafened'] = True
+        held, _, reason = d.hold_with_reason(self.t, 'disk full', sync=False, force=True)
+        self.assertTrue(held)
+        self.assertEqual(reason, 'deafened')

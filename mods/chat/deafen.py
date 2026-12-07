@@ -114,7 +114,7 @@ def coordinator_label(t):
 
 
 def sender(prompt):
-    match = re.search(r'<hc\s+from="([^" ]+)', prompt)
+    match = re.search(r'<hc\s+from="([^" ]+)', prompt) or re.search(r'<herdr-assistant\b[^>]*\bfrom="([^" ]+)', prompt)
     return match[1] if match and re.fullmatch(r'(?:[\w.>\-]+/)?t[0-9a-z]+', match[1]) else None
 
 
@@ -244,6 +244,22 @@ def main():
     try:
         if not args.target:
             raise RuntimeError("Run inside a coordinator or name its terminal")
+        if "/" in args.target:
+            machine, remote_target = args.target.rsplit("/", 1)
+            cmd = [HC, "exec", "--on", machine, "--", "sh", "-c",
+                   'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", args.action, remote_target]
+            if args.action in ("hold", "send"):
+                text = args.text if args.text is not None else sys.stdin.read()
+                if args.action == "send" and not args.force and os.environ.get("HC_TERMINAL_ID") and not text.lstrip().startswith("<hc "):
+                    text = f'<hc from="{os.environ["HC_TERMINAL_ID"]}">{text}</hc>'
+                cmd.append(text)
+            if args.force:
+                cmd.append("--force")
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=75)
+            if r.returncode:
+                raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Remote deafen command failed")
+            sys.stdout.write(r.stdout)
+            return
         t = coordinator(args.target)
         if args.action == "hold":
             text = args.text if args.text is not None else sys.stdin.read()
@@ -252,8 +268,10 @@ def main():
                    "held": count, "held_now": held, "reason": reason}
         elif args.action == "send":
             text = args.text if args.text is not None else sys.stdin.read()
+            me = os.environ.get("HC_TERMINAL_ID")
+            queued_text = f'<hc from="{me}">{text}</hc>' if (me and not text.lstrip().startswith("<hc ")) else text
             if not args.force:
-                held, count, reason = hold_with_reason(t, text, force=False)
+                held, count, reason = hold_with_reason(t, queued_text, force=False)
                 if held:
                     out = {"delivered": False, "held": True, "count": count, "reason": reason,
                            "message": f"held: {coordinator_label(t)} is {reason}"}
@@ -261,7 +279,7 @@ def main():
                     return
             else:
                 # Respect manual deafen even with --force; only bypass asleep.
-                held, count, reason = hold_with_reason(t, text, force=True)
+                held, count, reason = hold_with_reason(t, queued_text, force=True)
                 if held:
                     out = {"delivered": False, "held": True, "count": count, "reason": reason,
                            "message": f"held: {coordinator_label(t)} is {reason}"}

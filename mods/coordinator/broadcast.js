@@ -73,8 +73,9 @@ export async function broadcastSend(view, cx) {
 function rowLine(t, r, sent, force) {
   const detail = r.detail ? ` - ${r.detail}` : "";
   const pre = r.deafened ? "Deafened · will hold" : r.asleep ? (force ? "Asleep · will wake" : "Asleep · will hold") : BROADCAST.states[r.state];
-  const label = !sent && (r.state === "offline" || r.state === "none") ? "Will not get it" : !sent ? pre : BROADCAST.states[r.state];
-  const color = !sent && (r.deafened || r.asleep) ? amber() : stateColor(t, r.state);
+  const isPre = !sent && r.state === "ready";
+  const label = !sent && (r.state === "offline" || r.state === "none") ? "Will not get it" : isPre ? pre : BROADCAST.states[r.state];
+  const color = isPre && (r.deafened || r.asleep) ? amber() : stateColor(t, r.state);
   return h_flex().id(`broadcast-row-${r.id}`).gap(10).items_center().flex_none()
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.machine ? `${r.name} (${r.machine})` : r.name))
     .child(div().flex_none().text_size(TEXT.label).text_color(color).child(`${label}${detail}`));
@@ -100,7 +101,7 @@ export function broadcastDraw(view, cx) {
     .child(sent ? div().w_full().px(10).py(8).rounded(RADIUS.control).border_1().border_color(t.input).text_size(TEXT.body).text_color(t.muted).child(text(view))
       : Textarea.new(view.box).w_full().px(10).py(8).rounded(RADIUS.control).border_1()
       .border_color(t.input).bg(t.background).text_size(TEXT.body).text_color(t.foreground))
-    .when(!sent && anyAsleep, (el) => el.child(
+    .when(!view.started && anyAsleep, (el) => el.child(
       h_flex().id("broadcast-force").gap(8).items_center().flex_none().cursor_pointer()
         .on_click((_e, cx) => { view.force = !view.force; cx.notify(); })
         .child(div().px(6).py(2).rounded(RADIUS.control).border_1()

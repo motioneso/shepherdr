@@ -67,7 +67,7 @@ def busy_spaces_and_folders():
             if task_in_progress(t):
                 if t.get("space"):
                     spaces.add(bare(t["space"]))
-                if folder:
+                elif folder:
                     folders.add(folder)
     return spaces, folders
 

@@ -775,20 +775,32 @@ def tell(target, text, sender=None):
     esc = lambda s: str(s).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;")
     msg = "<herdr-assistant " + " ".join(f'{k}="{esc(v)}"' for k, v in attrs.items()) + ">" + text.replace("</herdr-assistant", "&lt;/herdr-assistant") + "</herdr-assistant>"
     held = False
+    held_reason = None
     if not to["route"]:
         # While the person writes to it, it waits for them (news.py's held_pass).
         got = send_or_hold(to["address"], msg, "news")
-        ok, held = bool(got), got == "held"
+        ok = bool(got)
+        if got in ("held", "asleep", "deafened"):
+            held = True
+            held_reason = got
     else:
         ok = _deliver(to["route"].split(">"), to["how"], to["address"], msg)
     if not ok:
         raise Fail(f"couldn't deliver to {to['target']}")
-    return {"to": to["target"], "space": to.get("space_name"), "can_reply": attrs["can-reply"] == "yes", "from": attrs["from"], "held": held}
+    out = {"to": to["target"], "space": to.get("space_name"), "can_reply": attrs["can-reply"] == "yes", "from": attrs["from"], "held": held}
+    if held_reason:
+        out["held_reason"] = held_reason
+    return out
 
 
 def cmd_tell(args):
     from .output import say
     r = tell(args.target, args.text)
+    reason = r.get("held_reason")
+    why = (": coordinator is asleep; held until it wakes" if reason == "asleep"
+           else ": coordinator is deafened; held until undeafen" if reason == "deafened"
+           else ": the person is writing to it; it goes once they've sent or cleared that" if r.get("held")
+           else "")
     say(args, r, ("Held for" if r.get("held") else "Sent to") + f" {r['to']}" + (f" ({r['space']})" if r.get("space") else "") +
-        (": the person is writing to it; it goes once they've sent or cleared that" if r.get("held") else "") +
+        why +
         ("." if r["can_reply"] else ". It can't reach this machine back, so it can't reply."))

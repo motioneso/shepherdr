@@ -347,7 +347,7 @@ def run(argv):
         write_all(1, ENABLE)
         def on_write(data):
             write_all(master, data)
-            if guard.asleep and (b'\r' in data or b'\n' in data):
+            if guard.asleep and b'\r' in data:
                 guard.trigger_wake()
         incoming = Pastes(guard.paste, on_write)
         last_input = time.monotonic()

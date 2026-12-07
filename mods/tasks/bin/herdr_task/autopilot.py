@@ -334,7 +334,9 @@ def deliver(space, a):
     # (and delivers any held messages as a digest), while still respecting manual Deafen.
     labels = k.get("labels") or {}
     if labels.get("herdr.asleep") == "1" and labels.get("herdr.deafened") != "1":
-        wake_coordinator(to)
+        if not wake_coordinator(to):
+            p["note"] = "Waiting: couldn't wake its Coordinator yet"
+            return None
     if not news_send(to, message(space, a, p["reasons"]), check=False):
         p["note"] = "Waiting: its Coordinator couldn't take it yet"
         return None

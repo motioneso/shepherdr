@@ -356,6 +356,29 @@ def wake_coordinator(address):
     return bool(res is not None and not res.get("asleep"))
 
 
+def wake_coordinator_async(address):
+    """Fire-and-forget wake for an asleep coordinator (never blocks callers holding Store locks)."""
+    if not address:
+        return
+    labels = (hc_json("get", address) or {}).get("labels") or {}
+    if labels.get("herdr.asleep") != "1":
+        return
+    helper = Path(__file__).resolve().parents[3] / "chat" / "deafen.py"
+    if not helper.is_file():
+        return
+    if "/" in address:
+        machine, target = address.rsplit("/", 1)
+        cmd = ["hc", "exec", "--on", machine, "--", "sh", "-c",
+               'exec "$HOME/.local/bin/herdr-deafen" "$@"', "deafen", "wake", target]
+    else:
+        cmd = ["python3", str(helper), "wake", address]
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
 def news_send(address, text, check=True):
     """Delivers news as the chat delivers the person's words: typed in; mid-turn, Claude Code queues it and
     hands it over with the next tool result. Never Ctrl+Enter ("send now"): it cancels a tool call that is
@@ -527,8 +550,17 @@ def hold(address, text, how="send"):
 
 
 def send_or_hold(address, text, how="send"):
-    """Sends it now, or holds it while the person is writing to that agent. Returns "sent",
-    "held", or None when it couldn't go (hc refused it)."""
+    """Sends it now, or holds it while the person is writing to that agent (or while asleep/deafened).
+    Returns "sent", "held" (typing), "asleep", "deafened", or None when it couldn't go."""
+    labels = (hc_json("get", address) or {}).get("labels") or {}
+    if labels.get("herdr.deafened") == "1" or labels.get("herdr.asleep") == "1":
+        res = deafen_ctl(address, "hold", text, timeout=15)
+        if res is None:
+            return None
+        if res.get("deafened"):
+            return "deafened"
+        if res.get("asleep"):
+            return "asleep"
     if typing(address):
         hold(address, text, how)
         return "held"
