@@ -240,7 +240,7 @@ def main():
     p.add_argument("target", nargs="?", default=os.environ.get("HC_TERMINAL_ID"))
     p.add_argument("text", nargs="?")
     p.add_argument("--force", action="store_true", help="bypass asleep state for urgent delivery")
-    args = p.parse_args()
+    args = p.parse_intermixed_args()
     try:
         if not args.target:
             raise RuntimeError("Run inside a coordinator or name its terminal")
