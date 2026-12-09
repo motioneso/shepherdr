@@ -104,3 +104,39 @@ class Launch(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_UN)
         result = subprocess.run([sys.executable, '-c', code, str(self.state / '.coordinator-poll.lock')], capture_output=True)
         self.assertEqual(result.returncode, 0)
+
+    def test_inherited_token_is_cleared_so_the_directory_owns_the_bot(self):
+        _, env = launch.prepare(['claude'], self.terminal, self.path, {'TELEGRAM_BOT_TOKEN': 'synthetic-value'})
+        self.assertNotIn('TELEGRAM_BOT_TOKEN', env)
+        argv = ['claude']
+        self.assertEqual(launch.prepare(argv, {}, self.path, {'TELEGRAM_BOT_TOKEN': 'synthetic-value'})[1]['TELEGRAM_BOT_TOKEN'], 'synthetic-value')
+
+    def test_custom_default_state_directory_is_also_refused(self):
+        self.opts['env']['TELEGRAM_STATE_DIR'] = str(self.root / 'custom/channels/telegram')
+        self.save()
+        with self.assertRaisesRegex(RuntimeError, 'isolated'):
+            launch.prepare(['claude'], self.terminal, self.path, {'CLAUDE_CONFIG_DIR': str(self.root / 'custom')})
+
+    def test_both_real_restart_parsers_reapply_space_options(self):
+        sys.path.insert(0, str(SOURCE.parents[1] / 'mods/tasks/bin'))
+        from herdr_task.restart import resume_argv
+        original = ['claude', '--channels', launch.TELEGRAM, '--settings', '{"fastMode":true}']
+        script = "import {argvFor} from './core/agents.js'; console.log(JSON.stringify(argvFor({agent:'claude',fast:true},{agent:'claude',argv:JSON.parse(process.argv[1]),session:'conversation'}).argv))"
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(original)], cwd=SOURCE.parents[1], text=True, capture_output=True, check=True)
+        js_argv = json.loads(result.stdout)
+        py_argv = resume_argv({'agent': 'claude-code', 'argv': js_argv, 'session': 'conversation', 'labels': {'herdr.role': 'coordinator'}})
+        # Box-wide restart restores the guard, which resolves the space again from labels.
+        self.assertEqual(py_argv[1:3], ['run', '--'])
+        for argv in [js_argv, py_argv[3:]]:
+            prepared, env = launch.prepare(argv, self.terminal, self.path, {})
+            self.assertEqual(prepared[prepared.index('--channels') + 1], launch.TELEGRAM)
+            self.assertEqual(prepared[prepared.index('--resume') + 1], 'conversation')
+            self.assertEqual(env['TELEGRAM_STATE_DIR'], str(self.state))
+            self.assertTrue(json.loads(prepared[prepared.index('--settings') + 1])['enabledPlugins']['telegram@claude-plugins-official'])
+
+    def test_box_resume_discards_a_dangling_channel_flag(self):
+        sys.path.insert(0, str(SOURCE.parents[1] / 'mods/tasks/bin'))
+        from herdr_task.restart import resume_argv
+        argv = resume_argv({'agent': 'claude-code', 'argv': ['claude', '--channels', '--model', 'sonnet'], 'session': 'conversation'})
+        self.assertNotIn('--channels', argv)
+        self.assertEqual(argv[argv.index('--model') + 1], 'sonnet')

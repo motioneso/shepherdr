@@ -557,7 +557,7 @@ def resume_argv(rec: dict) -> list[str]:
         value_flags = {"--model", "--effort", "--settings", "--permission-mode", "--add-dir",
                        "--mcp-config", "--append-system-prompt", "--system-prompt", "--allowedTools",
                        "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--agent",
-                       "--agents", "--plugin-dir", "--fallback-model", "--output-format",
+                       "--agents", "--plugin-dir", "--channels", "--fallback-model", "--output-format",
                        "--input-format", "--name", "--setting-sources", "--betas", "--debug-file",
                        "--max-turns", "--max-budget-usd", "--tools", "--permission-prompt-tool", "-n"}
         optional_value_flags = {"-w", "--worktree", "-d", "--debug"}
@@ -579,6 +579,8 @@ def resume_argv(rec: dict) -> list[str]:
             if index < len(argv) and not argv[index].startswith("-"):
                 index += 1
         elif arg in bare or any(arg.startswith(flag + "=") for flag in session_flags):
+            continue
+        elif agent == "claude-code" and arg == "--channels" and (index >= len(argv) or argv[index].startswith("-")):
             continue
         elif arg in value_flags:
             out.append(arg)

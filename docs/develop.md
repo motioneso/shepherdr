@@ -88,7 +88,8 @@ Use the settings block for plugin enabling; launch arguments cannot supply setti
 conversation. Restart keeps its own conversation choice. `~/` values expand on the launch machine.
 
 Telegram requires an explicit, absolute, separate state directory in this space's launch environment.
-An inherited variable is insufficient, and the main bot's default directory is refused. Invalid launch
+An inherited variable is insufficient, and the main bot's default directory is refused. An inherited
+`TELEGRAM_BOT_TOKEN` is cleared so the plugin reads this directory's `.env`. Invalid launch
 settings stop startup. A bot-directory lock, held across CLI exec, prevents the replacement from polling
 until the old coordinator exits. A space without launch additions keeps its usual command/environment.
 Only restart the chosen coordinator, at a quiet moment, with its session resumed. Confirm a real message

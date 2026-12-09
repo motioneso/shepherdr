@@ -24,3 +24,10 @@ test("Claude restart retains the channel value and session", () => {
   assert.equal(next.argv[next.argv.indexOf("--channels") + 1], "plugin:telegram@claude-plugins-official");
   assert.deepEqual(next.argv.slice(-2), ["--resume", "session"]);
 });
+
+test("a malformed old channel flag never survives without its value", () => {
+  for (const argv of [["claude", "--channels"], ["claude", "--channels", "--model", "sonnet"]]) {
+    const next = argvFor({ agent: "claude" }, { agent: "claude", argv });
+    assert.ok(!next.argv.includes("--channels"));
+  }
+});

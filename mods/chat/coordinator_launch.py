@@ -67,8 +67,11 @@ def prepare(argv, terminal, path=None, environ=None):
                 raise RuntimeError('--channels requires a value')
         if any(TELEGRAM in a for a in argv):
             state = extra_env.get('TELEGRAM_STATE_DIR')
-            if not state or not Path(env['TELEGRAM_STATE_DIR']).is_absolute() or Path(env['TELEGRAM_STATE_DIR']).resolve() == (Path.home() / '.claude/channels/telegram').resolve():
+            main = Path(env.get('CLAUDE_CONFIG_DIR', str(Path.home() / '.claude'))) / 'channels/telegram'
+            if not state or not Path(env['TELEGRAM_STATE_DIR']).is_absolute() or Path(env['TELEGRAM_STATE_DIR']).resolve() in {main.resolve(), (Path.home() / '.claude/channels/telegram').resolve()}:
                 raise RuntimeError('Telegram coordinator requires an explicit isolated TELEGRAM_STATE_DIR in its space launch settings')
+            # The plugin lets a real env token override its directory's .env. The directory owns this bot.
+            env.pop('TELEGRAM_BOT_TOKEN', None)
     return argv, env
 
 
