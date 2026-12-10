@@ -170,12 +170,24 @@ test('the sheet never outgrows a short desktop window', async () => {
   expect(panel.className).not.toMatch(/desktop:max-h-\[640px\]/)
 })
 
-test('the page adds the slash tailscale serve drops, so its relative assets load', () => {
+test('the page adds the slash tailscale serve drops, and its theme script still runs', () => {
+  // the whole first inline script, as the browser runs it: a redirect line must not swallow what follows it
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8')
-  const line = html.split('\n').find((l) => l.includes('.test(location.pathname)'))!
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]
   const go = (pathname: string, search = '', hash = '') => {
     const went: string[] = []
-    new Function('location', line)({ pathname, search, hash, replace: (u: string) => went.push(u) })
+    const meta = { content: '' }
+    const doc = { documentElement: { dataset: {} as Record<string, string> }, querySelector: () => meta }
+    const win: Record<string, unknown> = {}
+    new Function('location', 'document', 'localStorage', 'matchMedia', 'window', script)(
+      { pathname, search, hash, replace: (u: string) => went.push(u) },
+      doc,
+      { getItem: () => 'dark' },
+      () => ({ matches: false }),
+      win,
+    )
+    expect(doc.documentElement.dataset.theme).toBe('dark')
+    expect(meta.content).toBe('#0b0b0d')
     return went
   }
   expect(go('/shepherdr', '?place=all', '#accept=GENE-1')).toEqual(['/shepherdr/?place=all#accept=GENE-1'])
