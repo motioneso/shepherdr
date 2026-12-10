@@ -25,10 +25,11 @@ export default class PlanUsage extends View {
     this.picksAt = 0;
     this.open = {};
     this.refresh(cx, true);
-    cx.timer.every(FEED_EVERY, (cx) => this.refresh(cx, Date.now() - this.picksAt >= PICKS_EVERY));
+    cx.timer.every(FEED_EVERY, (cx) => this.refresh(cx, Date.now() - this.picksAt >= PICKS_EVERY ? "if-fresh" : false));
   }
 
-  // The feed, then the picker on the same machine. withPicks: also re-run llm-pick.
+  // The feed, then the picker on the same machine. withPicks: true re-runs llm-pick; "if-fresh" only
+  // while the feed is fresh, so a timer never sets off llm-pick's direct read of every plan.
   refresh(cx, withPicks) {
     if (this.busy) return;
     this.busy = true;
@@ -38,7 +39,7 @@ export default class PlanUsage extends View {
         this.on = on;
         this.feed = feed;
         cx.notify();
-        if (withPicks) {
+        if (withPicks === true || (withPicks === "if-fresh" && feed.state === "fresh")) {
           this.picks = await loadPicks(on);
           this.picksAt = Date.now();
         }

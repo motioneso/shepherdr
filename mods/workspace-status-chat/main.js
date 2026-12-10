@@ -8,7 +8,7 @@ import { theme, run, window, keys, shared } from "herdr";
 import { spaces, inRender } from "./live.js";
 import { count as needsYou } from "./inbox.js";
 import { countBadge, TEXT, RADIUS, amber, red } from "./ui.js";
-import { TONES } from "./core/usage.js";
+import { TONES, parseFeed } from "./core/usage.js";
 import { loadFeed } from "./usage-source.js";
 
 // How often the chips re-read the usage feed (the usage window writes it every few minutes).
@@ -27,7 +27,8 @@ export default class WorkspaceStatus extends View {
 
   readUsage(cx) {
     cx.spawn(async (cx) => {
-      this.usage = (await loadFeed().catch(() => null))?.feed ?? this.usage;
+      // A failed read counts as no data: an old parse would keep its age and look fresh.
+      this.usage = (await loadFeed().catch(() => null))?.feed ?? parseFeed(null);
       cx.notify();
     });
   }

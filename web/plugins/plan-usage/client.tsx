@@ -162,7 +162,8 @@ function PlanUsage() {
   const [tab, setTab] = useState<'plans' | 'picker'>('plans')
   useEffect(() => {
     if (!isOpen) return
-    const t = setInterval(() => void read(Date.now() - (data?.at ?? 0) >= 120_000), 30_000)
+    // llm-pick rewrites a stale feed from a direct read of every plan, so the timer runs it only while the feed is fresh
+    const t = setInterval(() => void read(data?.feed.state === 'fresh' && Date.now() - (data?.at ?? 0) >= 120_000), 30_000)
     return () => clearInterval(t)
   }, [isOpen])
   if (!isOpen) return null
