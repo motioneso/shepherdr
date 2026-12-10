@@ -132,6 +132,32 @@ test('wider than a phone, the status bar shows each plan reading and opens Plan 
   expect(host.querySelector('[role=dialog]')!.textContent).toContain('ChatGPT Pro')
 })
 
+test('a plan past its pace tick draws the overshoot red, in the panel, the status bar and the phone header', async () => {
+  // Claude's tick sits at 65.1% (393540 of 604800 s gone) under a 76% reading; Codex's at 17.3% under 22%
+  const spans = (el: Element) => [...el.querySelectorAll<HTMLElement>('[data-over]')]
+  const near = (v: string, want: number) => expect(parseFloat(v)).toBeCloseTo(want, 0)
+  await show('desktop')
+  const chips = spans(host.querySelector('footer')!)
+  expect(chips.length).toBe(2)
+  near(chips[1].style.left, 65.1)
+  near(chips[1].style.width, 10.9)
+  expect(chips[1].style.background).toBe('var(--need)')
+  await act(async () => openPlanUsage(true))
+  await settle()
+  const bars = spans(host.querySelector('[role=dialog]')!)
+  // the phone list and the desktop columns are both in the page; CSS shows one
+  expect(bars.map((b) => Math.round(parseFloat(b.style.left)))).toEqual([17, 65, 17, 65])
+  near(bars[1].style.width, 10.9)
+  await act(async () => { openPlanUsage(false); root.unmount() })
+  host.remove()
+
+  await show('phone')
+  const phone = spans(host.querySelector('button[aria-label^="Plan usage"]')!)
+  expect(phone.length).toBe(2)
+  near(phone[1].style.bottom, 65.1)
+  near(phone[1].style.height, 10.9)
+})
+
 test('the status bar and header button share one read a minute, stopped once neither shows', async () => {
   await show('phone')
   expect([...intervals.values()].filter((ms) => ms === 60_000).length).toBe(1)

@@ -112,7 +112,7 @@ export default class PlanUsage extends View {
         div().text_size(TEXT.id).text_color(l.warn ? amber() : t.dim).child(l.text)))));
   }
 
-  // One window: label, bar (with a tick where use should be by now), %, then its reset and pace.
+  // One window: label, bar (with a tick where use should be by now, red past it in deficit), %, then its reset and pace.
   windowRow(c, w, key) {
     const t = theme();
     const fill = w.used === null ? 0 : Math.max(0, Math.min(100, w.used));
@@ -123,6 +123,8 @@ export default class PlanUsage extends View {
         .child(div().w(74).flex_none().truncate().text_size(TEXT.label).text_color(t.muted).child(w.label))
         .child(div().relative().flex_1().h(6).rounded(3).bg(t.raised)
           .when(fill > 0, (el) => el.child(div().absolute().left(0).top(0).h_full().w(`${fill}%`).rounded(3).bg(color)))
+          .when(Boolean(w.over), (el) => el.child(div().absolute().left(`${w.over.from}%`).top(0).h_full()
+            .w(`${w.over.to - w.over.from}%`).rounded_r(3).bg(red())))
           .when(w.expected !== null, (el) => el.child(div().absolute().top(-2).h(10).w(2).left(`${w.expected}%`).bg(t.foreground).opacity(0.5))))
         .child(div().w(72).flex_none().text_right().text_size(TEXT.label)
           .text_color(w.used === null ? t.dim : w.full ? red() : t.foreground).child(w.pct)))

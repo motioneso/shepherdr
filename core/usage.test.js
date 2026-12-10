@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { FEED_STALE_SECS, feedLine, formatAge, formatEta, pace, parseFeed, parsePicks, picksLine } from "./usage.js";
+import { FEED_STALE_SECS, feedLine, formatAge, formatEta, overshoot, pace, parseFeed, parsePicks, picksLine } from "./usage.js";
 
 const NOW = Date.parse("2026-12-10T07:00:00Z");
 const iso = (secsFromNow) => new Date(NOW + secsFromNow * 1000).toISOString();
@@ -122,6 +122,23 @@ describe("the feed", () => {
     expect(c.footer.map((x) => x.text)).toEqual(["Claude & GPT: 0% used"]);
     expect(c.chip.text).toBe("77%");
     expect(c.plan).toBe("");
+  });
+
+  test("a window in deficit marks the stretch from its pace tick to its reading, for the red overshoot", () => {
+    const c = one(row());
+    const tick = c.windows[0].expected;
+    expect(tick).toBeCloseTo(65.1, 1);
+    expect(c.windows[0].over).toEqual({ from: tick, to: 76 });
+    expect(c.chip.over).toEqual({ from: tick, to: 76 });
+
+    const win = (used) => ({ windows: [{ label: "Weekly", used_pct: used, window_secs: WEEK, reset_at: iso(211260), group: "" }], used_pct: used });
+    expect(one(row(win(20))).windows[0].over).toBeNull();
+    expect(one(row(win(65))).windows[0].over).toBeNull();
+    expect(one(row(win(65))).chip.over).toBeNull();
+    expect(one(row({ stale_secs: 120 })).windows[0].over).toBeNull();
+    expect(one(row({ stale_secs: 120 })).chip.over).toBeNull();
+    expect(overshoot(130, { tone: "deficit", expected: 40 })).toEqual({ from: 40, to: 100 });
+    expect(overshoot(null, { tone: "deficit", expected: 40 })).toBeNull();
   });
 
   test("a full window and the plan pill", () => {

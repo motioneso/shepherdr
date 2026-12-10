@@ -133,6 +133,13 @@ export function pace(win, now) {
   return { stage, tone, delta, expected, actual, left, right };
 }
 
+// The stretch of a bar past its pace tick, drawn red while the window is in deficit: { from, to } in percent, else null.
+export function overshoot(used, p) {
+  if (used === null || !p || p.tone !== "deficit") return null;
+  const to = clamp(used, 0, 100);
+  return to > p.expected ? { from: p.expected, to } : null;
+}
+
 function windowsOf(raw) {
   return Array.isArray(raw)
     ? raw.filter((w) => w && typeof w === "object").map((w) => ({
@@ -225,6 +232,7 @@ function cardOf(raw, now, feedAge) {
     return {
       label: w.label, used: w.used_pct, pct: pctText(w.used_pct), reset: formatReset(w.reset_at, now),
       primary: isPrimary, full: w.used_pct !== null && w.used_pct >= 98, pace: p, expected: p ? p.expected : null,
+      over: overshoot(w.used_pct, p),
     };
   });
 
@@ -252,7 +260,8 @@ function cardOf(raw, now, feedAge) {
   else if (row.kind === "spend") chip = { text: (row.detail || row.amount || "").replace(/ left$/, ""), used: null };
   else if (head) {
     const hp = stale ? null : pace(head, now);
-    chip = { text: pctText(head.used_pct), used: head.used_pct, tone: hp ? hp.tone : "plain", expected: hp ? hp.expected : null };
+    chip = { text: pctText(head.used_pct), used: head.used_pct, tone: hp ? hp.tone : "plain", expected: hp ? hp.expected : null,
+      over: overshoot(head.used_pct, hp) };
   } else chip = null;
 
   return {

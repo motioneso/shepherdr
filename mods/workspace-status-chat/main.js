@@ -54,7 +54,9 @@ export default class WorkspaceStatus extends View {
           .child(div().text_color(t.muted).child(c.short))
           .when(used !== null, (el) => el.child(div().relative().w(24).h(4).flex_none().rounded(2).bg(t.border)
             .when(used > 0, (el) => el.child(div().absolute().left(0).top(0).h_full().w(`${Math.min(100, used)}%`).rounded(2)
-              .bg(c.stale ? t.dim : used >= 98 ? red() : c.color)))))
+              .bg(c.stale ? t.dim : used >= 98 ? red() : c.color)))
+            .when(Boolean(c.chip.over), (el) => el.child(div().absolute().left(`${c.chip.over.from}%`).top(0).h_full()
+              .w(`${c.chip.over.to - c.chip.over.from}%`).rounded_r(2).bg(red())))))
           .child(div().text_color(c.stale ? amber() : TONES[c.chip.tone] ?? t.foreground).child(c.chip.text));
       }));
   }

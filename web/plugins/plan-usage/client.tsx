@@ -93,6 +93,7 @@ function UsageChips() {
           {c.chip.used !== null ? (
             <span className="relative h-1 w-6 shrink-0 overflow-hidden rounded-full bg-line2">
               {c.chip.used > 0 ? <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.min(100, c.chip.used)}%`, background: chipColor(c) }} /> : null}
+              <Over over={c.chip.over} className="absolute inset-y-0 rounded-r-full" />
             </span>
           ) : null}
           <span className="text-fg tabular-nums" style={{ color: c.stale ? TONES.stale : TONES[c.chip.tone] ?? undefined }}>{c.chip.text}</span>
@@ -120,6 +121,7 @@ function UsageButton({ place }: { place: Place }) {
           : (
             <span key={c.name} className="relative h-3.5 w-1.5 overflow-hidden rounded-[2px]" style={{ background: `color-mix(in srgb, ${c.color} 25%, transparent)` }}>
               <span className="absolute inset-x-0 bottom-0" style={{ height: `${Math.min(100, Math.max(0, c.chip.used))}%`, background: chipColor(c) }} />
+              {c.chip.over ? <span data-over className="absolute inset-x-0" style={{ bottom: `${c.chip.over.from}%`, height: `${c.chip.over.to - c.chip.over.from}%`, background: 'var(--need)' }} /> : null}
             </span>
           ))}
       </span>
@@ -128,10 +130,17 @@ function UsageButton({ place }: { place: Place }) {
   )
 }
 
-function Bar({ used, color, expected }: { used: number | null; color: string; expected: number | null }) {
+type Span = { from: number; to: number } | null
+
+/** The red stretch past the pace tick, over a bar's fill */
+const Over = ({ over, className }: { over: Span; className: string }) =>
+  over ? <span data-over className={className} style={{ left: `${over.from}%`, width: `${over.to - over.from}%`, background: 'var(--need)' }} /> : null
+
+function Bar({ used, color, expected, over }: { used: number | null; color: string; expected: number | null; over: Span }) {
   return (
     <div className="relative h-1.5 min-w-0 flex-1 rounded-full bg-line2">
       {used ? <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.min(100, used)}%`, background: color }} /> : null}
+      <Over over={over} className="absolute inset-y-0 rounded-r-full" />
       {expected !== null ? <div className="absolute -top-0.5 h-2.5 w-0.5 bg-fg opacity-50" style={{ left: `${expected}%` }} /> : null}
     </div>
   )
@@ -158,7 +167,7 @@ function Card({ c }: { c: any }) {
               <div key={w.label} className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-2 text-[0.75rem]">
                   <span className="w-[74px] shrink-0 truncate text-fg2">{w.label}</span>
-                  <Bar used={w.used} color={c.stale ? 'var(--fg3)' : w.full ? 'var(--need)' : c.color} expected={w.expected} />
+                  <Bar used={w.used} color={c.stale ? 'var(--fg3)' : w.full ? 'var(--need)' : c.color} expected={w.expected} over={w.over} />
                   <span className={w.used === null ? 'w-[72px] shrink-0 text-right text-fg3' : 'w-[72px] shrink-0 text-right'}>{w.pct}</span>
                 </div>
                 <div className="flex gap-2 pl-[82px] text-[0.6875rem] text-fg3">
