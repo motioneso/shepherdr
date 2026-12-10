@@ -13,7 +13,7 @@
     "about": "The Bellwethr layout: sidebar, tab bar, chat pane header, status bar, toasts, menus, dialogs and these settings.",
     "layouts": ["shepherdr"],
     "mods": ["spaces-chat", "tabs-tasks", "pane-chat", "workspace-chrome-shepherdr", "workspace-status-chat", "toasts",
-      "menu-tasks", "new-menu-tasks", "confirm-chat", "prompt-chat", "newspace", "shepherdr-settings"],
+      "menu-tasks", "new-menu-tasks", "confirm-chat", "prompt-chat", "newspace", "shepherdr-settings", "plan-usage"],
     "blocks": ["spaces", "sidebar-footer", "tabs", "status", "toasts"],
     "keys": ["layout:shepherdr ctrl-shift-w", "layout:shepherdr ctrl-shift-n", "layout:shepherdr f2", "layout:shepherdr shift-f2",
       "global alt-1", "global alt-2", "global alt-3", "global alt-4", "global alt-5", "global alt-6", "global alt-7", "global alt-8",

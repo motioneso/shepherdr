@@ -49,25 +49,27 @@ secrets.js: chat shepherdr-settings tabs-tasks
 service.js: chat shepherdr-settings tabs-tasks
 bridge.js: tabs-tasks
 machines.js: spaces-chat shepherdr-settings
-ui.js: accept-card artifacts chat chat-call chat-image chat-models chat-react coordinator jump toasts menu-tasks new-menu-tasks newspace pane-chat shepherdr-settings spaces-chat tabs-tasks task-browser task-changes task-files task-pr tasks tasks-menu workspace-chrome-shepherdr workspace-status-chat confirm-chat prompt-chat machine-add-chat keybinds
+ui.js: accept-card artifacts chat chat-call chat-image chat-models chat-react coordinator jump toasts menu-tasks new-menu-tasks newspace pane-chat shepherdr-settings spaces-chat tabs-tasks task-browser task-changes task-files task-pr tasks tasks-menu workspace-chrome-shepherdr workspace-status-chat confirm-chat prompt-chat machine-add-chat keybinds plan-usage
 artview.js: accept-card artifacts chat chat-image jump
 artifact-sidebar.js: chat-image jump
 addons.js: chat pane-chat shepherdr-settings tabs-tasks
 live.js: chat coordinator jump menu-tasks new-menu-tasks newspace pane-chat shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
 core/bg-jobs.js: chat
 bridge-merge.js: tabs-tasks
-core/logos/antigravity.svg: tasks
-core/logos/claude.svg: tasks
-core/logos/codex.svg: tasks
+core/logos/antigravity.svg: tasks plan-usage
+core/logos/claude.svg: tasks plan-usage
+core/logos/codex.svg: tasks plan-usage
 core/logos/deepseek.svg: tasks
-core/logos/kimi.svg: tasks
+core/logos/kimi.svg: tasks plan-usage
 core/logos/mimo.svg: tasks
 core/logos/minimax.svg: tasks
-core/logos/muse.svg: tasks
-core/logos/opencode.svg: tasks
+core/logos/muse.svg: tasks plan-usage
+core/logos/opencode.svg: tasks plan-usage
 core/logos/qwen.svg: tasks
 core/logos/zai.svg: tasks
 own-pane.js: chat pane-chat coordinator menu-tasks new-menu-tasks newspace shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
 core/chat-label.js: chat pane-chat coordinator menu-tasks new-menu-tasks newspace shepherdr-settings spaces-chat tabs-tasks tasks workspace-status-chat
 core/broadcast.js: coordinator
 deafen.js: pane-chat coordinator
+core/usage.js: plan-usage workspace-status-chat
+usage-source.js: plan-usage workspace-status-chat
