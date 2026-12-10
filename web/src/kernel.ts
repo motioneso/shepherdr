@@ -111,6 +111,8 @@ export interface Registry {
   topBars: FC[]
   /** beside Settings at the foot of the spaces list, on a phone in the drawer's: there whatever is open (plan limits) */
   sideFoot: { order: number; View: FC }[]
+  /** in the status bar, after the branch and Needs you, at its right end (plan usage readings) */
+  statusBar: { order: number; View: FC }[]
   /** under the task list: place is its one space, else the place picked; list, what it shows (listView) */
   tasksFooter: FC<{ place: Place; list?: ListView }>[]
   /** keyboard: return true when handled */
@@ -128,6 +130,7 @@ export const registry: Registry = {
   chatTail: [],
   placeHeader: [],
   sideFoot: [],
+  statusBar: [],
   placeMark: [],
   placeMenu: [],
   agentHeader: [],
@@ -171,6 +174,7 @@ export function installPlugins(plugins: ClientPlugin[], enabled: string[], user:
   registry.chatTail.sort(byOrder)
   registry.placeHeader.sort(byOrder)
   registry.sideFoot.sort(byOrder)
+  registry.statusBar.sort(byOrder)
   registry.placeMark.sort(byOrder)
   registry.placeMenu.sort(byOrder)
   registry.agentHeader.sort(byOrder)

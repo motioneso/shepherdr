@@ -7,6 +7,8 @@
     <meta name="description" content="Your agents, tasks and chats from a phone, tablet or desktop." />
     <meta name="theme-color" content="#ffffff" />
     <script>
+      /* tailscale serve --set-path drops the slash (/shepherdr), so relative assets would load from the root: add it */
+      if (!location.pathname.endsWith('/')) location.replace(location.pathname + '/' + location.search + location.hash)
       /* the appearance picked on this device (src/theme.ts), on the page before the first paint: no flash of the other */
       (function () {
         var a = null
