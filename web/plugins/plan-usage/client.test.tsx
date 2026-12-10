@@ -29,7 +29,7 @@ const row = (over: Record<string, unknown>) => ({
   detail: '', amount: null, reason: null, stale_secs: 0, five_hour_pct: null, provider_id: 'claude', plan_label: 'Max',
   windows: [{ label: 'Weekly', used_pct: 76, window_secs: WEEK, reset_at: iso(211260), group: '' }], credits: null, ...over,
 })
-const FEED = JSON.stringify({
+let FEED = JSON.stringify({
   written_at: iso(-30),
   rows: [
     row({}),
@@ -220,4 +220,30 @@ test('the page adds the slash tailscale serve drops, and its theme script still 
   expect(go('/shepherdr/')).toEqual([])
   expect(go('/')).toEqual([])
   expect(go('/shepherdr/index.html', '?place=all')).toEqual([])
+})
+
+test('a plan with a spent window reads as used up, in red, in the status bar and the panel', async () => {
+  const before = FEED
+  FEED = JSON.stringify({ written_at: iso(-30), rows: [row({ name: 'OpenCode Go', provider_id: 'opencodego', plan_label: '', used_pct: 0, windows: [
+    { label: 'Weekly', used_pct: 0, window_secs: WEEK, reset_at: iso(320000), group: '' },
+    { label: 'Monthly', used_pct: 100, window_secs: 2592000, reset_at: iso(950400), group: '' },
+  ] })] })
+  try {
+    await show('desktop')
+    await act(async () => openPlanUsage(true))
+    await settle()
+    const chips = host.querySelector('footer button')!
+    expect(chips.getAttribute('aria-label')).toBe('Plan usage: Go used up')
+    const reading = [...chips.querySelectorAll<HTMLElement>('span')].find((s) => s.textContent === 'used up')!
+    expect(reading.style.color).toBe('#f05252')
+    const plans = [...host.querySelectorAll<HTMLElement>('[role=dialog] button')].find((b) => b.textContent === 'Plans')!
+    await act(async () => plans.click())
+    await settle()
+    const head = [...host.querySelectorAll<HTMLElement>('[role=dialog] section span')].find((s) => s.textContent?.startsWith('Monthly limit used up'))!
+    expect(head.textContent).toMatch(/^Monthly limit used up · resets [A-Z][a-z]{2} \d{1,2}$/)
+    expect(head.style.color).toBe('#f05252')
+    expect(host.querySelector('[role=dialog]')!.textContent).not.toContain('Lasts until reset')
+  } finally {
+    FEED = before
+  }
 })

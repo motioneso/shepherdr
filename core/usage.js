@@ -34,7 +34,7 @@ export const USAGE_PROVIDERS = {
 const UNKNOWN = { color: "#8a8f98", logo: null };
 
 // Pace colours (usage_panel/colors.py), by tone.
-export const TONES = { reserve: "#3dc77a", on: "#5ca3fa", deficit: "#f05252", stale: "#eb8f38", muted: null, plain: null };
+export const TONES = { reserve: "#3dc77a", on: "#5ca3fa", deficit: "#f05252", spent: "#f05252", stale: "#eb8f38", muted: null, plain: null };
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const time = (v) => {
@@ -69,6 +69,15 @@ function clock(t, now) {
   const hm = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   if (at.toDateString() === today.toDateString()) return hm;
   return `${at.toLocaleDateString("en-US", { month: "short" })} ${at.getDate()}, ${hm}`;
+}
+
+// "3:32 PM" today, else "Dec 21"; "" when unknown or past.
+function resetDay(resetAt, now) {
+  const t = time(resetAt);
+  if (t === null || t <= now) return "";
+  const at = new Date(t);
+  if (at.toDateString() === new Date(now).toDateString()) return at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${at.toLocaleDateString("en-US", { month: "short" })} ${at.getDate()}`;
 }
 
 // "Resets in 2d 10h · Dec 12, 10:00 AM" (text.py format_reset, style "both"); "" when unknown or past.
@@ -189,6 +198,25 @@ function headlineWindow(row) {
   return primaryWindow(row);
 }
 
+// A window spent to its limit blocks its pool until it resets. A plan is one pool, except Gemini's, one per model
+// group (idle ones included): the plan is used up once every pool has a spent window. Returns the spent window
+// that resets last, or null while any pool is usable.
+function spentWindow(row, shown) {
+  const ws = row.windows.length ? row.windows : shown;
+  const pool = (w) => (row.provider_id === "antigravity" ? w.group : "");
+  const pools = new Set(ws.map(pool));
+  const spent = ws.filter((w) => w.used_pct !== null && w.used_pct >= 100);
+  if (!spent.length || pools.size !== new Set(spent.map(pool)).size) return null;
+  const at = (w) => time(w.reset_at) ?? Infinity;
+  return spent.reduce((a, b) => (at(b) > at(a) ? b : a));
+}
+
+// "Monthly limit used up · resets Dec 21"
+function spentText(w, now) {
+  const when = resetDay(w.reset_at, now);
+  return `${w.label ? `${w.label} limit` : "Limit"} used up${when ? ` · resets ${when}` : ""}`;
+}
+
 // "2 reset credits (exp Dec 12)" and the like (text.py format_credits).
 function credits(c) {
   if (!c || typeof c !== "object") return "";
@@ -225,9 +253,12 @@ function cardOf(raw, now, feedAge) {
   const stale = row.kind !== "nodata" && (row.stale_secs >= ROW_STALE_SECS || feedAge > FEED_STALE_SECS);
   const { shown, notes } = shownWindows(row);
   const primary = primaryWindow(row);
+  // A spent window outranks every other reading: the plan's other windows lose their pace (their "Lasts until
+  // reset" would be wrong), its headline and chip say it is used up.
+  const spent = row.kind === "nodata" ? null : spentWindow(row, shown);
 
   const windows = shown.map((w) => {
-    const p = stale ? null : pace(w, now);
+    const p = stale || (spent && w.used_pct < 100) ? null : pace(w, now);
     const isPrimary = w.window_secs === WEEK || shown.length === 1;
     return {
       label: w.label, used: w.used_pct, pct: pctText(w.used_pct), reset: formatReset(w.reset_at, now),
@@ -243,6 +274,7 @@ function cardOf(raw, now, feedAge) {
     const p = stale ? null : pace(primary, now);
     status = p ? { text: p.left, tone: p.tone } : { text: primary.used_pct === null ? "no reading" : `${pctText(primary.used_pct)} used`, tone: "plain" };
   } else status = { text: "no reading", tone: "muted" };
+  if (spent) status = { text: spentText(spent, now), tone: "spent" };
   if (stale) status = { text: `Stale · ${formatAge(age).replace(" ago", " old")}`, tone: "stale", was: status.text };
 
   const footer = [];
@@ -258,6 +290,7 @@ function cardOf(raw, now, feedAge) {
   let chip;
   if (row.kind === "balance") chip = { text: (row.amount ?? "").replace(/ left$/, ""), used: null };
   else if (row.kind === "spend") chip = { text: (row.detail || row.amount || "").replace(/ left$/, ""), used: null };
+  else if (spent) chip = { text: "used up", used: 100, tone: "spent", expected: null, over: null };
   else if (head) {
     const hp = stale ? null : pace(head, now);
     chip = { text: pctText(head.used_pct), used: head.used_pct, tone: hp ? hp.tone : "plain", expected: hp ? hp.expected : null,

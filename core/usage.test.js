@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { FEED_STALE_SECS, feedLine, formatAge, formatEta, overshoot, pace, parseFeed, parsePicks, picksLine } from "./usage.js";
+import { FEED_STALE_SECS, TONES, feedLine, formatAge, formatEta, overshoot, pace, parseFeed, parsePicks, picksLine } from "./usage.js";
 
 const NOW = Date.parse("2026-12-10T07:00:00Z");
 const iso = (secsFromNow) => new Date(NOW + secsFromNow * 1000).toISOString();
@@ -139,6 +139,49 @@ describe("the feed", () => {
     expect(one(row({ stale_secs: 120 })).chip.over).toBeNull();
     expect(overshoot(130, { tone: "deficit", expected: 40 })).toEqual({ from: 40, to: 100 });
     expect(overshoot(null, { tone: "deficit", expected: 40 })).toBeNull();
+  });
+
+  test("a spent monthly window marks the whole plan used up, in red, until it resets", () => {
+    const go = one(row({ name: "OpenCode Go", provider_id: "opencodego", plan_label: "", used_pct: 0,
+      windows: [
+        { label: "5-hour", used_pct: 0, window_secs: 18000, reset_at: iso(15000), group: "" },
+        { label: "Weekly", used_pct: 0, window_secs: WEEK, reset_at: iso(320000), group: "" },
+        { label: "Monthly", used_pct: 100, window_secs: 2592000, reset_at: iso(11 * 86400), group: "" },
+      ] }));
+    expect(go.status).toEqual({ text: expect.stringMatching(/^Monthly limit used up · resets Dec 2[01]$/), tone: "spent" });
+    expect(TONES.spent).toBe(TONES.deficit);
+    // the usable windows no longer claim to last until reset
+    expect(go.windows.map((w) => w.pace && w.pace.right)).toEqual([null, null, "Runs out now"]);
+    expect(go.windows.map((w) => w.expected === null)).toEqual([true, true, false]);
+    // the status-bar chip reads as spent, not as the weekly 0%
+    expect(go.chip).toMatchObject({ text: "used up", used: 100, tone: "spent", over: null });
+
+    // under 100% is still a reading, not used up
+    const near = one(row({ windows: [{ label: "Weekly", used_pct: 99, window_secs: WEEK, reset_at: iso(211260), group: "" }], used_pct: 99 }));
+    expect(near.status.tone).toBe("deficit");
+    expect(near.chip.text).toBe("99%");
+
+    // a reset later today names the time
+    const today = one(row({ windows: [{ label: "5-hour", used_pct: 100, window_secs: 18000, reset_at: iso(60), group: "" }], used_pct: 100 }));
+    expect(today.status.text).toMatch(/^5-hour limit used up · resets \d{1,2}:\d{2} [AP]M$/);
+
+    // a stale reading keeps the stale label and remembers it was used up
+    expect(one(row({ windows: [{ label: "Weekly", used_pct: 100, window_secs: WEEK, reset_at: iso(9000), group: "" }], stale_secs: 120 })).status)
+      .toMatchObject({ tone: "stale", was: expect.stringMatching(/^Weekly limit used up/) });
+  });
+
+  test("Gemini is used up only once every model pool has a spent window", () => {
+    const gemini = (claude) => one(row({ name: "Google AI Pro", provider_id: "antigravity", plan_label: "", used_pct: 100,
+      windows: [
+        { label: "Gemini · Weekly", used_pct: 100, window_secs: WEEK, reset_at: iso(200000), group: "Gemini" },
+        { label: "Gemini · 5h", used_pct: 16, window_secs: 18000, reset_at: iso(9000), group: "Gemini" },
+        { label: "Claude & GPT · Weekly", used_pct: claude, window_secs: WEEK, reset_at: claude ? iso(300000) : null, group: "Claude & GPT" },
+      ] }));
+    expect(gemini(0).status.tone).not.toBe("spent");
+    expect(gemini(0).chip.text).not.toBe("used up");
+    const both = gemini(100);
+    expect(both.status.text).toMatch(/^Claude & GPT · Weekly limit used up · resets /);
+    expect(both.chip.text).toBe("used up");
   });
 
   test("a full window and the plan pill", () => {
