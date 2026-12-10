@@ -1,7 +1,8 @@
 // The status bar, as the window's (mods/workspace-status-chat): the shown space's machine as the sidebar names it,
 // its branch, the red Needs you badge (the Tasks panel's count, everywhere) when something needs you, and at its
-// right end what plugins add (plan usage readings). No agent count: the Tasks panel shows the work. Wider than a phone, under everything; a phone has no room for it, and says
-// the same elsewhere (the machine over its spaces, the branch on the space's row, Needs you on Tasks).
+// right end what plugins add (plan usage readings). No agent count: the Tasks panel shows the work. Wider than a phone,
+// under everything; a phone has no room for it, and says the same elsewhere (the machine over its spaces, the branch on
+// the space's row, Needs you on Tasks, plan usage in the coordinator's header).
 // The window's last item, its palette key ("Ctrl+Shift+P  Commands"), opens Herdr's own command palette, which the web
 // app has none of: Jump ("Search or jump to") is in the sidebar.
 import { registry, useStore } from './kernel.ts'

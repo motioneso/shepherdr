@@ -172,7 +172,7 @@ test('the sheet never outgrows a short desktop window', async () => {
 
 test('the page adds the slash tailscale serve drops, so its relative assets load', () => {
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8')
-  const line = html.split('\n').find((l) => l.includes("location.pathname.endsWith('/')"))!
+  const line = html.split('\n').find((l) => l.includes('.test(location.pathname)'))!
   const go = (pathname: string, search = '', hash = '') => {
     const went: string[] = []
     new Function('location', line)({ pathname, search, hash, replace: (u: string) => went.push(u) })
@@ -181,4 +181,5 @@ test('the page adds the slash tailscale serve drops, so its relative assets load
   expect(go('/shepherdr', '?place=all', '#accept=GENE-1')).toEqual(['/shepherdr/?place=all#accept=GENE-1'])
   expect(go('/shepherdr/')).toEqual([])
   expect(go('/')).toEqual([])
+  expect(go('/shepherdr/index.html', '?place=all')).toEqual([])
 })
