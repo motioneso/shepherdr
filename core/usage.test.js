@@ -179,9 +179,20 @@ describe("the feed", () => {
       ] }));
     expect(gemini(0).status.tone).not.toBe("spent");
     expect(gemini(0).chip.text).not.toBe("used up");
+    // the plan frees up when its first pool resets: Gemini's, in 200000 s, before Claude & GPT's in 300000 s
     const both = gemini(100);
-    expect(both.status.text).toMatch(/^Claude & GPT · Weekly limit used up · resets /);
+    expect(both.status.text).toMatch(/^Gemini · Weekly limit used up · resets /);
     expect(both.chip.text).toBe("used up");
+  });
+
+  test("a used-up plan sorts after the plans still judged on pace, and a money plan keeps its balance", () => {
+    const spent = row({ name: "OpenCode Go", provider_id: "opencodego", used_pct: 100,
+      windows: [{ label: "Monthly", used_pct: 100, window_secs: 2592000, reset_at: iso(86400), group: "" }] });
+    const f = parseFeed(feed([spent, row()]), NOW);
+    expect(f.cards.map((c) => c.name)).toEqual(["Claude Max", "OpenCode Go"]);
+    const money = one(row({ name: "Kimi", provider_id: "kimi", kind: "balance", amount: "$13.09 left",
+      windows: [{ label: "Monthly", used_pct: 100, window_secs: 2592000, reset_at: iso(86400), group: "" }] }));
+    expect(money.status).toMatchObject({ text: "$13.09 left", bold: true });
   });
 
   test("a full window and the plan pill", () => {

@@ -199,16 +199,21 @@ function headlineWindow(row) {
 }
 
 // A window spent to its limit blocks its pool until it resets. A plan is one pool, except Gemini's, one per model
-// group (idle ones included): the plan is used up once every pool has a spent window. Returns the spent window
-// that resets last, or null while any pool is usable.
+// group (idle ones included): the plan is used up once every pool has a spent window. Returns the window whose
+// reset frees the plan first (each pool's last-resetting spent window, then the earliest of those), or null.
 function spentWindow(row, shown) {
+  if (row.kind !== "pace" && row.kind !== "usage") return null;
   const ws = row.windows.length ? row.windows : shown;
   const pool = (w) => (row.provider_id === "antigravity" ? w.group : "");
-  const pools = new Set(ws.map(pool));
-  const spent = ws.filter((w) => w.used_pct !== null && w.used_pct >= 100);
-  if (!spent.length || pools.size !== new Set(spent.map(pool)).size) return null;
   const at = (w) => time(w.reset_at) ?? Infinity;
-  return spent.reduce((a, b) => (at(b) > at(a) ? b : a));
+  const blocked = new Map();
+  for (const w of ws) {
+    if (w.used_pct === null || w.used_pct < 100) continue;
+    const b = blocked.get(pool(w));
+    if (!b || at(w) > at(b)) blocked.set(pool(w), w);
+  }
+  if (!blocked.size || blocked.size !== new Set(ws.map(pool)).size) return null;
+  return [...blocked.values()].reduce((a, b) => (at(b) < at(a) ? b : a));
 }
 
 // "Monthly limit used up · resets Dec 21"
