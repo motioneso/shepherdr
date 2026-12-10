@@ -65,3 +65,32 @@ Never point `--root` at the real home for a try, and never start Herdr or herdr-
 - Repo topics: add `herdr-layout` (the listing), keep `herdr` and `shepherdr`, and drop `herdr-plugin` (the
   terminal-plugin card; `herdr-plugin.toml` is gone from main, 2.1 stays installable from `v2.1`).
 - Tag `v3.0.0` and the GitHub release only after the person says yes; patch bumps after that.
+
+## A coordinator's own launch additions
+
+For one space, set `spaces["<space id>"].coordinator_launch` in `~/.herdr/shepherdr.json`.
+It is separate from the coordinator's model choice, so changing that choice keeps the additions.
+The coordinator input guard reads this block on every start, including resumed and fresh restarts:
+
+```json
+{
+  "env": { "TELEGRAM_STATE_DIR": "~/.claude/channels/telegram-design" },
+  "claude_args": ["--channels", "plugin:telegram@claude-plugins-official"],
+  "claude_settings": { "enabledPlugins": { "telegram@claude-plugins-official": true } }
+}
+```
+
+Create the bot's private settings directory first, with its token in `.env` (mode 600) and its
+allowed-account policy in `access.json`. Never store tokens in Shepherdr settings. The environment
+applies to that space's coordinator only; Claude arguments and settings apply when its CLI is Claude.
+Settings merge recursively into the rebuilt inline `--settings`, preserving the selected speed.
+Use the settings block for plugin enabling; launch arguments cannot supply settings or select a
+conversation. Restart keeps its own conversation choice. `~/` values expand on the launch machine.
+
+Telegram requires an explicit, absolute, separate state directory in this space's launch environment.
+An inherited variable is insufficient, and the main bot's default directory is refused. An inherited
+`TELEGRAM_BOT_TOKEN` is cleared so the plugin reads this directory's `.env`. Invalid launch
+settings stop startup. A bot-directory lock, held across CLI exec, prevents the replacement from polling
+until the old coordinator exits. A space without launch additions keeps its usual command/environment.
+Only restart the chosen coordinator, at a quiet moment, with its session resumed. Confirm a real message
+and reply through the new bot, and check the main bot's log for conflicts afterward.

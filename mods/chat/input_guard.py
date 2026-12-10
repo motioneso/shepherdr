@@ -16,6 +16,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import deafen as d
+import coordinator_launch as launch
 
 START, END = b'\x1b[200~', b'\x1b[201~'
 ENABLE, DISABLE = b'\x1b[?2004h', b'\x1b[?2004l'
@@ -320,13 +321,16 @@ class Guard:
 
 def run(argv):
     address = os.environ.get('HC_TERMINAL_ID')
+    terminal = d.coordinator(address) if address else {}
+    argv, env = launch.prepare(argv, terminal)
     if not address:
-        os.execvp(argv[0], argv)
-    terminal = d.coordinator(address)
+        launch.poll_lock(argv, env)
+        os.execvpe(argv[0], argv, env)
     old = termios.tcgetattr(0)
     pid, master = pty.fork()
     if pid == 0:
-        os.execvp(argv[0], argv)
+        launch.poll_lock(argv, env)
+        os.execvpe(argv[0], argv, env)
     guard = Guard(terminal, master)
     def resize(*_):
         try:
