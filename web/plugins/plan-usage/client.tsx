@@ -9,7 +9,7 @@ import { Sheet, SheetClose } from '@client/Stack.tsx'
 import { Tab, Tabs } from '@client/ui.tsx'
 import * as U from '@core/usage.js'
 
-const { parseFeed, parsePicks, feedLine, picksLine, TONES } = U as any
+const { parseFeed, parsePicks, feedLine, picksLine, formatAge, TONES } = U as any
 
 type Feed = { state: 'fresh' | 'stale' | 'missing' | 'broken'; cards: any[]; age: number | null }
 type Data = { on: string | null; feed: Feed; picks: any | null; at: number }
@@ -170,7 +170,7 @@ function PlanUsage() {
   const close = () => openPlanUsage(false)
   const feed = d?.feed
   const where = d?.on ?? ''
-  const line = !d ? 'Loading...' : tab === 'plans' ? feedLine(feed, where) : d.picks ? picksLine(d.picks) : 'Asking the model picker...'
+  const line = !d ? 'Loading...' : tab === 'plans' ? feedLine(feed, where) : d.picks ? `${picksLine(d.picks)} · ${formatAge((Date.now() - d.at) / 1000)}` : 'Asking the model picker...'
   const warn = tab === 'plans' ? !!feed && feed.state !== 'fresh' : !!d?.picks && !d.picks.ok
   const cols: any[][] = [[], []]
   ;(feed?.cards ?? []).forEach((c: any, i: number) => cols[i % 2].push(c))
