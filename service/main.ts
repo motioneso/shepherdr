@@ -46,6 +46,7 @@ import { Machines } from "./machines.ts";
 import { Push, alertsOf, agentAlerts } from "./push.ts";
 import { dictate } from "./dictate.ts";
 import { sh, exec } from "./model.ts";
+import { planUsage } from "./usage.ts";
 import { folders, newSpace, newSpaceInfo } from "./spaces.ts";
 import { kindOf } from "../core/chat-reader.js";
 import * as SL from "../core/slash.js";
@@ -579,6 +580,7 @@ async function handle(req: Request, srv: Srv, url: URL, path: string, socket: bo
       try { return json({ ok: true, text: settings.template(body.role, typeof body.text === "string" ? body.text : undefined) }); }
       catch (err) { return json({ ok: false, error: (err as Error).message }); }
     }
+    if (body?.type === "plan-usage") return json(await planUsage((argv, on, t) => exec(hub, argv, on, t), model.machineNames(), body.picks === true));
     if (body?.type === "limits-check") { await machines.checkNow(); return json({ ok: true }); }
     if (body?.type === "serve-from") {
       // Settings › Web's Serve from: the move runs on (the page sees it in Settings › Web as it goes)

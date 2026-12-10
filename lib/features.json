@@ -1195,6 +1195,34 @@
         "sync.ts",
         "serve-from.ts"
       ]
+    },
+    {
+      "id": "plan-usage",
+      "addon": "core",
+      "title": "Plan usage",
+      "core": [
+        "usage"
+      ],
+      "herdr": {
+        "mods": [
+          "plan-usage",
+          "workspace-status-chat"
+        ]
+      },
+      "web": {
+        "files": [
+          "plugins/plan-usage/client.tsx"
+        ]
+      },
+      "forms": {
+        "herdr": "Usage chips in the status bar; a click opens the Plan usage dialog (Plans, Model picker)",
+        "desktop": "Usage button in the coordinator header; opens the Plan usage dialog",
+        "tablet": "Same, one column of cards",
+        "phone": "Usage button in the header; a sheet with one column of cards"
+      },
+      "service": [
+        "usage.ts"
+      ]
     }
   ]
 }
