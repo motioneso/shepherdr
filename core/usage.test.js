@@ -1,0 +1,192 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { FEED_STALE_SECS, feedLine, formatAge, formatEta, pace, parseFeed, parsePicks, picksLine } from "./usage.js";
+
+const NOW = Date.parse("2026-12-10T07:00:00Z");
+const iso = (secsFromNow) => new Date(NOW + secsFromNow * 1000).toISOString();
+const WEEK = 604800;
+
+function row(over = {}) {
+  return {
+    name: "Claude Max", kind: "pace", taken_at: iso(-30), used_pct: 76, window_secs: WEEK, reset_at: iso(211260),
+    detail: "", amount: null, reason: null, stale_secs: 0, five_hour_pct: null, provider_id: "claude", plan_label: "Max",
+    windows: [{ label: "Weekly", used_pct: 76, window_secs: WEEK, reset_at: iso(211260), group: "" }], credits: null, ...over,
+  };
+}
+const feed = (rows, writtenAgo = 30) => JSON.stringify({ written_at: iso(-writtenAgo), rows });
+const one = (r, ago) => parseFeed(feed([r], ago), NOW).cards[0];
+
+describe("pace matches the usage window", () => {
+  const golden = JSON.parse(readFileSync(new URL("./usage.cases.json", import.meta.url), "utf8"));
+  const now = Date.parse(golden.now);
+  for (const c of golden.cases) {
+    test(`${c.used}% of ${c.window_secs}s, reset ${c.reset_at}`, () => {
+      const p = pace({ used_pct: c.used, window_secs: c.window_secs, reset_at: c.reset_at }, now);
+      if (c.pace === null) return expect(p).toBeNull();
+      expect(p.stage).toBe(c.pace.stage);
+      expect(p.left).toBe(c.pace.left);
+      expect(p.right).toBe(c.pace.right);
+      expect(p.expected).toBeCloseTo(c.pace.expected, 6);
+    });
+  }
+});
+
+describe("the feed", () => {
+  test("no file is missing, never a 0% card", () => {
+    for (const text of [null, undefined, ""]) {
+      const f = parseFeed(text, NOW);
+      expect(f.state).toBe("missing");
+      expect(f.cards).toEqual([]);
+    }
+    expect(feedLine(parseFeed(null, NOW), "xbmx-1")).toBe("No usage data on xbmx-1: the usage window isn't writing its feed");
+  });
+
+  test("a file that can't be read is broken", () => {
+    expect(parseFeed("{not json", NOW).state).toBe("broken");
+    expect(parseFeed(JSON.stringify({ rows: [] }), NOW).state).toBe("broken");
+    expect(parseFeed(JSON.stringify({ written_at: "yesterday", rows: [] }), NOW).state).toBe("broken");
+    expect(parseFeed(JSON.stringify({ written_at: iso(0), rows: "x" }), NOW).state).toBe("broken");
+  });
+
+  test("a fresh card shows its share, pace and reset like the usage window", () => {
+    const f = parseFeed(feed([row()]), NOW);
+    expect(f.state).toBe("fresh");
+    expect(feedLine(f)).toBe("Updated just now");
+    const c = f.cards[0];
+    expect(c.stale).toBe(false);
+    expect(c.color).toBe("#cc7c5e");
+    expect(c.status).toEqual({ text: "11% in deficit", tone: "deficit" });
+    expect(c.windows[0].pct).toBe("76%");
+    expect(c.windows[0].pace.right).toMatch(/^Runs out in /);
+    expect(c.windows[0].reset).toMatch(/^Resets in 2d 10h · /);
+    expect(c.chip).toMatchObject({ text: "76%", used: 76, tone: "deficit" });
+  });
+
+  test("a real 0% stays 0%, a missing reading never becomes 0%", () => {
+    const zero = one(row({ used_pct: 0, windows: [{ label: "Weekly", used_pct: 0, window_secs: WEEK, reset_at: iso(319260), group: "" }] }));
+    expect(zero.windows[0].pct).toBe("0%");
+    expect(zero.chip.text).toBe("0%");
+    const none = one(row({ used_pct: null, windows: [{ label: "Weekly", used_pct: null, window_secs: WEEK, reset_at: iso(1000), group: "" }] }));
+    expect(none.windows[0].pct).toBe("no reading");
+    expect(none.windows[0].used).toBeNull();
+    expect(none.chip.text).toBe("no reading");
+    expect(none.status.text).not.toMatch(/0%/);
+  });
+
+  test("a row the usage window couldn't refresh is stale: last share kept, no pace", () => {
+    const c = one(row({ stale_secs: 1320 }));
+    expect(c.stale).toBe(true);
+    expect(c.status.tone).toBe("stale");
+    expect(c.status.text).toBe("Stale · 22m old");
+    expect(c.status.was).toBe("76% used");
+    expect(c.windows[0].pct).toBe("76%");
+    expect(c.windows[0].pace).toBeNull();
+    expect(c.chip.tone).toBe("plain");
+  });
+
+  test("a feed the usage window stopped writing makes every card stale", () => {
+    const f = parseFeed(feed([row(), row({ name: "Kimi", kind: "spend", provider_id: "kimi", windows: [], used_pct: null, amount: "$0.00 this month", detail: "$13.09 left" })], FEED_STALE_SECS + 60), NOW);
+    expect(f.state).toBe("stale");
+    expect(f.cards.every((c) => c.stale)).toBe(true);
+    expect(feedLine(f)).toBe("Stale: the usage window last wrote 16m ago");
+  });
+
+  test("no-data and money rows", () => {
+    const f = parseFeed(feed([
+      row({ name: "Meta Muse", kind: "nodata", provider_id: "", windows: [], used_pct: null, reason: "muse not installed" }),
+      row({ name: "Kimi", kind: "spend", provider_id: "kimi", windows: [], used_pct: null, amount: "$0.00 this month", detail: "$13.09 left", plan_label: "API" }),
+      row({ name: "OpenRouter", kind: "balance", provider_id: "openrouter", windows: [], used_pct: null, amount: "$2.81 left" }),
+      row(),
+    ]), NOW);
+    expect(f.cards.map((c) => c.name)).toEqual(["Claude Max", "Kimi", "OpenRouter", "Meta Muse"]);
+    const [, kimi, or, muse] = f.cards;
+    expect(muse.status).toEqual({ text: "muse not installed", tone: "muted" });
+    expect(muse.chip).toBeNull();
+    expect(muse.stale).toBe(false);
+    expect(kimi.status.text).toBe("$0.00 this month");
+    expect(kimi.chip.text).toBe("$13.09");
+    expect(kimi.footer.map((x) => x.text)).toEqual(["$13.09 left"]);
+    expect(or.chip.text).toBe("$2.81");
+  });
+
+  test("Gemini's idle side pools fold into a note, its chip shows the tightest usable pool", () => {
+    const c = one(row({
+      name: "Google AI Pro", provider_id: "antigravity", plan_label: "AI Pro", used_pct: 77, windows: [
+        { label: "Gemini · Weekly", used_pct: 77, window_secs: WEEK, reset_at: iso(225180), group: "Gemini" },
+        { label: "Gemini · 5h", used_pct: 1, window_secs: 18000, reset_at: iso(16000), group: "Gemini" },
+        { label: "Claude & GPT · Weekly", used_pct: 0, window_secs: WEEK, reset_at: null, group: "Claude & GPT" },
+        { label: "Claude & GPT · 5h", used_pct: 0, window_secs: 18000, reset_at: null, group: "Claude & GPT" },
+      ],
+    }));
+    expect(c.windows.map((w) => w.label)).toEqual(["Gemini · Weekly", "Gemini · 5h"]);
+    expect(c.footer.map((x) => x.text)).toEqual(["Claude & GPT: 0% used"]);
+    expect(c.chip.text).toBe("77%");
+    expect(c.plan).toBe("");
+  });
+
+  test("a full window and the plan pill", () => {
+    const c = one(row({ name: "ChatGPT Pro", provider_id: "codex", plan_label: "Pro 5x", used_pct: 100,
+      windows: [{ label: "Weekly", used_pct: 100, window_secs: WEEK, reset_at: iso(1560), group: "" }],
+      credits: { reset_credits_count: 2, reset_credits_expires_at: "2026-12-12T22:27:29+00:00" } }));
+    expect(c.windows[0].full).toBe(true);
+    expect(c.windows[0].pace.right).toBe("Runs out now");
+    expect(c.plan).toBe("Pro 5x");
+    expect(c.footer[0].text).toMatch(/^2 reset credits \(exp Dec 1[23]\)$/);
+    expect(one(row()).plan).toBe("");
+  });
+
+  test("a nearly full five-hour window warns only while the reading is fresh", () => {
+    expect(one(row({ five_hour_pct: 85 })).footer[0]).toEqual({ text: "5h 85% used, nearly full", warn: true });
+    expect(one(row({ five_hour_pct: 85, taken_at: iso(-2000) })).footer).toEqual([]);
+  });
+
+  test("ages and durations", () => {
+    expect(formatAge(5)).toBe("just now");
+    expect(formatAge(125)).toBe("2m ago");
+    expect(formatAge(7300)).toBe("2h ago");
+    expect(formatAge(86400 * 3)).toBe("3d ago");
+    expect(formatEta(0)).toBe("now");
+    expect(formatEta(95520)).toBe("1d 2h");
+  });
+});
+
+describe("the picker's ranking", () => {
+  const all = {
+    source: "feed", order: ["build", "plan"],
+    tasks: {
+      plan: [{ model: "Opus 5.5", plan: "Claude Max", tier: 3, status: "pace_drop", reason: "ahead of pace, used last", hint: "claude", effort: "high" }],
+      build: [{ model: "glm-5.3", plan: "OpenCode Go", status: "ok", reason: "47 points in reserve" }, { model: "kimi-k3", plan: "OpenCode Go", status: "ok", reason: "" }],
+    },
+    left_out: { build: [{ model: "gpt-6.1-sol", plan: "ChatGPT Pro", reason: "the week is used up" }], plan: [] },
+  };
+
+  test("every task type in the picker's order, with the left-out models and why", () => {
+    const p = parsePicks(JSON.stringify(all));
+    expect(p.ok).toBe(true);
+    expect(p.tasks.map((t) => t.task)).toEqual(["build", "plan"]);
+    expect(p.tasks[0].top.model).toBe("glm-5.3");
+    expect(p.tasks[0].ranked.map((e) => e.model)).toEqual(["glm-5.3", "kimi-k3"]);
+    expect(p.tasks[0].leftOut).toEqual([{ model: "gpt-6.1-sol", plan: "ChatGPT Pro", reason: "the week is used up" }]);
+    expect(p.tasks[1].top).toMatchObject({ model: "Opus 5.5", effort: "high", status: "pace_drop" });
+    expect(picksLine(p)).toBe("From the live usage feed");
+  });
+
+  test("an llm-pick without the left-out list still ranks", () => {
+    const { left_out: _, ...old } = all;
+    const p = parsePicks(JSON.stringify({ ...old, source: "direct" }));
+    expect(p.tasks[0].leftOut).toEqual([]);
+    expect(picksLine(p)).toMatch(/read the plans directly/);
+  });
+
+  test("a task with nothing ranked has no top pick", () => {
+    const p = parsePicks(JSON.stringify({ source: "feed", order: ["image"], tasks: { image: [] } }));
+    expect(p.tasks[0].top).toBeNull();
+  });
+
+  test("bad output is not ok", () => {
+    for (const text of ["", "nope", "null", JSON.stringify({ source: "feed" })]) {
+      expect(parsePicks(text)).toEqual({ ok: false, source: null, tasks: [] });
+    }
+    expect(picksLine(parsePicks("x"))).toBe("The model picker didn't answer");
+  });
+});
