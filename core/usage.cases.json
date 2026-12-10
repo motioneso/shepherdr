@@ -1,0 +1,150 @@
+{
+ "//": "Golden cases from ~/llm-usage-panel usage_panel/model.py codexbar_pace (is_session = 5-hour window), now = 2026-12-10T07:00:00Z.",
+ "now": "2026-12-10T07:00:00+00:00",
+ "cases": [
+  {
+   "used": 51,
+   "window_secs": 604800,
+   "reset_at": "2026-12-13T19:00:00+00:00",
+   "pace": {
+    "stage": "on_track",
+    "left": "On pace",
+    "right": "Runs out in 3d 8h",
+    "expected": 50.0
+   }
+  },
+  {
+   "used": 15,
+   "window_secs": 604800,
+   "reset_at": "2026-12-13T19:00:00+00:00",
+   "pace": {
+    "stage": "far_behind",
+    "left": "35% in reserve",
+    "right": "Lasts until reset \u00b7 1.5\u00d7 headroom",
+    "expected": 50.0
+   }
+  },
+  {
+   "used": 76,
+   "window_secs": 604800,
+   "reset_at": "2026-12-12T17:41:00+00:00",
+   "pace": {
+    "stage": "ahead",
+    "left": "11% in deficit",
+    "right": "Runs out in 1d 10h",
+    "expected": 65.069444
+   }
+  },
+  {
+   "used": 100,
+   "window_secs": 604800,
+   "reset_at": "2026-12-10T07:26:00+00:00",
+   "pace": {
+    "stage": "on_track",
+    "left": "On pace",
+    "right": "Runs out now",
+    "expected": 99.742063
+   }
+  },
+  {
+   "used": 0,
+   "window_secs": 604800,
+   "reset_at": "2026-12-13T23:41:00+00:00",
+   "pace": {
+    "stage": "far_behind",
+    "left": "47% in reserve",
+    "right": "Lasts until reset",
+    "expected": 47.212302
+   }
+  },
+  {
+   "used": 77,
+   "window_secs": 604800,
+   "reset_at": "2026-12-12T21:33:00+00:00",
+   "pace": {
+    "stage": "far_ahead",
+    "left": "14% in deficit",
+    "right": "Runs out in 1d 7h",
+    "expected": 62.767857
+   }
+  },
+  {
+   "used": 1,
+   "window_secs": 18000,
+   "reset_at": "2026-12-10T11:40:00+00:00",
+   "pace": {
+    "stage": "slightly_behind",
+    "left": "6% in reserve",
+    "right": "Lasts until reset",
+    "expected": 6.666667
+   }
+  },
+  {
+   "used": 40,
+   "window_secs": 18000,
+   "reset_at": "2026-12-10T09:30:00+00:00",
+   "pace": {
+    "stage": "behind",
+    "left": "10% in reserve",
+    "right": "Lasts until reset",
+    "expected": 50.0
+   }
+  },
+  {
+   "used": 95,
+   "window_secs": 18000,
+   "reset_at": "2026-12-10T08:00:00+00:00",
+   "pace": {
+    "stage": "far_ahead",
+    "left": "15% in deficit",
+    "right": "Projected empty in 13m",
+    "expected": 80.0
+   }
+  },
+  {
+   "used": 60,
+   "window_secs": 2592000,
+   "reset_at": "2026-12-30T07:00:00+00:00",
+   "pace": {
+    "stage": "far_ahead",
+    "left": "27% in deficit",
+    "right": "Runs out in 6d 16h",
+    "expected": 33.333333
+   }
+  },
+  {
+   "used": 5,
+   "window_secs": 604800,
+   "reset_at": "2026-12-17T06:58:20+00:00",
+   "pace": {
+    "stage": "slightly_ahead",
+    "left": "5% in deficit",
+    "right": "Runs out in 32m",
+    "expected": 0.016534
+   }
+  },
+  {
+   "used": 30,
+   "window_secs": 604800,
+   "reset_at": "2026-12-18T09:26:40+00:00",
+   "pace": null
+  },
+  {
+   "used": 30,
+   "window_secs": 604800,
+   "reset_at": "2026-12-10T06:59:55+00:00",
+   "pace": null
+  },
+  {
+   "used": 100,
+   "window_secs": 2592000,
+   "reset_at": "2026-12-21T07:00:00+00:00",
+   "pace": {
+    "stage": "far_ahead",
+    "left": "37% in deficit",
+    "right": "Runs out now",
+    "expected": 63.333333
+   }
+  }
+ ]
+}
