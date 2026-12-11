@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ListsStore, readTaskLists, READ_CHUNK } from "./tasklists.js";
+import { ListsStore, READ_CHUNK } from "./tasklists.js";
 
 // A throwaway ~/.herdr/tasks shaped like Moss's: one big list that reads first, a smaller one after.
 function fixtureHome() {
@@ -292,4 +292,27 @@ test("drop() mid-chunk cancels remaining chunk exec calls", async () => {
   expect(r.busy).toBe(true);
   expect(chunkCalls).toBe(1);
   expect(store.byMachine.has("mac")).toBe(false);
+});
+
+async function readTaskLists(exec, machine = null, opts = {}) {
+  const store = new ListsStore(exec, opts);
+  const r = await store.load(machine, (d) => d);
+  if (r.error !== null) throw new Error(r.error);
+  return store.byMachine.get(machine ?? "") ?? [];
+}
+
+test("a failing large file does not hide another folder and recovers next poll", async () => {
+  const home = fixtureHome();
+  const real = shellExec(home);
+  let fail = true;
+  const store = new ListsStore(async (cmd, args) => {
+    if (fail && args[1] === READ_CHUNK) throw new Error("file changed during read");
+    return real(cmd, args);
+  }, { batchBytes: 100_000, chunkBytes: 100_000 });
+
+  await store.load("mac", build);
+  expect(folders(store)).toEqual(["/srv/x/general"]);
+  fail = false;
+  await store.load("mac", build);
+  expect(folders(store)).toEqual(FULL);
 });

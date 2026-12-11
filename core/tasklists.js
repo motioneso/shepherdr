@@ -154,6 +154,7 @@ export class ListsStore {
 
   async _run(args, machine, mine) {
     const r = await this.exec("sh", args, { on: machine ?? undefined });
+    if (r?.code === 127 && args[1] === READ_CHUNK) throw new Error("python3 is required to read large task lists");
     const text = r?.stdout;
     if (!listsComplete(text)) throw new Error("the read was cut short");
     if (mine) mine.at = this.now();
@@ -222,27 +223,36 @@ export class ListsStore {
           for (const [name, parsed] of parseBatch(text)) fetched.set(name, parsed);
         }
 
+        const failed = new Set();
+        let fileError;
         for (const entry of large) {
-          const res = await this._readChunked(entry, k, mine, machine);
-          if (res.cancelled || this.reads.get(k) !== mine) return { busy: true };
-          if (!res.vanished) fetched.set(entry.name, res.parsed);
+          if (this.reads.get(k) !== mine) return { busy: true };
+          try {
+            const res = await this._readChunked(entry, k, mine, machine);
+            if (res.cancelled) return { busy: true };
+            if (!res.vanished) fetched.set(entry.name, res.parsed);
+          } catch (e) {
+            failed.add(entry.name);
+            fileError = e;
+          }
         }
+        if (this.reads.get(k) !== mine) return { busy: true };
+        if (failed.size && !fetched.size && !removed) throw fileError;
 
         nextFiles = new Map();
         nextLists = [];
         for (const e of entries) {
-          let built;
+          let file = prevFiles.get(e.name);
           if (fetched.has(e.name)) {
             const parsed = fetched.get(e.name);
-            built = parsed ? build(parsed) : null;
-          } else if (prevFiles.get(e.name)?.sig === e.sig) {
-            built = prevFiles.get(e.name).built;
-          } else {
-            // File vanished between LIST_FILES and READ_FILES/READ_CHUNK.
-            continue;
+            file = { sig: e.sig, built: parsed ? build(parsed) : null };
+          } else if (!failed.has(e.name) && file?.sig !== e.sig) {
+            continue; // Disappeared after the directory listing.
           }
-          nextFiles.set(e.name, { sig: e.sig, built });
-          if (built) nextLists.push(built);
+          // A failed file keeps its last complete version and is retried next poll.
+          if (!file) continue;
+          nextFiles.set(e.name, file);
+          if (file.built) nextLists.push(file.built);
         }
         changed = true;
       }
@@ -259,13 +269,4 @@ export class ListsStore {
     this.byMachine.set(k, nextLists);
     return { again, error: null, changed: true };
   }
-}
-
-// One-shot helper (e.g. for Jump) that reads a machine's task lists using the same batched/chunked
-// protocol as ListsStore, throwing on failure or truncation.
-export async function readTaskLists(exec, machine = null, opts = {}) {
-  const store = new ListsStore(exec, opts);
-  const r = await store.load(machine, (d) => d);
-  if (r.error !== null) throw new Error(r.error);
-  return store.byMachine.get(machine ?? "") ?? [];
 }
