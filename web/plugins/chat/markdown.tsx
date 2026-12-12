@@ -28,8 +28,8 @@ const DONE = svg(['M12.416 3.376a.75.75 0 0 1 .208 1.04l-5 7.5a.75.75 0 0 1-1.15
 /** the reply as safe HTML: a copy button on each code block, and a bit of inline code copies when tapped. The marks
     go onto the sanitized elements themselves, never into the HTML as text, so nothing in the reply can turn into them.
     A link's or picture's title goes: nothing pops up on hover */
-export function toHtml(text: string) {
-  const root = DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { RETURN_DOM: true, FORBID_ATTR: ['title'] }) as HTMLElement
+export function toHtml(text: string | null | undefined) {
+  const root = DOMPurify.sanitize(marked.parse(text ?? '', { async: false }) as string, { RETURN_DOM: true, FORBID_ATTR: ['title'] }) as HTMLElement
   for (const pre of root.querySelectorAll('pre')) {
     const box = document.createElement('div')
     box.className = 'code'
