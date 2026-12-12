@@ -121,7 +121,7 @@ async function show(device: 'phone' | 'desktop') {
 test('wider than a phone, the status bar shows each plan reading and opens Plan usage', async () => {
   await show('desktop')
   const chips = host.querySelector('footer button')!
-  expect(chips.getAttribute('aria-label')).toBe('Plan usage: Codex 22%, Claude 76%')
+  expect(chips.getAttribute('aria-label')).toBe('Plan usage: Codex 22% used, Claude 76% used')
   expect(chips.textContent).toContain('Claude')
   expect(chips.textContent).toContain('76%')
   // the header button is the phone's way in; the status bar is the wider screens'
@@ -168,7 +168,7 @@ test('the status bar and header button share one read a minute, stopped once nei
 test('on a phone the header button carries the readings, and the picker lists each top model with its runners-up', async () => {
   await show('phone')
   const button = host.querySelector('button[aria-label^="Plan usage"]') as HTMLElement
-  expect(button.getAttribute('aria-label')).toBe('Plan usage: Codex 22%, Claude 76%')
+  expect(button.getAttribute('aria-label')).toBe('Plan usage: Codex 22% used, Claude 76% used')
   await act(async () => button.click())
   await settle()
   const dialog = host.querySelector('[role=dialog]')!
@@ -233,8 +233,8 @@ test('a plan with a spent window reads as used up, in red, in the status bar and
     await act(async () => openPlanUsage(true))
     await settle()
     const chips = host.querySelector('footer button')!
-    expect(chips.getAttribute('aria-label')).toBe('Plan usage: Go used up')
-    const reading = [...chips.querySelectorAll<HTMLElement>('span')].find((s) => s.textContent === 'used up')!
+    expect(chips.getAttribute('aria-label')).toBe('Plan usage: Go 100% used')
+    const reading = [...chips.querySelectorAll<HTMLElement>('span')].find((s) => s.textContent === '100% used')!
     expect(reading.style.color).toBe('#f05252')
     const plans = [...host.querySelectorAll<HTMLElement>('[role=dialog] button')].find((b) => b.textContent === 'Plans')!
     await act(async () => plans.click())

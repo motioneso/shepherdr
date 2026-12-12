@@ -10,11 +10,12 @@ import { Sheet, SheetClose } from '@client/Stack.tsx'
 import { Tab, Tabs } from '@client/ui.tsx'
 import clsx from 'clsx'
 import * as U from '@core/usage.js'
+import { parseFeed } from './feed.ts'
 
-const { parseFeed, parsePicks, feedLine, picksLine, formatAge, TONES } = U as any
+const { parsePicks, feedLine, picksLine, formatAge, TONES } = U as any
 
 type Feed = { state: 'fresh' | 'stale' | 'missing' | 'broken'; cards: any[]; age: number | null }
-type Data = { on: string | null; feed: Feed; picks: any | null; at: number }
+type Data = { rawFeed: string | null; on: string | null; feed: Feed; picks: any | null; at: number }
 
 /* what was last read, shared by the header button and the sheet */
 let data: Data | null = null
@@ -31,9 +32,10 @@ async function read(withPicks: boolean) {
     const r = await act({ type: 'plan-usage', picks: withPicks })
     const feed = parseFeed(r.feed ?? null)
     const picks = withPicks ? (r.picks ? parsePicks(r.picks) : parsePicks('')) : (data?.picks ?? null)
-    data = { on: r.on ?? null, feed, picks, at: withPicks ? Date.now() : (data?.at ?? 0) }
+    data = { rawFeed: r.feed ?? null, on: r.on ?? null, feed, picks, at: withPicks ? Date.now() : (data?.at ?? 0) }
   } catch {
-    // the server didn't answer: keep what was shown
+    // Keep the last real reading while allowing its stale age to advance.
+    if (data) data = { ...data, feed: parseFeed(data.rawFeed) }
   } finally {
     reading = false
     emit()
@@ -162,15 +164,15 @@ function Card({ c }: { c: any }) {
       {c.windows.length ? (
         <div className={c.stale ? 'flex flex-col gap-2 opacity-55' : 'flex flex-col gap-2'}>
           {c.windows.map((w: any) => {
-            const pace = w.pace ? (w.primary ? w.pace.right : [w.pace.left, w.pace.right].filter(Boolean).join(' · ')) : ''
+            const pace = w.pace?.right ?? ''
             return (
               <div key={w.label} className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-2 text-[0.75rem]">
-                  <span className="w-[74px] shrink-0 truncate text-fg2">{w.label}</span>
+                  <span className="w-[90px] shrink-0 text-fg2">{w.label}</span>
                   <Bar used={w.used} color={c.stale ? 'var(--fg3)' : w.full ? 'var(--need)' : c.color} expected={w.expected} over={w.over} />
                   <span className={w.used === null ? 'w-[72px] shrink-0 text-right text-fg3' : 'w-[72px] shrink-0 text-right'}>{w.pct}</span>
                 </div>
-                <div className="flex gap-2 pl-[82px] text-[0.6875rem] text-fg3">
+                <div className="flex gap-2 pl-[98px] text-[0.6875rem] text-fg3">
                   <span className="min-w-0 truncate">{w.reset}</span>
                   <span className="flex-1" />
                   {pace ? <span className="shrink-0" style={w.primary ? undefined : { color: TONES[w.pace.tone] }}>{pace}</span> : null}
