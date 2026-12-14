@@ -208,13 +208,6 @@
                                       "hidden": true
                                     }
                                   ]
-                                },
-                                {
-                                  "id": "tasks-thread-term",
-                                  "type": "block",
-                                  "content": {
-                                    "terminal": "xbmx-1/t3cf"
-                                  }
                                 }
                               ],
                               "active": "tasks-thread-chat"
