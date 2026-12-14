@@ -10,7 +10,7 @@ import { theme } from "herdr";
 import { asset, reply } from "./artifact.js";
 import { codeBlock, splitCode } from "./codecopy.js";
 import data from "./recipe-data.js";
-import { chartShapes, choiceReply, formReply, withIds } from "./recipe.js";
+import { chartShapes, choiceReply, formBlocks, formReply, withIds } from "./recipe.js";
 
 const TONE = { info: "surface", good: "done", warn: "working", bad: "blocked" };
 
@@ -27,6 +27,13 @@ export default class RecipeView extends View {
     this.inputs = new Map();   // a form field's InputState
     this.checks = new Map();   // a form checkbox's value
     try { this.recipe = withIds(data); } catch { this.error = "This artifact's recipe can't be read."; }
+    // Input state can't be created during render, so every text field gets its state here.
+    for (const b of formBlocks(this.recipe?.blocks)) {
+      for (const f of b.fields ?? []) {
+        if (f.kind === "checkbox") continue;
+        this.inputs.set(`${b.id}:${f.name}`, InputState.new({ placeholder: f.label ?? f.name, ...(f.kind === "textarea" ? { multi_line: true } : {}) }));
+      }
+    }
   }
 
   md(id, text, t) {
@@ -44,9 +51,7 @@ export default class RecipeView extends View {
   }
 
   input(b, f) {
-    const k = `${b.id}:${f.name}`;
-    if (!this.inputs.has(k)) this.inputs.set(k, InputState.new({ placeholder: f.label ?? f.name, ...(f.kind === "textarea" ? { multi_line: true } : {}) }));
-    return this.inputs.get(k);
+    return this.inputs.get(`${b.id}:${f.name}`);
   }
 
   chart(b, t) {

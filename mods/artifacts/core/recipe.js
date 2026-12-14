@@ -80,6 +80,14 @@ export function withIds(recipe) {
   return { ...recipe, blocks: walk(recipe.blocks ?? []) };
 }
 
+// Every form block in a recipe, including those inside columns, tabs and folded sections.
+export function formBlocks(blocks) {
+  return (blocks ?? []).flatMap((b) => b.type === "form" ? [b]
+    : b.type === "columns" ? (b.columns ?? []).flatMap(formBlocks)
+    : b.type === "tabs" ? (b.tabs ?? []).flatMap((t) => formBlocks(t.blocks))
+    : b.type === "details" ? formBlocks(b.blocks) : []);
+}
+
 // A block's words for a note or a reply ("the table “Coverage”"), so the agent knows what was pointed at.
 export function blockName(b) {
   const what = { heading: "heading", text: "text", list: "list", table: "table", chart: "chart", stats: "numbers", image: "picture",

@@ -221,5 +221,56 @@ class Artifacts(unittest.TestCase):
         ])
 
 
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000100080600000"
+                    "01f15c4890000000d49444154789c6360f8ffff3f0005fe02fea7d6a6dc0000000049454e44ae426082")
+
+
+def every_block_recipe():
+    """One of each block type, with a form inside every container too."""
+    form = lambda n: {"type": "form", "fields": [{"name": "a", "label": "Name", "kind": "text"}, {"name": "b", "kind": "textarea"},
+                                                  {"name": "c", "label": "Ok", "kind": "checkbox"}], "submit": f"Send {n}"}
+    return {"recipe": 1, "title": "Every block", "blocks": [
+        {"type": "heading", "text": "H"}, {"type": "text", "md": "Some **text**"}, {"type": "list", "items": ["a", "b"]},
+        {"type": "table", "columns": ["A", "B"], "rows": [["1", "2"]]},
+        {"type": "chart", "kind": "bar", "labels": ["x", "y"], "series": [{"name": "s", "values": [1, 2]}]},
+        {"type": "chart", "kind": "line", "labels": ["x", "y"], "series": [{"name": "s", "values": [1, 2]}]},
+        {"type": "chart", "kind": "pie", "labels": ["x", "y"], "series": [{"name": "s", "values": [1, 2]}]},
+        {"type": "stats", "items": [{"label": "L", "value": "1"}]},
+        {"type": "image", "src": "p.png"}, {"type": "pair", "before": {"src": "p.png"}, "after": {"src": "p.png"}},
+        {"type": "code", "text": "ls"}, {"type": "callout", "tone": "good", "md": "ok"},
+        {"type": "columns", "columns": [[form("col")], [{"type": "text", "md": "x"}]]},
+        {"type": "tabs", "tabs": [{"label": "T", "blocks": [form("tab")]}]},
+        {"type": "details", "summary": "More", "blocks": [form("det")]},
+        {"type": "divider"}, {"type": "choice", "question": "Q?", "options": [{"label": "Yes"}]},
+        form("top"), {"type": "button", "label": "Go", "reply": "go"}]}
+
+
+@unittest.skipUnless(shutil.which("herdr-app"), "herdr-app is not installed")
+class EveryBlockDraws(unittest.TestCase):
+    """The real herdr-app check draws each block type, in light and dark (a form's input state must be made in init)."""
+
+    def test_check_passes(self):
+        with tempfile.TemporaryDirectory(prefix="shepherdr-blocks-") as d:
+            with open(os.path.join(d, "recipe.json"), "w") as f:
+                json.dump(every_block_recipe(), f)
+            with open(os.path.join(d, "p.png"), "wb") as f:
+                f.write(PNG)
+            err, _warn = A.check(d, ["recipe.json", "p.png"], {"id": "zz-test", "title": "t", "version": 1, "folder": d})
+        self.assertIsNone(err)
+
+    def test_covers_every_type(self):
+        seen = set()
+        def walk(bs):
+            for b in bs:
+                seen.add(b["type"])
+                for c in b.get("columns", []) if b["type"] == "columns" else []: walk(c)
+                for t in b.get("tabs", []): walk(t["blocks"])
+                walk(b.get("blocks", []))
+        walk(every_block_recipe()["blocks"])
+        with open(os.path.join(ROOT, "mods", "artifacts", "core", "recipe.js")) as fh:
+            types_line = next(l for l in fh if l.startswith("export const TYPES"))
+        self.assertEqual(seen, set(json.loads(types_line[types_line.index("["):types_line.rindex("]") + 1])))
+
+
 if __name__ == "__main__":
     unittest.main()
