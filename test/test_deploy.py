@@ -502,14 +502,36 @@ class Card(unittest.TestCase):
             p.stop()
         shutil.rmtree(self.dir, ignore_errors=True)
 
+    def run_recording(self, calls, coordinator="t2zw"):
+        def run(args, **k):
+            calls.append(args)
+            if args[0] == deploy.FIND_NOTIFY:
+                return subprocess.CompletedProcess(args, 0 if coordinator else 1, stdout=(coordinator or "") + "\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout=b"", stderr=b"")
+        return run
+
     def test_a_problem_goes_to_the_coordinator_once_and_never_the_inbox(self):
         calls = []
-        done = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
-        with mock.patch.object(deploy.subprocess, "run", lambda args, **k: calls.append(args) or done):
+        with mock.patch.object(deploy.subprocess, "run", self.run_recording(calls)):
             st = {}
             deploy.card(st, "x", "Title", "body")
             deploy.card(st, "x", "Title", "body")
-        self.assertEqual([c[1:] for c in calls], [["send", "t29h", "Shepherdr deploy: Title\nbody"]])
+        sends = [c[1:] for c in calls if c[0] != deploy.FIND_NOTIFY]
+        self.assertEqual(sends, [["send", "t2zw", "Shepherdr deploy: Title\nbody"]])
+
+    def test_notify_in_devices_json_wins_over_the_live_coordinator(self):
+        with open(os.path.join(self.dir, "devices.json"), "w") as f:
+            json.dump({"notify": "abcd", "devices": []}, f)
+        calls = []
+        with mock.patch.object(deploy.subprocess, "run", self.run_recording(calls)):
+            deploy.card({}, "x", "Title", "body")
+        self.assertEqual([c[1:] for c in calls], [["send", "abcd", "Shepherdr deploy: Title\nbody"]])
+
+    def test_no_live_coordinator_means_the_log_only(self):
+        calls = []
+        with mock.patch.object(deploy.subprocess, "run", self.run_recording(calls, coordinator=None)):
+            deploy.card({}, "x", "Title", "body")
+        self.assertEqual([c[0] for c in calls], [deploy.FIND_NOTIFY])
 
     def test_the_same_failure_on_each_new_commit_is_sent_once(self):
         calls = []

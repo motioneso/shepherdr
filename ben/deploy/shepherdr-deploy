@@ -13,8 +13,8 @@ Config ~/.config/shepherdr-deploy/devices.json:
 State ~/.config/shepherdr-deploy/state.json. Each commit is exported (git archive, web app built) to
 ~/.local/share/shepherdr-src/<commit>/ and sent there on each device as one tar in one ssh call, then
 installed with bin/ben-install --replace-changed. Layouts changed by the app on any machine are
-committed back first. Problems go to the coordinator's terminal (devices.json "notify", default t29h)
-and the log, never to Ben's Inbox.
+committed back first. Problems go to the coordinator's terminal (devices.json "notify", else the id
+`general-coordinator` prints) and the log, never to Ben's Inbox.
 
 The deployer itself runs from the last deployed commit (~/.local/bin/shepherdr-deploy links to
 ~/.local/share/shepherdr-src/current/). A commit that breaks it: run the checkout's copy by hand.
@@ -259,7 +259,20 @@ def tip(c):
     return git(c["repo"], "rev-parse", f"refs/heads/{c['branch']}")
 
 
-NOTIFY = "t29h"  # the general coordinator's terminal
+FIND_NOTIFY = os.path.join(HOME, ".local", "bin", "general-coordinator")  # prints the coordinator's live pane id
+
+
+def notify_to():
+    """devices.json "notify" if set, else the general coordinator's live terminal (pane ids change on restart)."""
+    to = (load(os.path.join(CONF, "devices.json"), None) or {}).get("notify")
+    if isinstance(to, str) and to:
+        return to
+    try:
+        p = subprocess.run([FIND_NOTIFY], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=40)
+        out = p.stdout.strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return out or None
 
 
 def same_problem(text):
@@ -275,7 +288,10 @@ def card(st, key, title, body):
         return
     st["cards"][key] = sig
     say(f"card: {title}\n{body}")
-    to = (load(os.path.join(CONF, "devices.json"), None) or {}).get("notify", NOTIFY)
+    to = notify_to()
+    if not to:
+        say("no coordinator to tell (devices.json \"notify\" unset and general-coordinator found none); this problem is in the log only")
+        return
     hc = os.path.expanduser("~/.local/bin/hc")
     try:
         p = subprocess.run([hc if os.path.exists(hc) else "hc", "send", to, f"Shepherdr deploy: {title}\n{body}"],
