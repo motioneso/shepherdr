@@ -11,9 +11,9 @@ const source = readFileSync(new URL("../lib/secrets.js", import.meta.url), "utf8
 const NAMES = "entries, keep, remove, serveRemote";
 
 const VALUE = "s3cr3t-VALUE-never-shown-7f9e";
-const HOME = "/home/screen";
-const AGENT = "xbmx-1/t42";
-const SPACE = "xbmx-1/sp855c";
+const HOME = "/h/screen";
+const AGENT = "hub/t42";
+const SPACE = "hub/sp855c";
 
 function world({ marked = true, failWith = null, names = [] } = {}) {
   const calls = { exec: [], hc: [], writes: [], removed: [] };
@@ -79,7 +79,7 @@ test("each scope goes to herdr-secret in the screen's own terms", async () => {
   for (const [scope, flags] of [
     [{ scope: "everywhere" }, []],
     [{ scope: "machine", machine: null }, ["--machine", ""]],
-    [{ scope: "machine", machine: "xbmx-1" }, ["--machine", "xbmx-1"]],
+    [{ scope: "machine", machine: "hub" }, ["--machine", "hub"]],
     [{ scope: "space", space: "spLocal" }, ["--space", "spLocal"]],
   ]) {
     const { api, calls } = world();
@@ -91,8 +91,8 @@ test("each scope goes to herdr-secret in the screen's own terms", async () => {
 });
 
 test("main machine unreachable: keep rejects, nobody is told Kept, nothing stays on the screen", async () => {
-  const { api, calls, files } = world({ failWith: "The main machine (xbmx-1) didn't do it: machine xbmx-1 unreachable" });
-  await assert.rejects(api.keep("TOKEN", { scope: "space", space: SPACE }, VALUE), /main machine \(xbmx-1\).*unreachable/);
+  const { api, calls, files } = world({ failWith: "The main machine (hub) didn't do it: machine hub unreachable" });
+  await assert.rejects(api.keep("TOKEN", { scope: "space", space: SPACE }, VALUE), /main machine \(hub\).*unreachable/);
   assert.deepEqual(calls.hc, [], "the agent was answered");
   assert.ok(!calls.writes.some(([p]) => p.endsWith("vault.json")));
   for (const [p] of calls.writes) assert.ok(!files.has(p), `left on disk: ${p}`);
@@ -109,7 +109,7 @@ test("Settings on a marked screen lists and removes the main vault's names", asy
 });
 
 test("Settings on a marked screen shows the failure when the main machine can't be asked", async () => {
-  const { api } = world({ failWith: "The main machine (xbmx-1) didn't do it: unreachable" });
+  const { api } = world({ failWith: "The main machine (hub) didn't do it: unreachable" });
   await assert.rejects(api.entries(), /unreachable/);
 });
 

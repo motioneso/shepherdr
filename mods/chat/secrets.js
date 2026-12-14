@@ -149,7 +149,8 @@ async function viaMain(args, value = null) {
     if (r.code !== 0) throw failure(r, "The main machine couldn't be asked.");
     return r.stdout;
   }
-  const r0 = await exec("sh", ["-c", 'umask 077 && mkdir -p "$1" && chmod 700 "$1"', "sh", DROP()]);
+  // A value staged by a save that died before its shell ran is cleared on the next save.
+  const r0 = await exec("sh", ["-c", 'umask 077 && mkdir -p "$1" && chmod 700 "$1" && find "$1" -maxdepth 1 -type f -name "in-*" -mmin +2 -delete', "sh", DROP()]);
   if (r0.code !== 0) throw failure(r0, "Couldn't stage the value.");
   const f = `${DROP()}/in-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   try {

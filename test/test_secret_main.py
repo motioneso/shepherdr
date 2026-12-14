@@ -33,10 +33,11 @@ secret = load()
 REAL_RUN = subprocess.run
 
 VALUE = "s3cr3t-VALUE-never-shown-7f9e"
-MAIN = "xbmx-1"            # the main machine, as the screen names it
+MAIN = "hub"            # the main machine, as the screen names it
 MAIN_ID = "5f9f" * 8
-ME = "100.88.50.103"       # the screen, as the main machine names it
+ME = "10.0.0.7"       # the screen, as the main machine names it
 ME_ID = "b22c" * 8
+LAB_ID = "1ab0" * 8        # a third machine: "lab" here, "lab-main" on the main machine
 
 
 class FakeHc:
@@ -57,16 +58,19 @@ class FakeHc:
             return subprocess.CompletedProcess(cmd, code, out, err)
 
         if cmd[:3] == ["hc", "machine", "ls"]:
-            return done(0, json.dumps({"machines": [{"name": MAIN, "id": MAIN_ID, "state": "connected" if self.up else "lost"}]}))
+            return done(0, json.dumps({"machines": [{"name": MAIN, "id": MAIN_ID, "state": "connected" if self.up else "lost"},
+                                                    {"name": "lab", "id": LAB_ID, "state": "connected"},
+                                                    {"name": "ghost", "id": "0" * 32, "state": "connected"}]}))
         if cmd[:3] == ["hc", "server", "status"]:
-            return done(0, json.dumps({"core": {"id": ME_ID, "name": "abl10"}}))
+            return done(0, json.dumps({"core": {"id": ME_ID, "name": "laptop"}}))
         if cmd[:2] == ["hc", "exec"]:
             on = cmd[cmd.index("--on") + 1]
             if not self.up or on != MAIN:
                 return done(255, "", f"machine {on} unreachable")
             rest = cmd[cmd.index("--") + 1:]
             if rest[:3] == ["hc", "machine", "ls"]:
-                return done(0, json.dumps({"machines": [{"name": ME, "id": ME_ID, "state": "connected"}]}))
+                return done(0, json.dumps({"machines": [{"name": ME, "id": ME_ID, "state": "connected"},
+                                                        {"name": "lab-main", "id": LAB_ID, "state": "connected"}]}))
             if rest[:2] == ["sh", "-c"] and rest[2] == secret.MAIN_TOOL:
                 env = {**os.environ, "HOME": self.main_home, "HERDR_SECRET_VAULT": os.path.join(self.main_home, ".herdr", "vault.json")}
                 data = input if isinstance(input, bytes) else (input or "").encode()
@@ -128,9 +132,9 @@ class RemoteScreen(unittest.TestCase):
             ([], ("everywhere", None, None)),
             (["--machine"], ("machine", ME, None)),
             (["--machine", MAIN], ("machine", None, None)),
-            (["--machine", "lab"], ("machine", "lab", None)),
+            (["--machine", "lab"], ("machine", "lab-main", None)),
             (["--space", "spLocal"], ("space", None, f"{ME}/spLocal")),
-            (["--space", "lab/spThird"], ("space", None, "lab/spThird")),
+            (["--space", "lab/spThird"], ("space", None, "lab-main/spThird")),
         ]
         for flags, want in cases:
             self.cli("set", "K", *flags, stdin=VALUE)
@@ -140,18 +144,26 @@ class RemoteScreen(unittest.TestCase):
         self.assert_value_hidden()
 
     def test_names_come_back_in_screen_terms_and_rm_removes_there(self):
-        for flags in ([], ["--space", f"{MAIN}/spA"], ["--space", "spLocal"], ["--machine"]):
+        for flags in ([], ["--space", f"{MAIN}/spA"], ["--space", "spLocal"], ["--machine"], ["--space", "lab/spL"]):
             self.cli("set", "K", *flags, stdin=VALUE)
         self.printed = io.StringIO()
         self.cli("names", "--json")
         rows = json.loads(self.printed.getvalue())
         key = lambda x: tuple(str(v) for v in x)
         self.assertEqual(sorted(((r["scope"], r["machine"], r["space"]) for r in rows), key=key),
-                         sorted([("everywhere", None, None), ("space", None, f"{MAIN}/spA"), ("space", None, "spLocal"), ("machine", None, None)], key=key))
+                         sorted([("everywhere", None, None), ("space", None, f"{MAIN}/spA"), ("space", None, "spLocal"), ("machine", None, None),
+                                 ("space", None, "lab/spL")], key=key))
         self.assertFalse(any("value" in r for r in rows))
         self.cli("rm", "K", "--space", f"{MAIN}/spA")
         self.assertNotIn(("space", "spA"), [(e["scope"], e["space"]) for e in self.main_vault()])
-        self.assertEqual(len(self.main_vault()), 3)
+        self.assertEqual(len(self.main_vault()), 4)
+        self.assert_value_hidden()
+
+    def test_a_machine_the_main_one_doesnt_know_is_refused(self):
+        for flags in (["--machine", "ghost"], ["--space", "ghost/spG"]):
+            with self.assertRaisesRegex(secret.Fail, "doesn't know ghost"):
+                self.cli("set", "K", *flags, stdin=VALUE)
+        self.assertFalse(os.path.exists(os.path.join(self.main_home, ".herdr", "vault.json")))
         self.assert_value_hidden()
 
     def test_unreachable_main_fails_and_keeps_nothing_here(self):
@@ -187,7 +199,7 @@ class RemoteScreen(unittest.TestCase):
         def probe(cmd, **kw):
             if cmd[:2] == ["hc", "exec"] and secret.NOT_REMOTE in cmd:
                 orig.argv.append(list(cmd))
-                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+                return subprocess.CompletedProcess(cmd, 0 if cmd[cmd.index("--on") + 1] == MAIN else 1, b"", b"")
             return orig(cmd, **kw)
         probe.argv, probe.out = orig.argv, orig.out
         self.hc = probe
@@ -203,11 +215,11 @@ class RemoteScreen(unittest.TestCase):
         with mock.patch.object(secret.subprocess, "run", run), mock.patch.object(secret, "REMOTE_MARK", os.path.join(self.tmp.name, "none")), \
                 mock.patch.object(secret, "SYNC_HOLD", os.path.join(self.tmp.name, "none")):
             with self.assertRaisesRegex(secret.Fail, "own vault"):
-                secret.cmd_install("xbmx-1")
+                secret.cmd_install("hub")
         self.assertFalse(any(c[:3] == ["hc", "file", "write"] for c in calls))
         with mock.patch.object(secret.subprocess, "run", run), mock.patch.object(secret, "REMOTE_MARK", self.mark):
             with self.assertRaisesRegex(secret.Fail, "Only the main machine"):
-                secret.cmd_install("xbmx-1")
+                secret.cmd_install("hub")
 
 
 class MainMachine(unittest.TestCase):
