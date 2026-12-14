@@ -312,7 +312,7 @@ export default class Inbox extends View {
         }
       }
       if (!sentTo) {
-        this.note = holdError ? "Could not hold reply for asleep/deafened coordinator; try again." : GONE;
+        this.note = holdError ? "Could not hold reply for deafened coordinator; try again." : GONE;
         this.sending = false;
         cx.notify();
         return;

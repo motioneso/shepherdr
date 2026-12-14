@@ -522,7 +522,7 @@ export class Inbox {
         const line = replyLine(card, text);
         const held = await this.holdIfQuiet(addr, line);
         if (held === "error") {
-          throw new Error("Could not hold reply for asleep/deafened coordinator; try again.");
+          throw new Error("Could not hold reply for deafened coordinator; try again.");
         }
         if (held) {
           sentTo = addr;
@@ -542,7 +542,7 @@ export class Inbox {
           const spaceName = alt.space_name || this.spaceNameFor(card.machine, space);
           const held = await this.holdIfQuiet(alt.address, line);
           if (held === "error") {
-            throw new Error("Could not hold reply for asleep/deafened coordinator; try again.");
+            throw new Error("Could not hold reply for deafened coordinator; try again.");
           }
           if (held) {
             sentTo = alt.address;
