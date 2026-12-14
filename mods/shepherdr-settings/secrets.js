@@ -1,8 +1,9 @@
-// Secrets for agents (bin/herdr-secret): the vault on this machine, ~/.herdr/vault.json (owner-
+// Secrets for agents (bin/herdr-secret): the vault on the main machine, ~/.herdr/vault.json (owner-
 // only), values by name for Everywhere, a machine or a space, the most specific winning. The
-// person's masked boxes (an agent's ask card in its chat, Settings > Secrets) write it here
-// directly: a value never goes through hc send, a chat, a log or an artifact. What mods show of
-// it is names and scopes, never values.
+// person's masked boxes (an agent's ask card in its chat, Settings > Secrets) write it: on the
+// main machine directly, on a marked one (~/.herdr/secret-remote) through herdr-secret, which keeps
+// it in the main machine's vault. A value never goes through hc send, a chat, a log, an artifact
+// or a command line. What mods show of it is names and scopes, never values.
 // An agent asks with a label on its own terminal, herdr.secret.ask.<NAME>=<why> (herdr-secret
 // ask); answering removes it and tells the agent by name only.
 // Shared: the source is lib/secrets.js; bin/sync-shared copies it into each mod in lib/COPIES.
@@ -21,6 +22,8 @@ const WANT = "herdr.secret.want";
 const SPACE_LABELS = ["herdr.space", "herdr.task.space", "herdr.coordinator.space"];
 const bin = () => `${appHome()}/bin/herdr-secret`;
 const vault = () => `${home()}/.herdr/vault.json`;
+const MARK = () => `${home()}/.herdr/secret-remote`;
+const DROP = () => `${home()}/.herdr/secret-drop`;
 
 // ---- scopes ---------------------------------------------------------------------------------
 // A scope: { scope: "everywhere" | "machine" | "space", machine, space } (machine null: this one;
@@ -123,19 +126,64 @@ async function change(fn) {
   }
 }
 
+// ---- a screen on another machine ------------------------------------------------------------
+// A marked machine keeps no vault: keep, remove and list run through herdr-secret here, which does
+// them in the main machine's vault and translates the scopes (space and machine names differ per
+// side). Scopes stay in this screen's own terms on both sides of these calls.
+
+let marked = null;
+async function onRemote() {
+  marked = (await readTextFile(MARK()).catch(() => null)) != null;
+  return marked;
+}
+
+const flags = (s) => (s.scope === "space" ? ["--space", s.space] : s.scope === "machine" ? ["--machine", s.machine ?? ""] : []);
+const failure = (r, fallback) => new Error(String(r.stderr ?? "").trim().split("\n").pop()?.replace(/^herdr-secret: /, "") || fallback);
+
+// herdr-secret <args> here; its stdout. value: given on its stdin only. exec has no stdin, so the
+// value is staged in an owner-only folder; the shell opens it, then unlinks it before herdr-secret
+// starts, and herdr-secret sends it on over hc's link.
+async function viaMain(args, value = null) {
+  if (value == null) {
+    const r = await exec(bin(), args, { timeout: 60000 });
+    if (r.code !== 0) throw failure(r, "The main machine couldn't be asked.");
+    return r.stdout;
+  }
+  const r0 = await exec("sh", ["-c", 'umask 077 && mkdir -p "$1" && chmod 700 "$1"', "sh", DROP()]);
+  if (r0.code !== 0) throw failure(r0, "Couldn't stage the value.");
+  const f = `${DROP()}/in-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  try {
+    await writeTextFile(f, `${value}\n`, null);
+    const r = await exec("sh", ["-c", 'exec 3<"$1" && rm -f "$1" && shift && exec "$@" <&3', "sh", f, bin(), ...args], { timeout: 60000 });
+    if (r.code !== 0) throw failure(r, "The main machine didn't keep it.");
+    return r.stdout;
+  } finally {
+    await exec("rm", ["-f", f]).catch(() => {});
+  }
+}
+
+const row = (e) => ({ name: e.name, scope: e.scope, machine: e.machine ?? null, space: e.space ?? null, at: e.at ?? null });
+
 // Every entry, without its value: [{ name, scope, machine, space, at }].
 export async function entries() {
+  if (await onRemote()) {
+    let list = null;
+    try { list = JSON.parse(await viaMain(["names", "--json"])); } catch (e) { throw e instanceof SyntaxError ? new Error("The main machine's list was unreadable.") : e; }
+    return (Array.isArray(list) ? list : []).filter((e) => NAME.test(String(e?.name ?? ""))).map(row);
+  }
   const { data } = await read();
-  return data.secrets.filter((e) => NAME.test(String(e?.name ?? ""))).map((e) => ({ name: e.name, scope: e.scope, machine: e.machine ?? null, space: e.space ?? null, at: e.at ?? null }));
+  return data.secrets.filter((e) => NAME.test(String(e?.name ?? ""))).map(row);
 }
 
 // Keeps a value, then answers every waiting ask it now reaches (as agents may ask at once).
+// Rejects, answering nobody, when the vault (here or on the main machine) didn't take it.
 export async function keep(name, scope, value) {
   if (!NAME.test(name)) throw new Error("Name it like an environment variable: GITHUB_TOKEN.");
   const v = String(value ?? "").replace(/[\r\n]+$/, "");
   if (!v) throw new Error("Type or paste the value first.");
   const s = { scope: scope.scope, machine: scope.machine ?? null, space: scope.space ?? null };
-  await change((data) => {
+  if (await onRemote()) await viaMain(["set", name, ...flags(s)], v);
+  else await change((data) => {
     data.secrets = data.secrets.filter((e) => !(e.name === name && same(e, s)));
     data.secrets.push({ name, ...s, value: v, at: Date.now() });
   });
@@ -146,7 +194,9 @@ export async function keep(name, scope, value) {
 }
 
 export async function remove(name, scope) {
-  await change((data) => { data.secrets = data.secrets.filter((e) => !(e.name === name && same(e, scope))); });
+  const s = { scope: scope.scope, machine: scope.machine ?? null, space: scope.space ?? null };
+  if (await onRemote()) { await viaMain(["rm", name, ...flags(s)]); return; }
+  await change((data) => { data.secrets = data.secrets.filter((e) => !(e.name === name && same(e, s))); });
 }
 
 // ---- another machine's agents ---------------------------------------------------------------
@@ -155,8 +205,10 @@ export async function remove(name, scope) {
 // ts: terminals(), when the caller has them already.
 const served = new Set();
 export function serveRemote(ts = terminals()) {
-  // Shepherdr's service answers them while it runs (lib/service.js).
+  // Shepherdr's service answers them while it runs (lib/service.js). A marked machine has no
+  // vault to answer from.
   if (serviceRuns()) return;
+  if (marked !== false) { if (marked === null) onRemote().catch(() => {}); return; }
   for (const t of ts) {
     const w = t.labels?.[WANT];
     if (!w || !String(t.address).includes("/") || served.has(w)) continue;

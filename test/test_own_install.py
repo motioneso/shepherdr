@@ -32,13 +32,16 @@ secret = load("herdr_secret_own_install", os.path.join(ROOT, "bin", "herdr-secre
 
 
 class Calls:
-    """Records each hc call. The install probe answers `probe` with exit code `code`."""
+    """Records each hc call. The install probe answers `probe` with exit code `code`; the vault
+    probe succeeds only when the machine keeps a vault of its own (`vault`)."""
 
-    def __init__(self, probe, code=0):
-        self.calls, self.probe, self.code = [], probe, code
+    def __init__(self, probe, code=0, vault=False):
+        self.calls, self.probe, self.code, self.vault = [], probe, code, vault
 
     def __call__(self, args, *a, **k):
         self.calls.append(list(args))
+        if "vault.json" in args[-1] and "secret-remote" in args[-1] and "test -f" in args[-1]:
+            return types.SimpleNamespace(returncode=0 if self.vault else 1, stdout="", stderr="")
         if "echo own" in args[-1]:
             return types.SimpleNamespace(returncode=self.code, stdout=self.probe, stderr="")
         return types.SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -47,7 +50,7 @@ class Calls:
         return [c for c in self.calls if c[:3] == ["hc", "file", "write"]]
 
     def touched_mark(self):
-        return any("secret-remote" in c[-1] for c in self.calls)
+        return any('> "$HOME/.herdr/secret-remote"' in c[-1] for c in self.calls)
 
 
 class SelfCopy(unittest.TestCase):
@@ -92,9 +95,16 @@ class SelfCopy(unittest.TestCase):
         self.artifact_on(calls)
         self.assertEqual(len(calls.writes()), 1)
 
-    def test_secret_own_install_is_not_written_or_marked(self):
+    def test_secret_own_install_is_not_written_but_is_marked(self):
         calls = Calls("own\n")
         self.assertEqual(self.secret_on(calls), 0)
+        self.assertEqual(calls.writes(), [])
+        self.assertTrue(calls.touched_mark())
+        self.assertFalse(any("chmod" in c[-1] for c in calls.calls))
+
+    def test_secret_own_install_with_a_vault_is_refused(self):
+        calls = Calls("own\n", vault=True)
+        self.assertEqual(self.secret_on(calls), "fail")
         self.assertEqual(calls.writes(), [])
         self.assertFalse(calls.touched_mark())
 
