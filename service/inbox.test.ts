@@ -482,7 +482,7 @@ describe('service/inbox', () => {
     expect(saved.sent_to).toBe('Sent to the Ranger coordinator')
   })
 
-  test('holds rerouted inbox reply when the space coordinator is asleep', async () => {
+  test('delivers a rerouted inbox reply straight to an asleep coordinator so it wakes', async () => {
     const dir = makeDir()
     writeCard(dir, {
       id: 'c-asleep',
@@ -543,15 +543,14 @@ describe('service/inbox', () => {
 
     const res = await inbox.reply('c-asleep', 'Yes')
     expect(res.sentTo).toBe('t-ranger')
-    expect(res.sentToLabel).toBe('Held for the Ranger coordinator (asleep)')
-    expect(sent).toHaveLength(0) // Never woke the asleep coordinator!
-    expect(heldCalls).toHaveLength(1)
-    expect(heldCalls[0][1][0]).toBe('hold')
-    expect(heldCalls[0][1][1]).toBe('t-ranger')
-    expect(heldCalls[0][1][2]).toContain('Re: RG-800 - Yes')
+    expect(res.sentToLabel).toBe('Sent to the Ranger coordinator')
+    expect(heldCalls).toHaveLength(0) // asleep is never held
+    expect(sent).toHaveLength(1)
+    expect(sent[0][0]).toBe('t-ranger')
+    expect(sent[0][1]).toContain('Re: RG-800 - Yes')
   })
 
-  test('fails closed and never wakes asleep coordinator when herdr-deafen hold fails', async () => {
+  test('fails closed and never delivers to a deafened coordinator when herdr-deafen hold fails', async () => {
     const dir = makeDir()
     writeCard(dir, {
       id: 'c-asleep-err',
@@ -588,7 +587,7 @@ describe('service/inbox', () => {
           labels: {
             'herdr.role': 'coordinator',
             'herdr.coordinator.space': 'sp-ranger',
-            'herdr.asleep': '1',
+            'herdr.deafened': '1',
             'herdr.deafen.guard': '1',
           },
         }],

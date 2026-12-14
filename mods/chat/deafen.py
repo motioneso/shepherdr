@@ -161,6 +161,12 @@ def hold_with_reason(t, text, sync=True, force=False):
     return held, count, reason
 
 
+def hold_incoming(t, text, force=False):
+    """Hold for the CLI. A person's message (not automatic) is never held while asleep,
+    so delivering it wakes the coordinator; manual deafen still holds it."""
+    return hold_with_reason(t, text, force=force or not automatic(text))
+
+
 def hold(t, text, sync=True, force=False):
     held, count, _ = hold_with_reason(t, text, sync=sync, force=force)
     return held, count
@@ -263,7 +269,7 @@ def main():
         t = coordinator(args.target)
         if args.action == "hold":
             text = args.text if args.text is not None else sys.stdin.read()
-            held, count, reason = hold_with_reason(t, text, force=args.force)
+            held, count, reason = hold_incoming(t, text, force=args.force)
             out = {"deafened": reason == "deafened", "asleep": reason == "asleep",
                    "held": count, "held_now": held, "reason": reason}
         elif args.action == "send":

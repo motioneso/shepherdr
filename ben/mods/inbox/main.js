@@ -237,7 +237,8 @@ export default class Inbox extends View {
   async holdIfQuiet(addr, text) {
     const k = (terminals() ?? []).find((x) => x.address === addr);
     const labels = k?.labels;
-    if (!labels || (labels["herdr.deafened"] !== "1" && labels["herdr.asleep"] !== "1")) return null;
+    // Only a manual deafen holds a reply. An asleep coordinator wakes when the reply arrives.
+    if (!labels || labels["herdr.deafened"] !== "1") return null;
     const parts = String(addr).split("/");
     const target = parts.pop();
     const machine = parts.length ? parts.join("/") : null;

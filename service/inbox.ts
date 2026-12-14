@@ -296,11 +296,12 @@ export class Inbox {
     return this.hub.send(addr, text);
   }
 
-  /** If the target coordinator is asleep or deafened, hold the reply in its queue instead of waking it.
-   *  Fails closed ("error") if the label says asleep/deafened but the hold command fails. */
+  /** If the target coordinator is deafened, hold the reply in its queue.
+   *  An asleep coordinator is not held: the reply goes straight in and its input guard wakes it.
+   *  Fails closed ("error") if the label says deafened but the hold command fails. */
   private async holdIfQuiet(addr: string, text: string): Promise<"deafened" | "asleep" | "error" | null> {
     const labels = this.hub?.terminals.get(addr)?.labels;
-    if (!labels || (labels["herdr.deafened"] !== "1" && labels["herdr.asleep"] !== "1")) return null;
+    if (!labels || labels["herdr.deafened"] !== "1") return null;
     const parts = addr.split("/");
     const target = parts.pop()!;
     const machine = parts.length ? parts.join("/") : null;

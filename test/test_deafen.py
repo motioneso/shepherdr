@@ -168,6 +168,21 @@ class Deafen(unittest.TestCase):
             self.assertGreater(state.get('woke_at', 0), 0)
         guard.stop(); os.close(read); os.close(write)
 
+    def test_cli_hold_lets_a_person_message_through_while_asleep(self):
+        with d.record(self.t) as state:
+            state['asleep'] = True
+        held, _, reason = d.hold_incoming(self.t, 'Re: GENE-1 - yes')
+        self.assertFalse(held)
+        self.assertIsNone(reason)
+        held, _, reason = d.hold_incoming(self.t, '<hc broadcast from="person"/>hi')
+        self.assertTrue(held)
+        self.assertEqual(reason, 'asleep')
+        with d.record(self.t) as state:
+            state['deafened'] = True
+        held, _, reason = d.hold_incoming(self.t, 'Re: GENE-1 - yes')
+        self.assertTrue(held)
+        self.assertEqual(reason, 'deafened')
+
     def test_urgent_escape_bypasses_asleep_but_respects_manual_deafen(self):
         self.assertTrue(d.is_urgent('<hc from="t2"><hc urgent/> disk full</hc>'))
         self.assertTrue(d.is_urgent('<hc broadcast from="person" to="all coordinators" urgent="1"/>\nDisk full'))
