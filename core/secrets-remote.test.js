@@ -44,6 +44,8 @@ function world({ marked = true, failWith = null, names = [] } = {}) {
   const deps = {
     appHome: () => `${HOME}/.config/herdr-app`, home: () => HOME, exec, hc, readTextFile, writeTextFile,
     terminals, spaces: () => [{ id: SPACE, name: "CAD", tabs: [] }], panes: () => [], serviceRuns: () => false,
+    paneOf: (label) => label,
+    sendAsPerson: async (_exec, addr, text) => { calls.hc.push(["send", addr, text]); return { code: 0, stdout: "", stderr: "" }; },
     NAME: core.NAME, ASK: core.ASK, asksIn: core.asksIn, keptLine: core.keptLine, declinedLine: core.declinedLine,
   };
   const api = new Function(...Object.keys(deps), `${source}\nreturn { ${NAMES} };`)(...Object.values(deps));

@@ -50,7 +50,7 @@ class Calls:
         return [c for c in self.calls if c[:3] == ["hc", "file", "write"]]
 
     def touched_mark(self):
-        return any('> "$HOME/.herdr/secret-remote"' in c[-1] for c in self.calls)
+        return any('> "$HOME/.herdr/secret-remote"' in a for c in self.calls for a in c)
 
 
 class SelfCopy(unittest.TestCase):
@@ -100,7 +100,7 @@ class SelfCopy(unittest.TestCase):
         self.assertEqual(self.secret_on(calls), 0)
         self.assertEqual(calls.writes(), [])
         self.assertTrue(calls.touched_mark())
-        self.assertFalse(any("chmod" in c[-1] for c in calls.calls))
+        self.assertFalse(any("chmod" in a for c in calls.calls for a in c))
 
     def test_secret_own_install_with_a_vault_is_refused(self):
         calls = Calls("own\n", vault=True)
