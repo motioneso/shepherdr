@@ -120,6 +120,17 @@ describe("a Ready task back at work (as herdr-task's busy_again)", () => {
     expect(place(list([task]), task, { live: [{ address: "t1", status: "working", turn: 4 }], now: back.now }).section).toBe("ready");
     expect(place(list([task]), task, { live: [{ address: "t1", status: "idle", turn: 5 }], now: back.now }).section).toBe("ready");
   });
+  test("another machine's window names the agent with its machine and keeps the same turns", () => {
+    const task = { id: 7, state: "ready", ready_at: back.now - 600_000, ready_turns: { t3rr: 1 } };
+    const at = (address, turn, status = "working") => place(list([task], { machine: "xbmx-1" }), task, { live: [{ address, status, turn }], now: back.now }).section;
+    // Same turn as ready, still working in a background shell: Ready, with or without the machine in front.
+    expect(at("t3rr", 0)).toBe("ready");
+    expect(at("xbmx-1/t3rr", 0)).toBe("ready");
+    // A later turn is new work either way.
+    expect(at("t3rr", 1)).toBe("working");
+    expect(at("xbmx-1/t3rr", 1)).toBe("working");
+    expect(at("xbmx-1/t3rr", 0, "idle")).toBe("ready");
+  });
   test("asking the person while back at work needs them", () => {
     const task = { id: 7, state: "ready", ready_at: back.now - 600_000, ready_turns: { t1: 5 } };
     expect(place(list([task]), task, { live: [{ address: "t1", status: "blocked", turn: 5 }], now: back.now }).section).toBe("needs");
@@ -143,6 +154,9 @@ describe("shared task-status cases", () => {
     expect(questionAnswered(task, [{ address: "t1", status: "idle", turn: 3, role: "worker" }])).toBe(false);
     expect(questionAnswered(task, [{ address: "t1", status: "idle", turn: 4, role: "worker" }])).toBe(true);
     expect(questionAnswered(task, [{ address: "t1", status: "working", turn: 2, role: "worker" }])).toBe(false);
+    expect(questionAnswered(task, [{ address: "xbmx-1/t1", status: "working", turn: 3, role: "worker" }])).toBe(true);
+    expect(questionAnswered(task, [{ address: "xbmx-1/t1", status: "working", turn: 2, role: "worker" }])).toBe(false);
+    expect(questionAnswered(task, [{ address: "xbmx-1/t1", status: "idle", turn: 3, role: "worker" }])).toBe(false);
     expect(questionAnswered(task, [{ address: "t9", status: "working", turn: 0, role: "reviewer" }])).toBe(false);
     expect(BG_BUSY_MS).toBe(150_000);
     expect(BG_HIDE_MS).toBe(20 * 60_000);

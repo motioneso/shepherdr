@@ -82,6 +82,15 @@ export function starting(task, now = Date.now()) {
 const WARM_PENDING_MS = 5 * 60_000;
 const warmHandoffActive = (task, now) => Boolean(task?.warm_handoff_pending && now - (task.warm_handoff_pending.at ?? 0) < WARM_PENDING_MS);
 
+// A turn a task kept for an agent (ready_turns, question.turns). herdr-task keys them by the agent's own id on the
+// machine that runs it ("t3rr"), while another machine's window names that agent "<machine>/t3rr": try the full
+// address, then the machine's own id, so a Ready task isn't taken for back at work on every other machine.
+const keptTurn = (kept, address) => {
+  if (!kept) return undefined;
+  const own = String(address).split("/").pop();
+  return kept[address] ?? kept[own];
+};
+
 // A Ready task whose agent took up work again since it said ready (a message in its chat from anyone,
 // herdr-task fix or resume) is Working again until its next ready, as herdr-task's busy_again(). Herdr counts an
 // agent's finished turns (its terminal's turn): ready keeps, per agent, the turn it is on once the one it said
@@ -92,7 +101,7 @@ export function busyAgain(task, live, now = Date.now()) {
   if (task.state !== "ready" || task.merge_requested || warmHandoffActive(task, now)) return false;
   const seen = task.ready_turns;
   if (!seen && now - (task.ready_at ?? 0) < STARTING_MS) return false;
-  return live.some((a) => a.status === "working" && a.role !== "reviewer" && (a.turn ?? 0) >= (seen?.[a.address] ?? 0));
+  return live.some((a) => a.status === "working" && a.role !== "reviewer" && (a.turn ?? 0) >= (keptTurn(seen, a.address) ?? 0));
 }
 
 // A provider retry's line (herdr-task's retry_line): "Provider overloaded · Retry in 2m".
@@ -109,8 +118,8 @@ export function questionAnswered(task, live, now = Date.now()) {
   const seen = task.question?.turns ?? {};
   return live.some((a) => {
     if (a.role === "reviewer") return false;
-    const turn = a.turn ?? 0, from = seen[a.address] ?? 0;
-    return (a.status === "working" && turn >= from) || (a.address in seen && turn > from);
+    const turn = a.turn ?? 0, kept = keptTurn(seen, a.address), from = kept ?? 0;
+    return (a.status === "working" && turn >= from) || (kept !== undefined && turn > from);
   });
 }
 
