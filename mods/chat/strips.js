@@ -47,7 +47,7 @@ const tone = (t, k) => ({ dim: t.dim, muted: t.muted, red: red(), fg: t.foregrou
 // What a strip's height depends on (main.js key()).
 export function sig(s) {
   const n = (v) => String(v ?? "").length;
-  return `${s.kind}.${s.gap ?? ""}.${n(s.text)}.${n(s.who)}.${(s.links ?? []).length}.${s.x ? 1 : 0}.${s.lines?.length ?? ""}.${s.clip ?? ""}.${n(s.label)}.${n(s.desc)}.${n(s.answer)}.${s.tag ? 1 : 0}.${(s.ctls ?? []).length}`;
+  return `${s.kind}.${s.gap ?? ""}.${n(s.text)}.${n(s.who)}.${(s.links ?? []).length}.${s.x ? 1 : 0}.${s.lines?.length ?? ""}.${s.clip ?? ""}.${n(s.label)}.${n(s.desc)}.${n(s.answer)}.${s.tag ? 1 : 0}.${(s.ctls ?? []).length}.${s.kind === "input" ? (s.state ? 1 : 0) : ""}`;
 }
 
 // One strip, in the card's frame. first / last: whether it draws the card's top / bottom edge.
