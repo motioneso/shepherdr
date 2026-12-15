@@ -21,7 +21,7 @@ import { items as needs, ASKS, toAgent, reasonOf, reqReason, REASONS, fit } from
 import { words } from "./core/asks.js";
 import { taskDot, ownProgress } from "./dot.js";
 // The rules for a task's status, order and words: shared with the web app (core/tasks.js).
-import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, scopeLists, scopeLabel, autoPrefix, place,
+import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, ownerOf, scopeLists, scopeLabel, autoPrefix, place,
   queueReason, reportOf as report, secondLine, leftOf, order, matches, day, ago, capital, short } from "./core/tasks.js";
 import { providerOf } from "./core/providers.js";
 import { ListsStore } from "./core/tasklists.js";
@@ -213,7 +213,7 @@ export default class Tasks extends View {
       }
       const _todoSeq = _todo.sort(order("todo")).map((x) => x.task);
       const _todoIndex = new Map(_todoSeq.map((task, i) => [task, i]));
-      return { ...d, machine, prefix, tasks, _active, _archived, _archivedById, _byId, _todoSeq, _todoIndex, _maxIdLen };
+      return { ...d, machine, prefix, tasks, owner: ownerOf(tasks), _active, _archived, _archivedById, _byId, _todoSeq, _todoIndex, _maxIdLen };
     };
     const r = await this.store.load(machine, build);
     if (r.again) cx.spawn(async (cx) => this.load(cx, machine));
