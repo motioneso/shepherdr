@@ -261,3 +261,43 @@ describe("the picker's ranking", () => {
     expect(picksLine(parsePicks("x"))).toBe("The model picker didn't answer");
   });
 });
+
+describe("which plan feeds each compact reading", () => {
+  const pro = () => row({
+    name: "Google AI Pro", provider_id: "antigravity", plan_label: "Gemini", used_pct: 43, windows: [
+      { label: "Gemini · Weekly", used_pct: 43, window_secs: WEEK, reset_at: iso(300000), group: "Gemini" },
+      { label: "Gemini · 5h", used_pct: 15, window_secs: 18000, reset_at: iso(1000), group: "Gemini" },
+    ],
+  });
+  const agyClaude = (extra = {}) => row({
+    name: "Antigravity Claude", provider_id: "antigravity", plan_label: "Opus + Sonnet", used_pct: 79, windows: [
+      { label: "Claude & GPT · Weekly", used_pct: 79, window_secs: WEEK, reset_at: iso(200000), group: "Claude & GPT" },
+      { label: "Claude & GPT · 5h", used_pct: 0, window_secs: 18000, reset_at: null, group: "Claude & GPT" },
+    ], ...extra,
+  });
+  const chips = (rows) => parseFeed(feed(rows), NOW).cards.filter((c) => c.chip).map((c) => `${c.short} ${c.chip.text}`);
+
+  for (const order of ["pro first", "claude first"]) {
+    test(`Gemini reads Google AI Pro (43%), not the Claude pool (79%), ${order}`, () => {
+      const rows = order === "pro first" ? [pro(), agyClaude()] : [agyClaude(), pro()];
+      const got = chips(rows);
+      expect(got.filter((c) => c.startsWith("Gemini"))).toEqual(["Gemini 43%"]);
+      expect(got).toContain("agy Claude 79%");
+    });
+  }
+
+  test("a hidden plan leaves the cards altogether, so only Gemini 43% is left", () => {
+    expect(chips([pro(), agyClaude({ hidden: true })])).toEqual(["Gemini 43%"]);
+  });
+
+  test("hidden is only honoured as true; other plans and old feeds without it still show", () => {
+    expect(chips([pro(), agyClaude({ hidden: "yes" }), row({ name: "ChatGPT Pro", provider_id: "codex", hidden: true })])).toEqual(["Gemini 43%", "agy Claude 79%"]);
+    expect(parseFeed(feed([row({ name: "ChatGPT Pro", provider_id: "codex", hidden: true })]), NOW).cards).toEqual([]);
+  });
+
+  test("a Google AI Pro row that also carries the Claude pool still reads Gemini's own pool", () => {
+    const mixed = pro();
+    mixed.windows.push({ label: "Claude & GPT · 5h", used_pct: 90, window_secs: 18000, reset_at: iso(500), group: "Claude & GPT" });
+    expect(chips([mixed])).toEqual(["Gemini 43%"]);
+  });
+});

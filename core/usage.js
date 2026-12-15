@@ -191,8 +191,11 @@ function primaryWindow(row) {
 // The window the compact strip shows (window.py headline_window): Gemini's tightest usable pool, else the primary.
 function headlineWindow(row) {
   if (row.provider_id === "antigravity" && row.windows.length) {
-    const usable = row.windows.filter((w) => w.used_pct !== null && w.used_pct < 100);
-    const pool = usable.length ? usable : row.windows;
+    // The plan's own pool: a Google AI Pro row speaks for Gemini, never for the Claude & GPT pool.
+    const own = row.windows.filter((w) => w.group === "Gemini");
+    const windows = own.length ? own : row.windows;
+    const usable = windows.filter((w) => w.used_pct !== null && w.used_pct < 100);
+    const pool = usable.length ? usable : windows;
     return pool.reduce((a, b) => ((b.used_pct ?? -1) > (a.used_pct ?? -1) || ((b.used_pct ?? -1) === (a.used_pct ?? -1) && b.window_secs === WEEK && a.window_secs !== WEEK) ? b : a));
   }
   return primaryWindow(row);
@@ -253,6 +256,8 @@ function cardOf(raw, now, feedAge) {
     windows: windowsOf(raw.windows), credits: raw.credits,
   };
   const prov = USAGE_PROVIDERS[row.provider_id] ?? UNKNOWN;
+  // The antigravity plan that only has the Claude & GPT pool is not Gemini, whatever it shares a provider id with.
+  const claudePool = row.provider_id === "antigravity" && row.windows.length > 0 && row.windows.every((w) => w.group === "Claude & GPT");
   // How old this card's numbers are: the row's own lag, plus however long the feed itself has gone unwritten.
   const age = Math.max(row.stale_secs + feedAge, row.taken_at !== null ? (now - row.taken_at) / 1000 : 0);
   const stale = row.kind !== "nodata" && (row.stale_secs >= ROW_STALE_SECS || feedAge > FEED_STALE_SECS);
@@ -303,9 +308,9 @@ function cardOf(raw, now, feedAge) {
   } else chip = null;
 
   return {
-    name: row.name, kind: row.kind, provider: row.provider_id, short: prov.short ?? row.name, color: prov.color, logo: prov.logo,
+    name: row.name, kind: row.kind, provider: row.provider_id, short: claudePool ? "agy Claude" : prov.short ?? row.name, color: prov.color, logo: prov.logo,
     plan: row.plan_label && !row.name.toLowerCase().includes(row.plan_label.toLowerCase()) ? row.plan_label : "",
-    stale, age, status, windows, footer, chip: row.kind === "nodata" ? null : chip, updated: row.taken_at,
+    hidden: raw.hidden === true, stale, age, status, windows, footer, chip: row.kind === "nodata" ? null : chip, updated: row.taken_at,
   };
 }
 
@@ -328,7 +333,8 @@ export function parseFeed(text, now = Date.now()) {
     return { state: "broken", cards: [], writtenAt: null, age: null };
   }
   const age = Math.max(0, (now - written) / 1000);
-  const cards = raw.rows.filter((r) => r && typeof r === "object").map((r) => cardOf(r, now, age));
+  // Rows the usage window marked hidden stay in the feed for the model picker but are never shown.
+  const cards = raw.rows.filter((r) => r && typeof r === "object" && r.hidden !== true).map((r) => cardOf(r, now, age));
   const byGap = (c) => (c.windows.find((w) => w.primary)?.pace?.delta ?? 0);
   cards.sort((a, b) => group(a) - group(b) || byGap(a) - byGap(b) || a.name.localeCompare(b.name));
   return { state: age > FEED_STALE_SECS ? "stale" : "fresh", cards, writtenAt: written, age };
