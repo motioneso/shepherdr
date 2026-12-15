@@ -1,4 +1,4 @@
-import { describe, expect, test, mock, beforeAll } from "bun:test";
+import { describe, expect, test, mock } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, chmodSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -36,7 +36,7 @@ const sent = [], runs = [], pending = [];
 const card = { id: "c-throwaway", state: "open", kind: "question", title: "Throwaway", body: "Paste a picture", created: Date.now(), terminal: "t-agent", machine: null, task: "TEST-1" };
 
 let Inbox;
-beforeAll(async () => {
+const setup = async () => {
   mock.module("gpui-kit", () => ({ View: class {}, div: () => el(), svg: () => el(), image: () => el() }));
   mock.module("gpui-base", () => ({ v_flex: () => el(), h_flex: () => el(), TextareaState: Box, Textarea: { new: () => el() }, TextView: { markdown: () => el() } }));
   mock.module("herdr", () => ({
@@ -51,7 +51,8 @@ beforeAll(async () => {
   }));
   mock.module("../ben/mods/inbox/person-send.js", () => ({ sendAsPerson: async (_x, addr, line) => { sent.push({ addr, line }); return { code: 0 }; } }));
   Inbox = (await import("../ben/mods/inbox/main.js")).default;
-});
+};
+await setup();
 
 const cx = { notify() {}, stop_propagation() {}, spawn(f) { const p = f(cx); pending.push(p); return p; }, timer: { after(_m, f) { f(cx); }, every() {} } };
 const settle = async () => { while (pending.length) await pending.shift(); };
