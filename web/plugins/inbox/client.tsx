@@ -279,6 +279,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
       return all.filter((x) => x.id !== id)
     })
   const uploading = files.some((f) => !f.path && !f.failed)
+  const failed = files.some((f) => f.failed)
   const ready = files.filter((f) => f.path)
 
   const back = () => setUI({ inboxCard: null })
@@ -286,8 +287,8 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
 
   const send = async (text: string, tag: string) => {
     const clean = text.trim()
-    const attachments = tag === 'send' ? ready.map((f) => f.path!) : []
-    if (!card || (!clean && !attachments.length) || busyRef.current || (tag === 'send' && uploading)) return
+    const attachments = ready.map((f) => f.path!)
+    if (!card || (!clean && !attachments.length) || busyRef.current || uploading || failed) return
     const targetId = card.id
     const targetMachine = card.machine ?? null
     busyRef.current = tag
@@ -456,7 +457,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
                     key={i}
                     type="button"
                     data-inbox-option={i}
-                    disabled={busy !== null}
+                    disabled={busy !== null || uploading || failed}
                     onClick={() => void send(opt, tag)}
                     className={clsx(
                       'press flex min-h-10 w-full min-w-0 items-center justify-between gap-2 rounded-xl bg-well px-3.5 py-2.5 text-left text-sm font-medium text-fg shadow-[inset_0_0_0_1px_var(--line2)] transition-colors enabled:hover:bg-hover enabled:active:bg-hover disabled:cursor-default disabled:opacity-50 phone:min-h-12 phone:px-4 phone:py-3 phone:text-[0.9375rem]',
@@ -603,7 +604,7 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
             </div>
             <Primary
               data-inbox-send
-              disabled={busy !== null || uploading || (!reply.trim() && !ready.length)}
+              disabled={busy !== null || uploading || failed || (!reply.trim() && !ready.length)}
               onClick={() => void send(reply, 'send')}
               className="phone:min-h-11 phone:px-5"
             >

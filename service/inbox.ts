@@ -1,9 +1,9 @@
 // Inbox cards for the web app (herdr-inbox): reads cards from ~/.herdr/inbox/cards on this machine
 // and connected remote machines, keeps them fresh with fs.watch + polling, and sends replies back
 // into the asking terminal (or its space's Coordinator/tab agent fallback) before marking the card done.
-import { existsSync, readdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { HOME } from "./paths.ts";
 import type { Hub } from "./hub.ts";
 import { exec } from "./model.ts";
@@ -530,8 +530,9 @@ export class Inbox {
   }
 
   async reply(id: string, rawText: string, machine?: string | null, attachments: unknown = []) {
-    const files: string[] = Array.isArray(attachments) ? attachments.slice(0, 20) : [];
-    for (const p of files) if (typeof p !== "string" || !p.startsWith(ATTACH + "/") || p.includes("/../")) throw new Error("That file isn't one sent from here.");
+    const files: string[] = Array.isArray(attachments) ? attachments : [];
+    if (files.length > 20) throw new Error("At most 20 files in one reply.");
+    for (const p of files) if (typeof p !== "string" || dirname(resolve(p)) !== ATTACH || basename(p).startsWith(".") || !statSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error("That file isn't one sent from here.");
     const typed = String(rawText ?? "").trim();
     if (!typed && !files.length) throw new Error("Write a reply first.");
     // the agent gets the words and the files' paths; the card keeps the words and the files' names

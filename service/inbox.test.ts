@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Inbox } from './inbox.ts'
@@ -84,10 +84,15 @@ describe('service/inbox', () => {
   test('reply with a screenshot sends its path after the words, copies it for another machine, and refuses other paths', async () => {
     const dir = makeDir()
     writeCard(dir, { id: 'c-pic', kind: 'question', title: 'Look', body: 'b', terminal: 't42', task: 'GENE-9', options: [], created: 1, state: 'open', reply: '', answered_at: 0, space: '', tab: '' })
-    const shot = join(process.env.HERDR_APP_HOME || join(require('node:os').homedir(), '.config', 'herdr-app'), 'data', 'chat-attach', 'web-abc-shot.png')
+    const att = join(process.env.HERDR_APP_HOME || join(require('node:os').homedir(), '.config', 'herdr-app'), 'data', 'chat-attach')
+    mkdirSync(att, { recursive: true })
+    const shot = join(att, 'web-abc-shot.png')
+    writeFileSync(shot, 'x')
     const sent: { addr: string; text: string }[] = []
     const inbox = new Inbox({ dir, cli: HERDR_INBOX, send: async (addr, text) => (sent.push({ addr, text }), { code: 0, stdout: '{}', stderr: '' }) })
     inbox.readLocal()
+    await expect(inbox.reply('c-pic', 'see', null, [join(att, '..')])).rejects.toThrow("isn't one sent from here")
+    await expect(inbox.reply('c-pic', 'see', null, [join(att, 'nope.png')])).rejects.toThrow("isn't one sent from here")
     await expect(inbox.reply('c-pic', 'see', null, ['/etc/passwd'])).rejects.toThrow("isn't one sent from here")
     await expect(inbox.reply('c-pic', '', null, [])).rejects.toThrow('Write a reply first.')
     const res = await inbox.reply('c-pic', '', null, [shot])
@@ -100,6 +105,7 @@ describe('service/inbox', () => {
     const dir = makeDir()
     writeCard(dir, { id: 'c-rem', kind: 'question', title: 'Look', body: 'b', terminal: 't7', task: '', options: [], created: 1, state: 'open', reply: '', answered_at: 0, space: '', tab: '' })
     const shot = join(process.env.HERDR_APP_HOME || join(require('node:os').homedir(), '.config', 'herdr-app'), 'data', 'chat-attach', 'web-abc-shot.png')
+    writeFileSync(shot, 'x')
     const sent: string[] = []
     const inbox = new Inbox({ dir, cli: HERDR_INBOX, send: async (_a, text) => (sent.push(text), { code: 0, stdout: '{}', stderr: '' }), put: async (_a, p) => `/remote/${p.split('/').pop()}` })
     inbox.readLocal()
