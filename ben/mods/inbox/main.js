@@ -25,7 +25,7 @@ const ago = (ms) => {
 
 const THUMB = 56;
 // A macOS file chooser (several files); Linux uses the chat's portal picker.
-const MAC_PICK = 'POSIX path of (choose file with multiple selections allowed)';
+const MAC_PICK = 'set fs to choose file with multiple selections allowed\nset out to {}\nrepeat with f in fs\nset end of out to POSIX path of f\nend repeat\nset AppleScript\'s text item delimiters to linefeed\nreturn out as text';
 
 const KIND = { question: "Question", answer: "Answer" };
 
@@ -90,12 +90,16 @@ export default class Inbox extends View {
   }
 
   paste(cx) {
+    if (this.sending) return;
+    const at = this.openId;
     this.busy++;
     this.note = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        this.addFiles(await attach.fromClipboard());
+        const got = await attach.fromClipboard();
+        // The card changed while it was read: the files belong to no open draft.
+        if (at === this.openId) this.addFiles(got); else got.forEach((f) => attach.drop(f));
       } catch {
         this.note = "Couldn't read the pasted image. Try again.";
       }
@@ -105,6 +109,8 @@ export default class Inbox extends View {
   }
 
   pick(cx) {
+    if (this.sending) return;
+    const at = this.openId;
     this.busy++;
     this.note = null;
     cx.notify();
@@ -116,7 +122,7 @@ export default class Inbox extends View {
           : await exec("sh", ["-c", 'P=/usr/bin/python3; [ -x "$P" ] || P=python3; exec "$P" -I "$1"', "x", `${appHome()}/mods/chat/pick-files.py`]);
         // A cancelled Mac chooser exits non-zero with nothing to say.
         if (r.code !== 0 && !mac) this.note = "Couldn't open the file picker.";
-        this.addFiles(attach.paths(String(r.stdout ?? "").split(/\r?\n/).filter(Boolean)));
+        if (at === this.openId) this.addFiles(attach.paths(String(r.stdout ?? "").split(/\r?\n/).filter(Boolean)));
       } catch {
         this.note = "Couldn't open the file picker.";
       }
@@ -425,7 +431,7 @@ export default class Inbox extends View {
         }
         this.close(card, reply, sentToLabel);
         this.box.set_value("");
-        this.files = [];
+        this.files = this.files.filter((f) => !files.includes(f));
         this.openId = null;
         if (sentToLabel) this.note = sentToLabel;
         await this.load(cx);
@@ -440,7 +446,7 @@ export default class Inbox extends View {
   dismiss(card, cx) {
     this.note = null;
     cx.spawn(async (cx) => {
-      try { await this.run(card.machine, doneArgs(card, "")); this.close(card, ""); this.openId = null; cx.notify(); }
+      try { await this.run(card.machine, doneArgs(card, "")); this.close(card, ""); this.openId = null; this.clearFiles(); cx.notify(); }
       catch (e) { this.note = `Couldn't dismiss it. ${plainError(e)}`.trim(); cx.notify(); }
     });
   }
@@ -505,7 +511,7 @@ export default class Inbox extends View {
     if (isOpen) this.needViews(this.cx);
     const dest = chatTarget(c, terminals());
     return v_flex().id("inbox-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
-      .on_drop((e, cx) => { this.addFiles(attach.paths(e.paths ?? [])); cx.notify(); })
+      .on_drop((e, cx) => { if (isOpen && !this.sending) this.addFiles(attach.paths(e.paths ?? [])); cx.notify(); })
       .child(h_flex().gap(4).items_center().text_size(TEXT.label).text_color(t.dim)
         .child(KIND[c.kind] ?? c.kind)
         .when(Boolean(dest), (el) => el.child("·")
