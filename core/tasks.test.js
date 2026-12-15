@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
+import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -219,6 +219,18 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(inSpace({ folder: "~/user/Jarv1s", machine: null }, home, null, { home: "~/user" })).toBe(false);
     expect(inSpace({ folder: "~/user", machine: null }, home, null, { home: "~/user" })).toBe(true);
     expect(inSpace(sub, space, null, { home: "~/user", others: [] })).toBe(true);
+  });
+
+  test("a list whose tasks all name the space shows there, wherever its folder is", () => {
+    const ha = { id: "sp0c5", name: "Home Assistant", folder: "/work/homeass", machine: null };
+    const work = { folder: "/mnt/unity-nvme2/work/home-assistant/blinds-research", machine: null, owner: ownerOf([{ space: "sp0c5" }, {}]) };
+    expect(inSpace(work, ha, null, { home: "~/user", others: [] })).toBe(true);
+    expect(inSpace({ ...work, machine: "laptop" }, ha, null, {})).toBe(false);
+    expect(inSpace(work, { ...ha, id: "sp999" }, null, {})).toBe(false);
+    expect(inSpace(work, { ...ha, id: "laptop/sp0c5", machine: null }, null, {})).toBe(true);
+    expect(ownerOf([{ space: "sp1" }, { space: "sp2" }])).toBe(null);
+    expect(ownerOf([{}, {}])).toBe(null);
+    expect(ownerOf([{ space: "laptop/sp1" }, { space: "sp1" }])).toBe("sp1");
   });
 
   test("scopeLists shows current space when All is off, all spaces when on, and narrows to picked spaces", () => {

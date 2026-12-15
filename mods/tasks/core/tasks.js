@@ -25,14 +25,27 @@ export const taskKey = (list, task) => `${list.machine ?? ""}:${list.folder}#${t
 // A task list's unique key across machines and folders: "<machine, empty here>:<folder>".
 export const listKey = (list) => `${list.machine ?? ""}:${list.folder}`;
 
+// A space id without its machine prefix ("laptop/sp123" -> "sp123"), as tasks store it.
+export const bareSpace = (id) => String(id ?? "").split("/").pop();
+
+// The one space every task in a list that names a space belongs to, else null (no task names a space,
+// or the list mixes spaces). A list outside a space's folders shows in that space when it owns the list.
+export function ownerOf(tasks) {
+  const seen = new Set();
+  for (const t of tasks ?? []) if (t.space) seen.add(bareSpace(t.space));
+  return seen.size === 1 ? [...seen][0] : null;
+}
+
 // Whether a list (or folder + machine) belongs to the active space: its own folder, a folder inside
-// it (a coordinator keeps each project's tasks in a subfolder), or any extraFolders configured for it.
+// it (a coordinator keeps each project's tasks in a subfolder), or any extraFolders configured for it,
+// or a list whose tasks all name this space (list.owner), wherever its folder is.
 // A folder inside another space's folder belongs to that space, and a space at home or at the root
 // owns no subfolders (they are unrelated projects). ctx = { home, others: [{ folder, machine }] }.
 export function inSpace(list, activeSpace, extraFolders = null, ctx = {}) {
   if (!activeSpace) return true;
   if ((list.machine ?? null) !== (activeSpace.machine ?? null)) return false;
   if (list.folder === activeSpace.folder) return true;
+  if (list.owner && list.owner === bareSpace(activeSpace.id)) return true;
   const extras = extraFolders && Array.isArray(extraFolders[activeSpace.name]) ? extraFolders[activeSpace.name] : [];
   if (extras.includes(list.folder)) return true;
   const own = String(activeSpace.folder ?? "").replace(/\/+$/, "");
