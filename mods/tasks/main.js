@@ -76,10 +76,10 @@ function spaceCtx(active) {
   return { home: home(), others: spaces().filter((s) => s !== active && s.id !== active?.id).map((s) => ({ folder: s.folder, machine: s.machine })) };
 }
 
-function inThisSpace(folder, machine = null) {
+function inThisSpace(folder, machine = null, owner = null) {
   const a = spaces().find((s) => s.active) ?? null;
   const extra = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
-  return inSpace({ folder, machine }, a, extra, spaceCtx(a));
+  return inSpace({ folder, machine, owner }, a, extra, spaceCtx(a));
 }
 
 export { GROUP_BY };
@@ -503,7 +503,7 @@ export default class Tasks extends View {
     const needInScope = (x) => {
       if (this.allSpaces && !activeSpaceKeys.length) return true;
       const w = this.needWhere(x);
-      if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(w.folder, w.machine);
+      if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(w.folder, w.machine, this.lists.find((l) => l.folder === w.folder && (l.machine ?? null) === (w.machine ?? null))?.owner ?? null);
       return !this.allSpaces ? false : !activeSpaceKeys.length;
     };
     let inbox = hasMod(this.frameLayout(), "inbox") ? [] : needs().filter(needInScope);
@@ -947,7 +947,7 @@ export default class Tasks extends View {
     if (!title || this.addBusy) return;
     const desc = String(this.addDesc.value() ?? "").trim();
     const active = spaces().find((s) => s.active) ?? null;
-    const list = this.lists.find((l) => inThisSpace(l.folder, l.machine));
+    const list = this.lists.find((l) => inThisSpace(l.folder, l.machine, l.owner));
     const folder = list?.folder ?? active?.folder;
     if (!folder) { this.error = "Couldn't add the task: no folder for this space."; cx.notify(); return; }
     const machine = list ? (list.machine ?? null) : (active?.machine ?? null);
