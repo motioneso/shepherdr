@@ -3,11 +3,12 @@
 // shows one in full, and sends the reply into the posting agent's chat as "Re: <task or title> - <reply>".
 // All host calls run in timers or click handlers. A draw only reads fields and spaces() once.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView } from "gpui-base";
-import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextCommand, settings, run, layout } from "herdr";
+import { spaces, agents, terminals, panes, exec, theme, shared, setShared, nextCommand, settings, run, layout, appHome } from "herdr";
 import { button, link, plainError, TEXT, RADIUS } from "./ui.js";
 import { sendAsPerson } from "./person-send.js";
+import * as attach from "./attach.js";
 import { codeBlock, splitCode } from "./codecopy.js";
 import { openCards, doneCards, badgeCount, mergeCards, replyLine, reroutedReplyLine, reroutedLabel, heldLabel, addressOf, fallbackAgent, doneArgs, skipWhileRunning, linkify, chatTarget, boxRows } from "./cards.js";
 
@@ -21,6 +22,10 @@ const ago = (ms) => {
   if (m < 1) return "just now";
   return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
 };
+
+const THUMB = 56;
+// A macOS file chooser (several files); Linux uses the chat's portal picker.
+const MAC_PICK = 'set fs to choose file with multiple selections allowed\nset out to {}\nrepeat with f in fs\nset end of out to POSIX path of f\nend repeat\nset AppleScript\'s text item delimiters to linefeed\nreturn out as text';
 
 const KIND = { question: "Question", answer: "Answer" };
 
@@ -42,6 +47,12 @@ export default class Inbox extends View {
     this.lineH = 0;             // measured height of one line, layout px
     this.textH = 0;             // measured height of the reply wrapped at the box's width
     this.box.on("change", (_e, cx) => cx.notify());
+    this.files = [];            // attachments for the open card's reply: { path, name, image, temp }
+    this.busy = 0;              // pastes or picks still being read; Send waits for them
+    this.views = {};            // image path -> { rel, w, h } for thumbnails
+    this.viewAsked = new Set();
+    // A paste with no text: the clipboard's image or copied files become attachments.
+    this.box.on("paste_other", (_e, cx) => this.paste(cx));
     // The textarea says Enter as "submit" (Shift+Enter stays its new line), as in the chat composer.
     this.box.on("submit", (e, cx) => {
       if (e?.shift || !this.replyCard) return;
@@ -67,6 +78,83 @@ export default class Inbox extends View {
     });
   }
 
+  addFiles(list) {
+    for (const f of list) if (!this.files.some((x) => x.path === f.path)) this.files.push(f);
+    this.files = this.files.slice(0, 20);
+  }
+
+  // Forgets the draft's attachments (a pasted image nobody sent is removed from disk).
+  clearFiles() {
+    for (const f of this.files) attach.drop(f);
+    this.files = [];
+  }
+
+  paste(cx) {
+    if (this.sending) return;
+    const at = this.openId;
+    this.busy++;
+    this.note = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const got = await attach.fromClipboard();
+        // The card changed while it was read: the files belong to no open draft.
+        if (at === this.openId) this.addFiles(got); else got.forEach((f) => attach.drop(f));
+      } catch {
+        this.note = "Couldn't read the pasted image. Try again.";
+      }
+      this.busy--;
+      cx.notify();
+    });
+  }
+
+  pick(cx) {
+    if (this.sending) return;
+    const at = this.openId;
+    this.busy++;
+    this.note = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const mac = (await exec("uname", ["-s"]))?.stdout?.trim() === "Darwin";
+        const r = mac
+          ? await exec("osascript", ["-e", MAC_PICK])
+          : await exec("sh", ["-c", 'P=/usr/bin/python3; [ -x "$P" ] || P=python3; exec "$P" -I "$1"', "x", `${appHome()}/mods/chat/pick-files.py`]);
+        // A cancelled Mac chooser exits non-zero with nothing to say.
+        if (r.code !== 0 && !mac) this.note = "Couldn't open the file picker.";
+        if (at === this.openId) this.addFiles(attach.paths(String(r.stdout ?? "").split(/\r?\n/).filter(Boolean)));
+      } catch {
+        this.note = "Couldn't open the file picker.";
+      }
+      this.busy--;
+      cx.notify();
+    });
+  }
+
+  // Thumbnails load through attach.viewable (image() reads from the app's folder).
+  needViews(cx) {
+    const want = this.files.filter((f) => f.image && !this.views[f.path] && !this.viewAsked.has(f.path)).map((f) => f.path);
+    if (!want.length) return;
+    for (const p of want) this.viewAsked.add(p);
+    cx.timer.after(0, (cx) => cx.spawn(async (cx) => {
+      Object.assign(this.views, await attach.viewable(want, null));
+      cx.notify();
+    }));
+  }
+
+  thumb(t, f) {
+    const v = this.views[f.path];
+    const box = div().relative().size(THUMB).flex_none().rounded(8).overflow_hidden().bg(t.raised);
+    const edge = div().absolute().inset_0().rounded(8).border_1().border_color(t.foreground + "1a");
+    if (!f.image) {
+      return box.border_1().border_color(t.border).flex().items_center().justify_center()
+        .child(svg("mods/chat/file.svg").size(16).text_color(t.dim));
+    }
+    if (!v) return box.child(edge);
+    const c = attach.cover(v.w, v.h, THUMB);
+    return box.child(image(v.rel).absolute().left(c.left).top(c.top).w(c.w).h(c.h)).child(edge);
+  }
+
   // Opens the card named in the pending file, then removes the file.
   async takePending(cx) {
     try {
@@ -80,6 +168,7 @@ export default class Inbox extends View {
       this.openId = id;
       this.note = null;
       this.box.set_value("");
+      this.clearFiles();
       cx.notify();
     } catch {}
   }
@@ -256,7 +345,8 @@ export default class Inbox extends View {
 
   send(card, text, cx) {
     text = String(text).trim();
-    if (!text || this.sending) return;
+    const files = this.files.slice();
+    if ((!text && !files.length) || this.sending || this.busy) return;
     const addr = addressOf(card.machine, card);
     this.sending = true;
     this.note = null;
@@ -272,8 +362,17 @@ export default class Inbox extends View {
         const sp = (spaces() ?? []).find((s) => (s.machine ?? null) === m && String(s.id ?? "").split("/").pop() === bareSpace);
         return sp?.name && sp.name !== "~" ? sp.name : "";
       };
+      // Each file's path where the receiving agent is, appended like a chat attachment.
+      const withFiles = async (line, to, machine) => {
+        if (!files.length) return line;
+        return [line, ...(await attach.deliver(files, to, machine))].join("\n\n");
+      };
       if (addr) {
-        const line = replyLine(card, text);
+        let line = replyLine(card, text || "(attached)");
+        try { line = await withFiles(line, addr, card.machine); } catch (e) {
+          this.note = `${plainError(e)}`.trim() || "A file didn't reach the agent's machine.";
+          this.sending = false; cx.notify(); return;
+        }
         const held = await this.holdIfQuiet(addr, line);
         if (held === "error") {
           holdError = true;
@@ -293,7 +392,11 @@ export default class Inbox extends View {
         const space = card.space || String(k?.labels?.["herdr.space"] || k?.labels?.["herdr.task.space"] || k?.labels?.["herdr.coordinator.space"] || "").split("/").pop() || "";
         const alt = fallbackAgent(this.fallbackAgents(), card.machine, { ...card, space });
         if (alt && alt.address !== addr) {
-          const line = reroutedReplyLine(card, text);
+          let line = reroutedReplyLine(card, text || "(attached)");
+          try { line = await withFiles(line, alt.address, card.machine); } catch (e) {
+            this.note = `${plainError(e)}`.trim() || "A file didn't reach the agent's machine.";
+            this.sending = false; cx.notify(); return;
+          }
           const name = alt.space_name || spaceNameOf(space);
           const held = await this.holdIfQuiet(alt.address, line);
           if (held === "error") {
@@ -318,15 +421,17 @@ export default class Inbox extends View {
         return;
       }
       try {
+        const reply = [text, ...files.map((f) => f.name)].filter(Boolean).join("\n");
         try {
-          await this.run(card.machine, doneArgs(card, text, sentToLabel));
+          await this.run(card.machine, doneArgs(card, reply, sentToLabel));
         } catch (e) {
           if (sentToLabel && /--sent-to|unrecognized arguments/i.test(String(e?.message ?? ""))) {
-            await this.run(card.machine, doneArgs(card, text));
+            await this.run(card.machine, doneArgs(card, reply));
           } else throw e;
         }
-        this.close(card, text, sentToLabel);
+        this.close(card, reply, sentToLabel);
         this.box.set_value("");
+        this.files = this.files.filter((f) => !files.includes(f));
         this.openId = null;
         if (sentToLabel) this.note = sentToLabel;
         await this.load(cx);
@@ -341,12 +446,13 @@ export default class Inbox extends View {
   dismiss(card, cx) {
     this.note = null;
     cx.spawn(async (cx) => {
-      try { await this.run(card.machine, doneArgs(card, "")); this.close(card, ""); this.openId = null; cx.notify(); }
+      try { await this.run(card.machine, doneArgs(card, "")); this.close(card, ""); this.openId = null; this.clearFiles(); cx.notify(); }
       catch (e) { this.note = `Couldn't dismiss it. ${plainError(e)}`.trim(); cx.notify(); }
     });
   }
 
   render(cx) {
+    this.cx = cx;
     this.drawn = Date.now();
     const t = theme();
     const cards = this.all();
@@ -354,7 +460,7 @@ export default class Inbox extends View {
     const body = card ? this.detail(card, t) : this.list(cards, t);
     return v_flex().id("inbox").size_full().min_h(0).rounded(RADIUS.card).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(TEXT.body)
       .child(h_flex().h(42).flex_none().pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
-        .when(Boolean(card), (el) => el.child(button("inbox-back", "‹ Inbox", { kind: "plain", onClick: () => { this.openId = null; this.note = null; } })))
+        .when(Boolean(card), (el) => el.child(button("inbox-back", "‹ Inbox", { kind: "plain", onClick: () => { this.openId = null; this.note = null; this.clearFiles(); } })))
         .child(div().font_semibold().child(card ? card.title : "Inbox")))
       .child(body);
   }
@@ -383,7 +489,7 @@ export default class Inbox extends View {
   row(c, t, isDone = false) {
     const on = !isDone && this.hot === c.id;
     const body = v_flex().id(`inbox-${c.id}`).px(10).py(8).gap(2).rounded(RADIUS.card).cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => { this.openId = c.id; this.note = null; this.box.set_value(""); cx.notify(); })
+      .on_click((_e, cx) => { this.openId = c.id; this.note = null; this.box.set_value(""); this.clearFiles(); cx.notify(); })
       .child(h_flex().gap(8).items_center().when(!isDone, (el) => el.pr(28))
         .child(div().flex_none().text_size(TEXT.id).text_color(isDone ? t.dim : t.accent).font_medium().child(KIND[c.kind] ?? c.kind))
         .child(div().flex_1().min_w(0).truncate().font_medium().text_color(isDone ? t.muted : t.foreground).child(c.title))
@@ -402,8 +508,10 @@ export default class Inbox extends View {
   detail(c, t) {
     const isOpen = c.state === "open";
     this.replyCard = isOpen ? c : null;
+    if (isOpen) this.needViews(this.cx);
     const dest = chatTarget(c, terminals());
     return v_flex().id("inbox-detail").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
+      .on_drop((e, cx) => { if (isOpen && !this.sending) this.addFiles(attach.paths(e.paths ?? [])); cx.notify(); })
       .child(h_flex().gap(4).items_center().text_size(TEXT.label).text_color(t.dim)
         .child(KIND[c.kind] ?? c.kind)
         .when(Boolean(dest), (el) => el.child("·")
@@ -431,8 +539,16 @@ export default class Inbox extends View {
                 .on_size_change((size, cx) => { const h = size.height / this.zoom(); if (Math.abs(this.textH - h) > 0.1) { this.textH = h; this.sizeBox(); cx.notify(); } })))
             .child(Textarea.new(this.box).w_full().text_size(13).text_color(t.foreground)
               .when(Boolean(this.spare && this.lineH), (el) => el.mb(-this.lineH)))))
-        .child(h_flex().gap(8)
-          .child(button("inbox-send", this.sending ? "Sending…" : "Send", { kind: "primary", disabled: this.sending, onClick: (_e, cx) => this.send(c, this.box.value(), cx) }))
+        .when(this.files.length > 0, (el) => el.child(div().flex().flex_wrap().gap(8).pt(2).children(this.files.map((f, i) =>
+          div().relative().flex_none().child(this.thumb(t, f))
+            .child(div().id(`inbox-file-x-${i}`).absolute().top(-6).right(-6).size(18).flex().items_center().justify_center().rounded(9).cursor_pointer()
+              .bg(t.popover).border_1().border_color(t.border).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+              .on_click((_e, cx) => { cx.stop_propagation(); attach.drop(f); this.files = this.files.filter((x) => x !== f); cx.notify(); })
+              .child(svg("mods/chat/x.svg").size(10)))))))
+        .when(this.busy > 0, (el) => el.child(div().text_size(TEXT.label).text_color(t.dim).child("Adding the file…")))
+        .child(h_flex().gap(8).items_center()
+          .child(button("inbox-send", this.sending ? "Sending…" : "Send", { kind: "primary", disabled: this.sending || this.busy > 0, onClick: (_e, cx) => this.send(c, this.box.value(), cx) }))
+          .child(button("inbox-attach", "Attach", { kind: "secondary", icon: "mods/chat/paperclip.svg", disabled: this.sending, onClick: (_e, cx) => this.pick(cx) }))
           .child(button("inbox-dismiss", "Dismiss", { kind: "plain", onClick: (_e, cx) => this.dismiss(c, cx) })))))
       .when(Boolean(this.note), (el) => el.child(div().p(10).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(this.note)))
       .when(!isOpen, (el) => el.child(v_flex().gap(4).text_size(TEXT.label).text_color(t.muted)
