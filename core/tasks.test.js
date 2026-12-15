@@ -224,7 +224,7 @@ describe("Tasks All-spaces toggle and space scoping", () => {
   test("a list whose tasks all name the space shows there, wherever its folder is", () => {
     const ha = { id: "sp0c5", name: "Home Assistant", folder: "/work/homeass", machine: null };
     const work = { folder: "/mnt/unity-nvme2/work/home-assistant/blinds-research", machine: null, owner: ownerOf([{ space: "sp0c5" }, {}]) };
-    expect(inSpace(work, ha, null, { home: "/home/u", others: [] })).toBe(true);
+    expect(inSpace(work, ha, null, { home: "~/user", others: [] })).toBe(true);
     expect(inSpace({ ...work, machine: "laptop" }, ha, null, {})).toBe(false);
     expect(inSpace(work, { ...ha, id: "sp999" }, null, {})).toBe(false);
     expect(inSpace(work, { ...ha, id: "laptop/sp0c5", machine: null }, null, {})).toBe(true);
