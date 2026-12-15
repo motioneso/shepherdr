@@ -5,13 +5,21 @@
 import clsx from 'clsx'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { act, definePlugin, goPlace, openTask, setUI, useSnap, useUI } from '@client/kernel.ts'
-import { BackIcon, CheckIcon, Empty, Ghost, Head, InboxIcon, PhoneTop, Primary, RoundButton, TextBox, XIcon, field, ic } from '@client/ui.tsx'
+import { BackIcon, CheckIcon, Empty, FileIcon, Ghost, Head, InboxIcon, PhoneTop, Primary, RoundButton, TextBox, XIcon, field, ic } from '@client/ui.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { DismissX } from '@plugins/chat/client.tsx'
 import { toast } from '@plugins/alerts/toasts.tsx'
+import { draggingFiles, dropped, pasted } from '@plugins/chat/paste.ts'
 import { chatDestination, doneCards, openCards, type InboxCard } from '@shared/inbox.ts'
 
 const KIND: Record<string, string> = { question: 'Question', answer: 'Answer' }
+
+/** a file picked, pasted or dropped on a reply: it uploads at once (the same upload the chat uses) and goes as its path */
+type Pending = { id: string; name: string; path?: string; url?: string; failed?: boolean }
+
+function isPicture(name: string) {
+  return /\.(png|jpe?g|gif|webp|avif|heic|heif|bmp|svg)$/i.test(name)
+}
 
 function ago(ms: number) {
   if (!ms) return ''
@@ -227,6 +235,9 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
   const [reply, setReply] = useState('')
   const [busy, setBusy] = useState<string | null>(null) // 'send' | 'dismiss' | `opt:${i}` | null
   const [note, setNote] = useState<string | null>(null)
+  const [files, setFiles] = useState<Pending[]>([])
+  const [over, setOver] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
   const boxRef = useRef<HTMLTextAreaElement>(null)
   const busyRef = useRef<string | null>(null)
   const activeIdRef = useRef(cardId)
@@ -243,16 +254,40 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
   useEffect(() => {
     busyRef.current = null
     setReply('')
+    setFiles([])
     setBusy(null)
     setNote(null)
   }, [cardId])
+
+  const attach = (list: File[]) => {
+    for (const f of list) {
+      const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      const url = isPicture(f.name) ? URL.createObjectURL(f) : undefined
+      setFiles((all) => [...all, { id, name: f.name, url }])
+      const body = new FormData()
+      body.append('file', f)
+      fetch('api/upload', { method: 'POST', body, headers: { 'x-shepherdr': '1' } })
+        .then((x) => x.json())
+        .then((r) => r?.path as string | undefined, () => undefined)
+        .then((path) => setFiles((all) => all.map((x) => (x.id === id ? { ...x, path, failed: !path } : x))))
+    }
+  }
+  const drop = (id: string) =>
+    setFiles((all) => {
+      const gone = all.find((x) => x.id === id)
+      if (gone?.url) URL.revokeObjectURL(gone.url)
+      return all.filter((x) => x.id !== id)
+    })
+  const uploading = files.some((f) => !f.path && !f.failed)
+  const ready = files.filter((f) => f.path)
 
   const back = () => setUI({ inboxCard: null })
   const stillViewing = (id: string) => mountedRef.current && activeIdRef.current === id
 
   const send = async (text: string, tag: string) => {
     const clean = text.trim()
-    if (!card || !clean || busyRef.current) return
+    const attachments = tag === 'send' ? ready.map((f) => f.path!) : []
+    if (!card || (!clean && !attachments.length) || busyRef.current || (tag === 'send' && uploading)) return
     const targetId = card.id
     const targetMachine = card.machine ?? null
     busyRef.current = tag
@@ -264,15 +299,18 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
         id: targetId,
         text: clean,
         machine: targetMachine,
+        ...(attachments.length ? { attachments } : {}),
       })) as { ok?: boolean; error?: string; sentTo?: string; sentToLabel?: string }
       if (r?.ok === false) {
         if (stillViewing(targetId)) setNote(r.error || "That didn't go through.")
         return
       }
-      const summary = clean.length > 60 ? `${clean.slice(0, 59)}…` : clean
+      const shown = clean || ready.map((f) => f.name).join(', ')
+      const summary = shown.length > 60 ? `${shown.slice(0, 59)}…` : shown
       const title = r?.sentToLabel || 'Reply sent'
       if (stillViewing(targetId)) {
         setReply('')
+        setFiles([])
         showNotice(title, summary)
         back()
       } else {
@@ -466,14 +504,68 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
         <div
           data-kb
           data-inbox-composer
+          onDragOver={(e) => draggingFiles(e.dataTransfer) && (e.preventDefault(), !over && setOver(true))}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            if (!draggingFiles(e.dataTransfer)) return
+            e.preventDefault()
+            setOver(false)
+            attach(dropped(e.dataTransfer))
+          }}
           className={clsx(
             'flex shrink-0 flex-col gap-2.5 border-t border-line bg-bg px-3.5 pt-2.5',
+            over && 'shadow-[inset_0_0_0_1.5px_var(--focus)]',
             phone && !keyboard ? 'pb-[max(env(safe-area-inset-bottom),--spacing(3.5))]' : 'pb-3',
           )}
         >
           {errorBanner}
+          {files.length ? (
+            <div data-inbox-files className="flex flex-wrap gap-2">
+              {files.map((f) => (
+                <div
+                  key={f.id}
+                  data-inbox-file={f.name}
+                  className={clsx(
+                    'relative flex h-14 max-w-48 min-w-0 items-center gap-1.5 rounded-lg bg-well pr-6 pl-1.5 text-xs text-fg2 shadow-[inset_0_0_0_1px_var(--line2)]',
+                    !f.path && !f.failed && 'opacity-60',
+                    f.failed && 'text-need-fg',
+                  )}
+                >
+                  {f.url ? <img src={f.url} alt="" className="size-11 shrink-0 rounded object-cover" /> : <FileIcon className={ic} />}
+                  <span className="min-w-0 truncate">{f.failed ? `${f.name} didn't upload` : f.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => drop(f.id)}
+                    className="absolute top-0.5 right-0.5 grid size-5 place-items-center rounded-full text-fg3 hover:bg-hover hover:text-fg"
+                  >
+                    <XIcon className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <input
+            ref={picker}
+            type="file"
+            name="file"
+            data-inbox-picker
+            multiple
+            hidden
+            onChange={(e) => {
+              attach(Array.from(e.target.files ?? []))
+              e.target.value = ''
+            }}
+          />
           <TextBox
             ref={boxRef}
+            onPaste={(e) => {
+              // a screenshot or a copied file attaches; text pastes as text
+              const list = pasted(e.clipboardData)
+              if (!list.length) return
+              e.preventDefault()
+              attach(list)
+            }}
             label="Your reply"
             value={reply}
             onChange={setReply}
@@ -491,17 +583,27 @@ export function InboxDetail({ cardId, inline = false }: { cardId: string; inline
             )}
           />
           <div className="flex items-center justify-between gap-2">
-            <Ghost
-              data-inbox-dismiss
-              disabled={busy !== null}
-              onClick={() => void dismiss()}
-              className="phone:min-h-11 phone:px-4"
-            >
-              {busy === 'dismiss' ? 'Saving…' : dismissLabel}
-            </Ghost>
+            <div className="flex items-center gap-1.5">
+              <Ghost
+                data-inbox-dismiss
+                disabled={busy !== null}
+                onClick={() => void dismiss()}
+                className="phone:min-h-11 phone:px-4"
+              >
+                {busy === 'dismiss' ? 'Saving…' : dismissLabel}
+              </Ghost>
+              <Ghost
+                data-inbox-attach
+                disabled={busy !== null}
+                onClick={() => picker.current?.click()}
+                className="phone:min-h-11 phone:px-4"
+              >
+                Attach
+              </Ghost>
+            </div>
             <Primary
               data-inbox-send
-              disabled={busy !== null || !reply.trim()}
+              disabled={busy !== null || uploading || (!reply.trim() && !ready.length)}
               onClick={() => void send(reply, 'send')}
               className="phone:min-h-11 phone:px-5"
             >

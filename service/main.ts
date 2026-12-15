@@ -597,7 +597,7 @@ async function handle(req: Request, srv: Srv, url: URL, path: string, socket: bo
       catch (err) { return json({ ok: false, error: (err as Error).message }); }
     }
     if (body?.type === "inbox-reply" && typeof body.id === "string") {
-      try { return json(await inbox.reply(body.id, typeof body.text === "string" ? body.text : "", typeof body.machine === "string" ? body.machine : null)); }
+      try { return json(await inbox.reply(body.id, typeof body.text === "string" ? body.text : "", typeof body.machine === "string" ? body.machine : null, body.attachments)); }
       catch (err) { return json({ ok: false, error: (err as Error).message }); }
     }
     if (body?.type === "inbox-dismiss" && typeof body.id === "string") {

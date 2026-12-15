@@ -2,7 +2,8 @@
 // and connected remote machines, keeps them fresh with fs.watch + polling, and sends replies back
 // into the asking terminal (or its space's Coordinator/tab agent fallback) before marking the card done.
 import { existsSync, readdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
 import { HOME } from "./paths.ts";
 import type { Hub } from "./hub.ts";
 import { exec } from "./model.ts";
@@ -25,6 +26,9 @@ import {
   type InboxCard,
   type InboxData,
 } from "../web/shared/inbox.ts";
+
+/** where uploaded files wait (same folder as the chat's /api/upload) */
+const ATTACH = join(process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app"), "data", "chat-attach");
 
 // Must start with an alphanumeric or underscore: rejects ".", "..", and leading "-" flag injection.
 const CARD_ID = /^[A-Za-z0-9_][\w.-]{0,119}$/;
@@ -75,6 +79,8 @@ export interface InboxOpts {
   cli?: string;
   send?: (addr: string, text: string) => Promise<{ code: number; stdout: string; stderr: string }>;
   execRemote?: (machine: string, argv: string[], timeout?: number) => Promise<{ code: number; stdout: string; stderr: string }>;
+  /** copies a file to another machine's agent; resolves to the path it landed at there */
+  put?: (addr: string, path: string) => Promise<string>;
   runLocal?: (cli: string, args: string[], dir: string) => Promise<{ code: number; stdout: string; stderr: string }>;
 }
 
@@ -108,6 +114,7 @@ export class Inbox {
   private sentToCache = new Map<string, string>();
   private sendFn?: InboxOpts["send"];
   private execRemoteFn?: InboxOpts["execRemote"];
+  private putFn?: InboxOpts["put"];
   private runLocalFn: NonNullable<InboxOpts["runLocal"]>;
 
   hub: Hub | null = null;
@@ -121,6 +128,7 @@ export class Inbox {
     this.cli = opts.cli ?? DEFAULT_CLI;
     this.sendFn = opts.send;
     this.execRemoteFn = opts.execRemote;
+    this.putFn = opts.put;
     this.runLocalFn = opts.runLocal ?? defaultRunLocal;
   }
 
@@ -294,6 +302,23 @@ export class Inbox {
     if (this.sendFn) return this.sendFn(addr, text);
     if (!this.hub) return { code: 1, stdout: "", stderr: "Not connected." };
     return this.hub.send(addr, text);
+  }
+
+  /** The reply line with each file's path after it, copied first when the agent is on another machine. */
+  private async withFiles(addr: string, line: string, files: string[]): Promise<string> {
+    if (!files.length) return line;
+    const paths = await Promise.all(files.map((p) => (addr.includes("/") ? this.put(addr, p) : p)));
+    return [line, ...paths].join("\n");
+  }
+
+  private async put(addr: string, path: string): Promise<string> {
+    if (this.putFn) return this.putFn(addr, path);
+    const { hc } = await import("./actions.ts");
+    const r = await hc(["put", addr, path, "--json"]);
+    let landed: string | null = null;
+    try { landed = JSON.parse(r.stdout || "{}").path ?? null; } catch {}
+    if (r.code !== 0 || !landed) throw new Error("A file didn't reach that machine.");
+    return landed;
   }
 
   /** If the target coordinator is deafened, hold the reply in its queue.
@@ -504,9 +529,14 @@ export class Inbox {
     }
   }
 
-  async reply(id: string, rawText: string, machine?: string | null) {
-    const text = String(rawText ?? "").trim();
-    if (!text) throw new Error("Write a reply first.");
+  async reply(id: string, rawText: string, machine?: string | null, attachments: unknown = []) {
+    const files: string[] = Array.isArray(attachments) ? attachments.slice(0, 20) : [];
+    for (const p of files) if (typeof p !== "string" || !p.startsWith(ATTACH + "/") || p.includes("/../")) throw new Error("That file isn't one sent from here.");
+    const typed = String(rawText ?? "").trim();
+    if (!typed && !files.length) throw new Error("Write a reply first.");
+    // the agent gets the words and the files' paths; the card keeps the words and the files' names
+    const text = typed || "(see the attached files)";
+    const saved = files.length ? [typed, `(attached: ${files.map((p) => basename(p).replace(/^web-[a-z0-9]+-/, "")).join(", ")})`].filter(Boolean).join("\n") : typed;
     const card = this.findCard(id, machine);
     if (!card) throw new Error("That card isn't here any more.");
     if (card.state !== "open") throw new Error("That card was already answered.");
@@ -519,7 +549,7 @@ export class Inbox {
       let sentTo: string | null = null;
       let sentToLabel = "";
       if (addr) {
-        const line = replyLine(card, text);
+        const line = await this.withFiles(addr, replyLine(card, text), files);
         const held = await this.holdIfQuiet(addr, line);
         if (held === "error") {
           throw new Error("Could not hold reply for deafened coordinator; try again.");
@@ -538,7 +568,7 @@ export class Inbox {
         const space = this.resolveSpace(card, addr);
         const alt = fallbackAgent(this.fallbackAgents(), card.machine, { ...card, space });
         if (alt && alt.address !== addr) {
-          const line = reroutedReplyLine(card, text);
+          const line = await this.withFiles(alt.address, reroutedReplyLine(card, text), files);
           const spaceName = alt.space_name || this.spaceNameFor(card.machine, space);
           const held = await this.holdIfQuiet(alt.address, line);
           if (held === "error") {
@@ -560,11 +590,11 @@ export class Inbox {
       if (!sentTo) throw new Error(INBOX_GONE);
 
       try {
-        await this.runDone(card, text, sentToLabel);
+        await this.runDone(card, saved, sentToLabel);
       } catch (e) {
         throw new Error(`Sent, but the card did not close. ${(e as Error).message}`.trim());
       }
-      const updated = this.closeLocal(card, text, sentToLabel);
+      const updated = this.closeLocal(card, saved, sentToLabel);
       if (card.machine) void this.readRemote();
       else this.readLocal();
       return { ok: true, sentTo, ...(sentToLabel ? { sentToLabel } : {}), card: updated };

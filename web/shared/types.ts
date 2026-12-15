@@ -1300,7 +1300,7 @@ export type Action =
       never sent on to another */
   | { type: 'read'; chats: Record<string, number> }
   /** reply to an inbox card (herdr-inbox): sends "Re: <task or title> - <text>" to its agent and marks it done */
-  | { type: 'inbox-reply'; id: string; text: string; machine?: string | null }
+  | { type: 'inbox-reply'; id: string; text: string; machine?: string | null; attachments?: string[] }
   /** dismiss / mark an inbox card read (herdr-inbox done without a reply) */
   | { type: 'inbox-dismiss'; id: string; machine?: string | null }
   /** the person's calls on a task (herdr-task): a comment to its Coordinator (Ready), a rejection with its reason, a note, a new description */

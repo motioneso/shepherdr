@@ -81,6 +81,37 @@ describe('service/inbox', () => {
     expect(inbox.data().cards[0].reply).toBe('-hold')
   })
 
+  test('reply with a screenshot sends its path after the words, copies it for another machine, and refuses other paths', async () => {
+    const dir = makeDir()
+    writeCard(dir, { id: 'c-pic', kind: 'question', title: 'Look', body: 'b', terminal: 't42', task: 'GENE-9', options: [], created: 1, state: 'open', reply: '', answered_at: 0, space: '', tab: '' })
+    const shot = join(process.env.HERDR_APP_HOME || join(require('node:os').homedir(), '.config', 'herdr-app'), 'data', 'chat-attach', 'web-abc-shot.png')
+    const sent: { addr: string; text: string }[] = []
+    const inbox = new Inbox({ dir, cli: HERDR_INBOX, send: async (addr, text) => (sent.push({ addr, text }), { code: 0, stdout: '{}', stderr: '' }) })
+    inbox.readLocal()
+    await expect(inbox.reply('c-pic', 'see', null, ['/etc/passwd'])).rejects.toThrow("isn't one sent from here")
+    await expect(inbox.reply('c-pic', '', null, [])).rejects.toThrow('Write a reply first.')
+    const res = await inbox.reply('c-pic', '', null, [shot])
+    expect(res.ok).toBe(true)
+    expect(sent).toEqual([{ addr: 't42', text: `Re: GENE-9 - (see the attached files)\n${shot}` }])
+    expect(JSON.parse(readFileSync(join(dir, 'c-pic.json'), 'utf8')).reply).toBe('(attached: shot.png)')
+  })
+
+  test('reply to an agent on another machine copies the file there and sends the landed path', async () => {
+    const dir = makeDir()
+    writeCard(dir, { id: 'c-rem', kind: 'question', title: 'Look', body: 'b', terminal: 't7', task: '', options: [], created: 1, state: 'open', reply: '', answered_at: 0, space: '', tab: '' })
+    const shot = join(process.env.HERDR_APP_HOME || join(require('node:os').homedir(), '.config', 'herdr-app'), 'data', 'chat-attach', 'web-abc-shot.png')
+    const sent: string[] = []
+    const inbox = new Inbox({ dir, cli: HERDR_INBOX, send: async (_a, text) => (sent.push(text), { code: 0, stdout: '{}', stderr: '' }), put: async (_a, p) => `/remote/${p.split('/').pop()}` })
+    inbox.readLocal()
+    // a card from a connected machine is addressed machine/terminal
+    ;(inbox as any).findCard = () => ({ id: 'c-rem', machine: 'laptop', terminal: 't7', task: '', title: 'Look', state: 'open', space: '', tab: '', options: [] })
+    ;(inbox as any).runDone = async () => {}
+    ;(inbox as any).closeLocal = (c: any, r: string) => ({ ...c, reply: r })
+    await inbox.reply('c-rem', 'here', 'laptop', [shot])
+    expect(sent[0]).toContain('/remote/web-abc-shot.png')
+    expect(sent[0]).not.toContain('chat-attach')
+  })
+
   test('reply falls back to space Coordinator when posting terminal is gone, and fails with INBOX_GONE when nobody is reachable', async () => {
     const dir = makeDir()
     writeCard(dir, {
