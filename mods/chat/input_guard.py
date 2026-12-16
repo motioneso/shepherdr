@@ -141,6 +141,8 @@ class Guard:
         self.receipts = ThreadPoolExecutor(max_workers=2)
         self.wakes = ThreadPoolExecutor(max_workers=1)
         self.release = None
+        self.release_lock = threading.Lock()
+        self.asking_held = False
         self.asleep = False
         self.waking = threading.Event()
         self.stopped = threading.Event()
@@ -181,7 +183,18 @@ class Guard:
             action = release.get('action', 'off')
             try:
                 with d.record(self.t) as state:
-                    if action == 'wake':
+                    if action == 'asking':
+                        mine = [x for x in state['queue'] if x.get('why') == 'asking']
+                        if state.get('deafened') or state.get('asleep'):
+                            # Those switches own the delivery now: the next undeafen or wake sends these too.
+                            for x in mine: x.pop('why', None)
+                        elif mine and d.card_open(self.t):
+                            pass  # another card opened while this was on its way; wait for it
+                        elif mine:
+                            write_all(self.master, self.frame(d.digest(mine, reason='asking').encode()) + b'\r')
+                            state['queue'] = [x for x in state['queue'] if x.get('why') != 'asking']
+                        self.asking_held = bool(mine) and d.card_open(self.t)
+                    elif action == 'wake':
                         if not state.get('deafened') and state['queue']:
                             write_all(self.master, self.frame(d.digest(state['queue'], reason='asleep').encode()) + b'\r')
                             state['queue'] = []
@@ -211,7 +224,7 @@ class Guard:
                 self.trigger_wake()
             return self.frame(body)
         try:
-            held, _, reason = d.hold_with_reason(self.t, text, sync=False)
+            held, _, reason = d.hold_with_reason(self.t, text, sync=False, asking=d.card_open(self.t))
         except Exception as e:
             self.receipts.submit(d.receipt, self.t, text, 'could not save your message; retry: ' + str(e))
             return None  # fail closed; never spend a turn on failed automatic intake
@@ -219,11 +232,47 @@ class Guard:
             if self.asleep and d.is_urgent(text):
                 self.trigger_wake()
             return self.frame(body)
+        if reason == 'asking':
+            self.asking_held = True
         self.mirror()
         self.receipts.submit(d.receipt, self.t, text, reason=reason)
         return None
 
+    def terminal_blocked(self):
+        r = d.hc(['get', self.t['address'], '--json'])
+        try:
+            st = json.loads(r.stdout).get('status')
+        except ValueError:
+            return False
+        return (st.get('state') if isinstance(st, dict) else st) == 'blocked'
+
+    def watch_card(self):
+        """Deliver what waited for a question card once it is answered or closed."""
+        wait = .5
+        while not self.stopped.wait(wait):
+            wait = .5
+            if d.card_open(self.t):
+                # `herdr-deafen send` holds from another process, so look at the queue when the card ends.
+                self.asking_held = True
+                continue
+            if not self.asking_held:
+                continue
+            try:
+                with d.record(self.t) as state:
+                    waiting = any(x.get('why') == 'asking' for x in state['queue'])
+                if not waiting:
+                    self.asking_held = False
+                # The hook can give up (30 minutes) while the dialog is still showing.
+                elif not self.terminal_blocked():
+                    self._run_release('asking')
+            except Exception:
+                wait = 5  # back off while the coordinator is unreachable
+
     def _run_release(self, action):
+        with self.release_lock:
+            return self._release(action)
+
+    def _release(self, action):
         release = {'token': '<herdr-deafen-release token="' + uuid.uuid4().hex + '"/>',
                    'action': action, 'event': threading.Event(), 'result': None}
         self.release = release
@@ -304,7 +353,9 @@ class Guard:
         self.server.listen(4)
         with d.record(self.t) as state:
             self.asleep = bool(state.get('asleep'))
+            self.asking_held = any(x.get('why') == 'asking' for x in state['queue'])
         threading.Thread(target=self.controls, daemon=True).start()
+        threading.Thread(target=self.watch_card, daemon=True).start()
         self.mirror()
         d.hc(['label', self.t['address'], 'herdr.deafen.guard=1'])
 
