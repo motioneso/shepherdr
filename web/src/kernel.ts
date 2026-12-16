@@ -1527,7 +1527,11 @@ export function openTask(id: string) {
 
 export function goChat(key: string) {
   if (key.includes('/')) openTask(taskChatId(key)!)
-  else setUI({ place: key, task: null, inboxCard: null, tab: 'chat', drawer: false })
+  else {
+    // a space's chat key (p:<id>) is not its place id: find the place that owns the chat
+    const owner = state.snap?.places.find((p) => p.chat === key)
+    setUI({ place: owner?.id ?? key, task: null, inboxCard: null, tab: 'chat', drawer: false })
+  }
 }
 
 export type Children = { children?: ReactNode }
