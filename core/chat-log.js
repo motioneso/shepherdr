@@ -797,7 +797,7 @@ export class Conversation {
 
   // What the person wrote to answer the agent, as their own message right after its question:
   // a question's answer in their words (an option picked on the card is not a message), or the
-  // words that declined a request (mods/chat cards.js replyWith()).
+  // words that declined a request.
   answers(l, off) {
     const at = time(l.timestamp);
     const said = [];

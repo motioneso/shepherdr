@@ -546,9 +546,10 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
         return landed;
       }));
       const body = [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "" }), ...files].filter(Boolean).join("\n\n");
-      // held on purpose (Ctrl+Enter, a long press): it goes once the agent stops working
+      // held on purpose (Ctrl+Enter, a long press) or while the agent asks something (a card is open: words typed
+      // here must not answer or decline it): it goes once the agent stops working or asking
       const st = (hub.terminals.get(a) as any)?.status?.state;
-      if (b.hold && (st === "working" || st === "blocked")) { held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid: typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined }); drain(); return { ok: true, waiting: true, waitsFor: "turn" }; }
+      if ((b.hold && st === "working") || st === "blocked") { held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid: typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined }); drain(); return { ok: true, waiting: true, waitsFor: "turn" }; }
       // when it began to go in, by this clock: the page knows it again in the chat by it (web/src/outbox.ts sameAs)
       const at = Date.now();
       // what it was, so the chat knows it again while it waits in the CLI's queue
