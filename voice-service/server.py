@@ -119,7 +119,7 @@ ha = None
 if ENGINE == "ha":
     if os.environ.get("HA_URL") and os.environ.get("HA_TOKEN"):
         ha = HaClient(os.environ["HA_URL"], os.environ["HA_TOKEN"], os.environ.get("HA_TTS_VOICE", "EthanNeural"),
-                      os.environ.get("HA_TTS_LANG", "en-GB"), budget=float(os.environ.get("HA_TIMEOUT_S", "5")))
+                      os.environ.get("HA_TTS_LANG", "en-GB"), budget=float(os.environ.get("HA_TIMEOUT_S", "3")))
     else:
         log("ha engine chosen but HA_URL or HA_TOKEN is not set; using Kokoro")
 ha_pool = ThreadPoolExecutor(2, "ha")

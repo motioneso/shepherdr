@@ -13,7 +13,7 @@ class HaDown(Exception):
 class HaClient:
     COOLDOWN = 20.0  # seconds to skip Home Assistant after a failure, so each sentence does not wait on it
 
-    def __init__(self, url, token, voice="EthanNeural", language="en-GB", engine="tts.home_assistant_cloud", budget=5.0):
+    def __init__(self, url, token, voice="EthanNeural", language="en-GB", engine="tts.home_assistant_cloud", budget=3.0):
         u = urlsplit(url)
         self.scheme, self.host, self.port = u.scheme or "http", u.hostname, u.port or (443 if u.scheme == "https" else 80)
         self.token, self.voice, self.language, self.engine, self.budget = token, voice, language, engine, budget
