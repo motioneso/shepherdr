@@ -33,7 +33,7 @@ The unit is `~/.config/systemd/user/herdr-voice.service`. It pins CUDA_VISIBLE_D
 | VOICE_HOSTS | addresses the service listens on (the unit adds the tailnet address) |
 | VOICE_VOICE | the Kokoro voice, default `af_heart`. Others: af_bella, am_adam, am_michael, bf_emma, bm_george. `a*` is American, `b*` is British; new ones download once from the Kokoro-82M repo. Restart the service after changing it. |
 | VOICE_SPEED | how fast the voice talks, default `1.15` (1.0 is Kokoro's natural pace, allowed 0.7 to 1.6). Restart the service after changing it. |
-| VOICE_ENGINE | `kokoro` (default), `ming` or `qwen`. With `ming` or `qwen`, each sentence is spoken by that engine's service; if it is down or fails before any audio, that sentence is spoken by Kokoro. Restart the service after changing it. |
+| VOICE_ENGINE | `kokoro` (default), `ming`, `qwen` or `ha` (Home Assistant Cloud, see below). With `ming` or `qwen`, each sentence is spoken by that engine's service; if it is down or fails before any audio, that sentence is spoken by Kokoro. Restart the service after changing it. |
 | MING_PORT | the Ming service's port on 127.0.0.1 (from `devports claim`); needed with `VOICE_ENGINE=ming` |
 | QWEN_PORT | the Qwen service's port on 127.0.0.1 (from `devports claim`); needed with `VOICE_ENGINE=qwen` |
 | VOICE_TURN_MODEL | path to `smart-turn-v3.2-cpu.onnx` (default `~/.local/share/herdr-voice/smart-turn/`), from https://huggingface.co/pipecat-ai/smart-turn-v3. Missing file means Smart Turn is off. |
@@ -51,6 +51,20 @@ JSON text frames plus binary 16 kHz mono PCM16, both ways.
 - Service to caller: `ready`, `state` (listening, thinking, waiting), `interrupt`, `tool_call{id,name,input}`, `user_transcript`, `agent_response`, `metric`, `error`, voice audio.
 
 Talking over the reply stops it when the caller has echo cancellation (the web page). The window call has none, so it mutes the mic while playing and cannot be talked over.
+
+## Home Assistant Cloud voice (optional)
+
+`VOICE_ENGINE=ha` speaks each sentence with Home Assistant Cloud speech (Nabu Casa, British English). The service posts the sentence to Home Assistant's `/api/tts_get_url`, downloads the audio from the returned `tts_proxy` path, converts it to 16 kHz with ffmpeg and plays it. Any failure, or no audio within `HA_TIMEOUT_S`, makes Kokoro speak that sentence, and Home Assistant is skipped for the next 20 s. A call that asks for its own voice (a space Coordinator) stays on Kokoro.
+
+| Name | Meaning |
+|---|---|
+| HA_URL | Home Assistant's address, for example `http://192.168.50.36:8123` |
+| HA_TOKEN | a long-lived access token; write it with `herdr-secret env`, never print it |
+| HA_TTS_VOICE | the Cloud voice, default `EthanNeural` |
+| HA_TTS_LANG | the language, default `en-GB` |
+| HA_TIMEOUT_S | most seconds to wait for a sentence's audio, default 3 |
+
+Needs `ffmpeg` on the path. Unit test: `python3 test/test_ha_client.py`.
 
 ## Ming clone voice (optional)
 

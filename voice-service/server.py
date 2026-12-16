@@ -21,6 +21,7 @@ Haiku only tidies the person's words (tidy.py) before they are sent; replies are
 Environment (see ~/.config/herdr-voice/env): VOICE_PORT, ANTHROPIC_API_KEY, VOICE_STT_MODEL,
 VOICE_STT_COMPUTE, VOICE_TIDY_MODEL, VOICE_TIDY_TIMEOUT, VOICE_END_MS, VOICE_VOICE, VOICE_SPEED, VOICE_GPU_MATCH,
 VOICE_ENGINE (kokoro, ming for the Ming clone voice, or qwen for Qwen3-TTS; both fall back to Kokoro), MING_PORT, QWEN_PORT.
+VOICE_ENGINE=ha speaks each sentence with Home Assistant Cloud speech (HA_URL, HA_TOKEN, HA_TTS_VOICE, HA_TTS_LANG, HA_TIMEOUT_S); a sentence it cannot get in time is spoken by Kokoro.
 """
 import asyncio
 import json
@@ -99,6 +100,7 @@ import listen  # noqa: E402
 from speech import has_words, is_own_voice, speakable, typing, without_own_voice  # noqa: E402
 from tidy import tidy  # noqa: E402
 from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
+from ha_client import HaClient, HaDown  # noqa: E402
 
 stt = None
 tts = {}
@@ -113,6 +115,14 @@ if ENGINE in ("ming", "qwen") and not ALT_PORT:
     log(ENGINE, "engine chosen but its port is not set; using Kokoro")
 ming = MingClient("127.0.0.1", ALT_PORT) if ALT_PORT else None  # the second voice engine, whichever VOICE_ENGINE names
 ming_pool = ThreadPoolExecutor(2, "ming")
+ha = None
+if ENGINE == "ha":
+    if os.environ.get("HA_URL") and os.environ.get("HA_TOKEN"):
+        ha = HaClient(os.environ["HA_URL"], os.environ["HA_TOKEN"], os.environ.get("HA_TTS_VOICE", "EthanNeural"),
+                      os.environ.get("HA_TTS_LANG", "en-GB"), budget=float(os.environ.get("HA_TIMEOUT_S", "3")))
+    else:
+        log("ha engine chosen but HA_URL or HA_TOKEN is not set; using Kokoro")
+ha_pool = ThreadPoolExecutor(2, "ha")
 
 
 def load_models():
@@ -518,9 +528,22 @@ class Call:
     async def speak_pieces(self, words):
         sp = Splitter()
         for piece in sp.feed(words) + sp.rest():
+            if ha and not self.own_voice_pick and ha.usable():
+                t0 = time.monotonic()
+                try:
+                    pcm = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(ha_pool, ha.speak, piece), ha.budget + 3)
+                except (HaDown, asyncio.TimeoutError) as e:
+                    ha.fail()
+                    log("ha voice unavailable, using Kokoro:", str(e) or "timed out")
+                else:
+                    log("speak ha %d ms to audio, %d chars" % ((time.monotonic() - t0) * 1000, len(piece)))
+                    await self.audio(pcm, metric=False)
+                    continue
             if ming and not self.own_voice_pick and ming.usable() and await self.speak_ming(piece):
                 continue
+            t0 = time.monotonic()
             pcm = await asyncio.get_running_loop().run_in_executor(tts_pool, synth, piece, self.speed, self.voice)
+            log("speak kokoro %d ms to audio, %d chars" % ((time.monotonic() - t0) * 1000, len(piece)))
             await self.audio(pcm, metric=False)
 
     async def speak_ming(self, piece):
@@ -662,7 +685,7 @@ def health(connection, request):
     if request.path == "/health":
         import json as j
         body = j.dumps({"ok": True, "calls": stats["calls"], "turns": stats["turns"], "gpu": torch.cuda.get_device_name(0),
-                        "stt": STT_MODEL, "voice_engine": ENGINE if ming else "kokoro", "cpu_s": round(time.process_time(), 1),
+                        "stt": STT_MODEL, "voice_engine": ENGINE if (ming or ha) else "kokoro", "cpu_s": round(time.process_time(), 1),
                         "rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}).encode()
         return connection.respond(200, body.decode())
     return None
