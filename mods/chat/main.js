@@ -138,6 +138,8 @@ const TASK = 170, TASK_GAP = 6;
 const ACCEPT = 64;
 // The picker's Frequently used before there is any history.
 const FREQUENT = ["👍", "👎", "❓", "✅", "👀", "🎉", "❤️", "🔥", "🙏"];
+// What a question's keeper writes when the agent had stopped before the answer came.
+const STOPPED = /^The agent has stopped/;
 const safe = (s) => String(s).replace(/[^\w.-]/g, "_");
 // Threads (openThread()): shared "chat.threads" = { [pane]: { terminal, task, title } }, only
 // panes still there; and the one showing a worker.
@@ -683,7 +685,7 @@ export default class Chat extends View {
   // An ask closed: its quiet line. Questions have theirs from the log already (log.js "ask").
   askEnded(ask, how) {
     this.loadAskEnds();
-    if ((ask.words.kind === "questions" && how !== GONE) || this.askEnds.some((e) => e.id === ask.id)) return;
+    if ((ask.words.kind === "questions" && how !== GONE && !STOPPED.test(how)) || this.askEnds.some((e) => e.id === ask.id)) return;
     this.askEnds = [...this.askEnds, { id: ask.id, title: ask.words.title, how, at: askAt(ask.id) }].slice(-20);
     try { localStorage.setItem(`askends:${this.addr}`, JSON.stringify(this.askEnds)); } catch {}
   }
@@ -707,7 +709,19 @@ export default class Chat extends View {
       if (!sent) this.askEnded(ask, GONE);
       else if (how) this.askEnded(ask, how);
       cx.notify();
+      await this.stoppedLine(ask, cx);
     });
+  }
+
+  // A question's keeper (ask-hook.sh) says in the card's quiet line when the agent had stopped and never got the answer.
+  async stoppedLine(ask, cx) {
+    if (ask.words.kind !== "questions") return;
+    await cx.sleep(2500);
+    const line = (await readTextFile(`${this.askDir}/end/${ask.id}`).catch(() => null))?.trim();
+    if (!line || !STOPPED.test(line)) return;
+    this.askEnds = this.askEnds.filter((e) => e.id !== ask.id);
+    this.askEnded(ask, line);
+    cx.notify();
   }
 
   // ---- a task worker's asks (a Coordinator's chat) ---------------------------------------------

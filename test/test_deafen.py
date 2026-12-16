@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-import time
 import threading
 import unittest
 from unittest.mock import patch
@@ -247,129 +246,33 @@ class Deafen(unittest.TestCase):
         self.assertEqual(reason, 'deafened')
 
 
-class QuestionCard(unittest.TestCase):
-    """Agent messages wait while a question card is open; the person's typing and urgent ones do not."""
+class QuestionCardDoesNotHold(unittest.TestCase):
+    """A question card blocks no terminal, so messages pass straight through while one is open."""
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.home = Path(self.temp.name)
-        self.patches = [patch.object(d, 'ROOT', self.home / 'deafen'), patch.object(d, 'APP_HOME', self.home / 'app'),
-                        patch.object(d, 'mirror'), patch.object(d, 'receipt')]
-        self.mocks = [p.start() for p in self.patches]
+        self.patches = [patch.object(d, 'ROOT', self.home / 'deafen'), patch.object(d, 'mirror'), patch.object(d, 'receipt')]
+        for p in self.patches: p.start()
         self.t = {'address': 't7', 'labels': {'herdr.chat.slot': 'coord-card'}}
         self.read, self.write = os.pipe()
         self.guard = Guard(self.t, self.write); self.guard.output.bracketed = True
+        # a card open for this terminal, as the question keeper files it
+        req = self.home / 'app/data/chat-asks/req'; req.mkdir(parents=True)
+        (req / 't7.1.99.json').write_text('{"tool_name":"AskUserQuestion"}')
 
     def tearDown(self):
         self.guard.stop(); os.close(self.read); os.close(self.write)
         for p in self.patches: p.stop()
         self.temp.cleanup()
 
-    def card(self, on=True, age=0):
-        req = self.home / 'app/data/chat-asks/req'; req.mkdir(parents=True, exist_ok=True)
-        f = req / 't7.1.99.json'
-        if on:
-            f.write_text('{}'); os.utime(f, (time.time() - age,) * 2)
-        else:
-            f.unlink()
-
-    def queue(self):
-        with d.record(self.t) as state: return list(state['queue'])
-
-    def test_card_open_sees_only_this_terminals_fresh_request(self):
-        self.assertFalse(d.card_open(self.t))
-        self.card(); self.assertTrue(d.card_open(self.t))
-        self.assertFalse(d.card_open({'address': 't8'}))
-        self.card(False); self.card(age=32 * 60); self.assertFalse(d.card_open(self.t))
-
-    def test_agent_message_is_held_while_card_open_and_person_passes(self):
-        self.card()
-        self.assertIsNone(self.guard.paste(b'<hc from="t3">report</hc>'))
-        self.assertEqual([x['text'] for x in self.queue()], ['<hc from="t3">report</hc>'])
-        self.assertEqual(self.queue()[0]['why'], 'asking')
-        self.assertTrue(self.guard.asking_held)
-        self.mocks[3].assert_called()  # the sender is told it is held
-        self.assertEqual(self.mocks[3].call_args.kwargs['reason'], 'asking')
-        typed = self.guard.paste(b'my own words')
-        self.assertEqual(typed, START + b'my own words' + END)
-
-    def test_urgent_message_gets_through_a_card(self):
-        self.card()
-        body = b'<hc from="t3"><hc urgent/> now</hc>'
-        self.assertEqual(self.guard.paste(body), START + body + END)
-        self.assertEqual(self.queue(), [])
-
-    def test_no_card_no_hold(self):
+    def test_agent_message_goes_straight_through_with_a_card_open(self):
         body = b'<hc from="t3">report</hc>'
         self.assertEqual(self.guard.paste(body), START + body + END)
+        with d.record(self.t) as state: self.assertEqual(state['queue'], [])
 
-    def test_held_messages_are_delivered_in_order_once_the_card_closes(self):
-        self.card()
-        self.guard.paste(b'<hc from="t3">first</hc>'); self.guard.paste(b'<hc from="t4">second</hc>')
-        self.card(False)
-        self.guard.terminal_blocked = lambda: False
-        sent = []
-        self.guard._run_release = lambda action: (sent.append(action), self.guard.paste(self.guard.release['token'].encode()))[1]
-        # the real release is exercised below; here the watcher only has to ask for it
-        self.guard.stopped.clear()
-        threading.Thread(target=self.guard.watch_card, daemon=True).start()
-        for _ in range(40):
-            if sent: break
-            time.sleep(.1)
-        self.guard.stopped.set()
-        self.assertEqual(sent[:1], ['asking'])
-
-    def test_release_delivers_one_digest_oldest_first_and_keeps_other_holds(self):
-        self.card()
-        self.guard.paste(b'<hc from="t3">first</hc>'); self.guard.paste(b'<hc from="t4">second</hc>')
-        with d.record(self.t) as state:
-            state['queue'].insert(0, {'at': 1, 'text': 'asleep-held'})
-        self.card(False)
-        release = {'token': '<herdr-deafen-release token="a1"/>', 'action': 'asking', 'event': threading.Event()}
-        self.guard.release = release
-        self.assertIsNone(self.guard.paste(release['token'].encode()))
-        body = os.read(self.read, 8192)
-        self.assertIn(b'2 messages held while a question card was open, oldest first.', body)
-        self.assertLess(body.index(b'first'), body.index(b'second'))
-        self.assertNotIn(b'asleep-held', body)
-        self.assertEqual([x['text'] for x in self.queue()], ['asleep-held'])
-        self.assertFalse(self.guard.asking_held)
-
-    def test_release_leaves_messages_to_deafen_when_it_is_on(self):
-        self.card(); self.guard.paste(b'<hc from="t3">first</hc>')
-        with d.record(self.t) as state: state['deafened'] = True
-        release = {'token': '<herdr-deafen-release token="a2"/>', 'action': 'asking', 'event': threading.Event()}
-        self.guard.release = release
-        self.guard.paste(release['token'].encode())
-        os.set_blocking(self.read, False)
-        with self.assertRaises(BlockingIOError): os.read(self.read, 10)
-        self.assertEqual([x.get('why') for x in self.queue()], [None])
-
-    def test_cli_send_holds_while_card_open_and_force_passes(self):
-        self.card()
-        held, count, reason = d.hold_with_reason(self.t, '<hc from="t3">x</hc>', asking=d.card_open(self.t))
-        self.assertEqual((held, reason), (True, 'asking'))
-        held, _, _ = d.hold_with_reason(self.t, '<hc from="t3">y</hc>', force=True, asking=True)
+    def test_cli_send_is_not_held_and_force_still_works(self):
+        held, _, reason = d.hold_with_reason(self.t, '<hc from="t3">x</hc>')
+        self.assertEqual((held, reason), (False, None))
+        held, _, _ = d.hold_with_reason(self.t, '<hc from="t3">y</hc>', force=True)
         self.assertFalse(held)
-
-    def test_message_held_by_the_cli_send_is_delivered_when_the_card_closes(self):
-        self.card()
-        d.hold_with_reason(self.t, '<hc from="t3">from the CLI</hc>', asking=d.card_open(self.t))
-        self.guard.terminal_blocked = lambda: False
-        sent = []
-        self.guard._run_release = lambda action: sent.append(action)
-        threading.Thread(target=self.guard.watch_card, daemon=True).start()
-        time.sleep(1.2); self.assertEqual(sent, [])  # card still open
-        self.card(False)
-        for _ in range(40):
-            if sent: break
-            time.sleep(.1)
-        self.assertEqual(sent, ['asking'])
-
-    def test_release_waits_when_another_card_opened_on_the_way(self):
-        self.card(); self.guard.paste(b'<hc from="t3">first</hc>')
-        release = {'token': '<herdr-deafen-release token="a3"/>', 'action': 'asking', 'event': threading.Event()}
-        self.guard.release = release
-        self.guard.paste(release['token'].encode())  # card still open
-        os.set_blocking(self.read, False)
-        with self.assertRaises(BlockingIOError): os.read(self.read, 10)
-        self.assertEqual([x.get('why') for x in self.queue()], ['asking'])
+        self.assertFalse(hasattr(d, 'card_open'))

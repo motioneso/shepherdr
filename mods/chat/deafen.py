@@ -139,39 +139,16 @@ def send_plain(address, text, timeout=25):
     raise RuntimeError(r.stderr.strip() or "No delivery acknowledgement")
 
 
-APP_HOME = Path(os.environ.get("HERDR_APP_HOME", Path.home() / ".config" / "herdr-app"))
-# A hook that died without cleaning up must not hold messages for ever.
-CARD_STALE = 31 * 60
-
-
-def card_open(t, now=None):
-    """True while a question card (ask-hook.sh's request file) is open for this terminal."""
-    now = time.time() if now is None else now
-    try:
-        for f in (APP_HOME / "data" / "chat-asks" / "req").glob(t["address"] + ".*.json"):
-            if now - f.stat().st_mtime <= CARD_STALE:
-                return True
-    except OSError:
-        pass
-    return False
-
-
-def hold_with_reason(t, text, sync=True, force=False, asking=False):
-    """asking: a question card is open, so agent messages wait until it is answered."""
+def hold_with_reason(t, text, sync=True, force=False):
     with record(t) as data:
         reason = None
         if data.get("deafened"):
             reason = "deafened"
         elif data.get("asleep") and not force and not is_urgent(text):
             reason = "asleep"
-        elif asking and not force and not is_urgent(text):
-            reason = "asking"
         held = reason is not None
         if held:
-            entry = {"at": time.time(), "text": text}
-            if reason == "asking":
-                entry["why"] = "asking"
-            data["queue"].append(entry)
+            data["queue"].append({"at": time.time(), "text": text})
         count = len(data["queue"])
     # Persist before announcing success. A failed mirror must not cause a retry
     # to enqueue the same message again; it is repaired on the next intake/toggle.
@@ -203,7 +180,7 @@ def summary(state):
 
 
 def digest(entries, reason="deafened"):
-    why = {"asleep": "while asleep", "asking": "while a question card was open"}.get(reason, "while deafened")
+    why = "while asleep" if reason == "asleep" else "while deafened"
     return (DIGEST + f"\n{len(entries)} messages held {why}, oldest first.\n\n"
             + "\n\n".join(f'{i}. {x["text"]}' for i, x in enumerate(entries, 1))
             + "\n</herdr-deafen-digest>")
@@ -221,10 +198,6 @@ def receipt(t, text, failure=None, reason="deafened"):
             words = (f'held: {name} ({t["address"]}) is asleep. Your message is held until it wakes; '
                      f'do not wait for a reply. For emergencies, send with <hc urgent/> or '
                      f'herdr-deafen send --force {t["address"]} "<msg>".')
-        elif reason == "asking":
-            name = coordinator_label(t)
-            words = (f'held: {name} ({t["address"]}) has a question card open for the person. Your message is held '
-                     f'until it is answered; do not wait for a reply. For emergencies, send with <hc urgent/>.')
         else:
             words = f'{t["address"]} is deafened. Your message is held until undeafen; do not wait for a reply.'
         send_plain(source, f'{NOTICE}coordinator="{t["address"]}" reason="{reason}"/> {words}')
@@ -304,7 +277,7 @@ def main():
             me = os.environ.get("HC_TERMINAL_ID")
             queued_text = f'<hc from="{me}">{text}</hc>' if (me and not text.lstrip().startswith("<hc ")) else text
             if not args.force:
-                held, count, reason = hold_with_reason(t, queued_text, force=False, asking=card_open(t))
+                held, count, reason = hold_with_reason(t, queued_text, force=False)
                 if held:
                     out = {"delivered": False, "held": True, "count": count, "reason": reason,
                            "message": f"held: {coordinator_label(t)} is {reason}"}

@@ -2,8 +2,12 @@
 # Claude Code's PermissionRequest hook (in ~/.claude/settings.json): lets the person answer a
 # permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the agent's chat card.
 #
-# A question (AskUserQuestion) always waits for a card, chat open or not: Claude shows its menu
-# in the terminal meanwhile, so the person answers whichever way they like. Anything else does
+# A question (AskUserQuestion) never blocks the agent. The hook files it for a card (chat open or
+# not), starts a keeper that outlives it (this script with --keep) and at once refuses the tool
+# call with a note that the question is on the card, so the agent goes on. The keeper holds the
+# card until the person answers or dismisses it, then sends the answer to the agent as a message
+# from the person that names the question (ask-deliver.py). If the agent has stopped by then, the
+# card's quiet line carries the answer and says so. Anything else does
 # nothing (no decision, so Claude shows its own prompt in the terminal) unless it runs in a
 # Herdr terminal ($HC_TERMINAL_ID) whose chat is showing right now: the chat mod touches
 # data/chat-asks/open/<terminal> every few seconds while it is open. Either way it leaves the request
@@ -30,6 +34,7 @@ fresh() {
   [ $(( $(date +%s) - m )) -le 15 ]
 }
 id="$t.$(date +%s).$$"
+here=$(cd "$(dirname "$0")" && pwd)
 req="$d/req/$id.json"
 ans="$d/ans/$id.json"
 end="$d/end/$id"
@@ -38,13 +43,53 @@ done_() { rm -f "$req" "$req.tmp" "$ans"; exit 0; }
 ended() { printf '%s\n' "$1" > "$end.tmp" 2>/dev/null && mv "$end.tmp" "$end" 2>/dev/null; done_; }
 # Claude stops the hook itself when its prompt is refused or interrupted in the terminal.
 trap 'ended "$(how declined)"' TERM INT HUP
-mkdir -p "$d/req" "$d/ans" "$d/end" 2>/dev/null || exit 0
+mkdir -p "$d/req" "$d/ans" "$d/end" "$d/new" 2>/dev/null || exit 0
 find "$d/end" -type f -mmin +1440 -delete 2>/dev/null
+
+# The keeper: the request is in $d/new/ (named by $2); it takes the id with its own pid, so the
+# cards see it as running for as long as the question is open (a week at most).
+if [ "$1" = --keep ]; then
+  trap 'ended "The card was closed"' TERM INT
+  trap '' HUP
+  mv "$2" "$req" 2>/dev/null || exit 0
+  # Delivery (and what the card shows after) is the keeper's, whoever answered.
+  i=0
+  while [ "$i" -lt 2016000 ]; do
+    if [ -f "$ans" ]; then
+      python3 "$here/ask-deliver.py" send "$req" "$ans" "$end" 2>/dev/null
+      done_
+    fi
+    [ -f "$req" ] || exit 0
+    sleep 0.3
+    i=$((i + 1))
+  done
+  ended "No answer in a week"
+fi
+
 cat > "$req.tmp" 2>/dev/null || done_
 watch=0
 command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 q=0
 grep -q '"tool_name" *: *"AskUserQuestion"' "$req.tmp" 2>/dev/null && q=1
+
+# A question does not wait: the keeper holds its card, and the agent hears so at once.
+if [ "$q" = 1 ] && command -v python3 >/dev/null 2>&1; then
+  n="$d/new/$$.json"
+  mv "$req.tmp" "$n" 2>/dev/null || done_
+  note=$(python3 "$here/ask-deliver.py" notice "$n" 2>/dev/null)
+  [ -n "$note" ] || { rm -f "$n"; exit 0; }
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh "$here/ask-hook.sh" --keep "$n" >/dev/null 2>&1 </dev/null &
+  else
+    nohup sh "$here/ask-hook.sh" --keep "$n" >/dev/null 2>&1 </dev/null &
+  fi
+  # The card is filed before the agent goes on (the keeper moves the request out of new/).
+  w=0
+  while [ -f "$n" ] && [ "$w" -lt 50 ]; do sleep 0.1; w=$((w + 1)); done
+  [ -f "$n" ] && { rm -f "$n"; exit 0; }
+  printf '%s\n' "$note"
+  exit 0
+fi
 # A question waits whether or not a chat shows, when this hook can see it answered in the
 # terminal (hc and jq); anything else only while a chat shows.
 held() { { [ "$q" = 1 ] && [ "$watch" = 1 ]; } || fresh; }

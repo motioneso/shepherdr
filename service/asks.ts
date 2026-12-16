@@ -37,7 +37,7 @@ export type Ask = { id: string; terminal: string; at: number; req: any; words: a
 
 /** An ask that closed, as the window's chat keeps it for its quiet line ("✓ Run: npm test · Allowed in the chat"):
  *  what it asked and how it went (the hook's end/<id>, else "No longer waiting"), at its moment. */
-export type AskEnd = { id: string; terminal: string; title: string; how: string; at: number; kind: string };
+export type AskEnd = { id: string; terminal: string; title: string; how: string; at: number; kind: string; closed?: number };
 const ENDS = join(DATA, "ask-ends.json");
 // When an ask was made: its id is <terminal>.<seconds>.<pid> (ask-hook.sh), at the end of that second (the window's askAt)
 const askAt = (id: string) => { const p = id.split("."); const s = Number(p[p.length - 2]); return Number.isFinite(s) && s > 1e9 ? s * 1000 + 999 : Date.now(); };
@@ -58,7 +58,7 @@ export class Asks {
     if (this.ends.some((e) => e.id === a.id)) return;
     let how = known ?? "";
     if (!a.machine) try { how = readFileSync(join(DIR, "end", a.id), "utf8").trim(); } catch {}
-    this.ends = [...this.ends, { id: a.id, terminal: a.terminal, title: a.words?.title ?? "", how: how || "No longer waiting", at: askAt(a.id), kind: a.words?.kind ?? "" }].slice(-200);
+    this.ends = [...this.ends, { id: a.id, terminal: a.terminal, title: a.words?.title ?? "", how: how || "No longer waiting", at: askAt(a.id), kind: a.words?.kind ?? "", closed: Date.now() }].slice(-200);
     try { writeFileSync(`${ENDS}.tmp`, JSON.stringify(this.ends)); renameSync(`${ENDS}.tmp`, ENDS); } catch {}
   }
 
@@ -146,7 +146,8 @@ export class Asks {
     // gone: its quiet line, with how it went
     for (const [id, a] of this.open) if (!next.has(id)) this.ended(a);
     // the hook writes how a moment after the request goes: a line still saying "No longer waiting" learns it
-    for (const e of this.ends) if (e.how === "No longer waiting" && Date.now() - e.at < 120_000) {
+    // (a question's keeper adds that the agent had stopped, a moment after the answer)
+    for (const e of this.ends) if ((e.how === "No longer waiting" && Date.now() - e.at < 120_000) || Date.now() - (e.closed ?? 0) < 120_000) {
       try { const how = readFileSync(join(DIR, "end", e.id), "utf8").trim(); if (how) e.how = how; } catch {}
     }
     this.open = next;
