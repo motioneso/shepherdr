@@ -113,24 +113,6 @@ export class AskCards {
     for (const id of [...this.states.keys(), ...this.open]) if (!ids.includes(id)) this.drop({ id });
   }
 
-  // Words written in the chat's box instead of on the card. One question left to answer takes
-  // them as its "Other" answer (the others keep their picks); a permission, a plan, or several
-  // questions still open are declined with them, so the agent reads what the person said.
-  replyWith(ask, text, cx) {
-    if (ask.words.kind === "questions") {
-      const q = this.state(ask);
-      const open = ask.words.questions.filter((_, i) => !this.answerOf(ask, q, i));
-      if (open.length === 1) {
-        const map = Object.fromEntries(ask.words.questions.map((qq, i) => [qq.text, this.answerOf(ask, q, i) || text]));
-        this.drop(ask);
-        this.host.reply(ask, answers(ask.req, map), cx);
-        return;
-      }
-    }
-    this.drop(ask);
-    this.host.reply(ask, deny(`The person didn't use the card and wrote in the chat instead: ${text}`), cx);
-  }
-
   submit(ask, cx) {
     const q = this.state(ask);
     if (!this.done(ask, q)) return;
