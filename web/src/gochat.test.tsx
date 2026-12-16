@@ -28,7 +28,7 @@ const globals = {
 const place = (id: string, name: string) => ({ id, name, machine: 'server', chat: `p:${id}`, store: { key: id, name } })
 const snap = {
   name: 'Shepherdr', host: 'server', user: 'Ben', machines: [{ name: 'server', here: true, state: 'online' }],
-  places: [place('sp-general', 'general'), place('sp-moss', 'moss')],
+  places: [place('sp-general', 'general'), place('sp-moss', 'moss'), { ...place('box/sp-far', 'far'), chat: 'p:box:sp-far' }],
   sections: [], tasks: [], artifacts: [], settings: [], needs: [], alerts: [], inbox: { cards: [] },
 }
 let kernel: typeof import('@client/kernel.ts')
@@ -58,4 +58,10 @@ test("goChat on a space's chat key opens that space, not the home space", () => 
   kernel.goChat('p:sp-moss')
   const ui = kernel.getState().ui
   expect(kernel.placeOf(snap as never, ui.place).id).toBe('sp-moss')
+})
+
+test("goChat finds another machine's space, whose chat key swaps / for :", () => {
+  kernel.setUI({ place: 'sp-general' })
+  kernel.goChat('p:box:sp-far')
+  expect(kernel.placeOf(snap as never, kernel.getState().ui.place).id).toBe('box/sp-far')
 })
