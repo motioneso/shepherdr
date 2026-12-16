@@ -5,7 +5,7 @@
 #
 # send exits 0 when the agent took the message. Otherwise it writes the reason and the answer to
 # <end> (the card's quiet line) and exits 4.
-import json, os, sys
+import json, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -65,23 +65,65 @@ def message(req, text):
     return f"Ben declined your question \"{name}\"." + (f" {note}" if note else "")
 
 
-def send(req, text, end):
-    import deafen
-    body = message(req, text)
-    last = "No delivery acknowledgement"
-    for _ in range(3):
-        try:
-            deafen.send_plain(os.environ["HC_TERMINAL_ID"], body)
-            return 0
-        except Exception as e:
-            last = str(e)
-    why = "The agent has stopped, so it never got this: " + body.replace("\n", " ")
+BLOCKED = "is blocked"
+# Seconds between tries while the agent sits on a prompt, and how long to keep trying.
+RETRY = float(os.environ.get("ASK_DELIVER_RETRY", "5"))
+PATIENCE = float(os.environ.get("ASK_DELIVER_PATIENCE", str(24 * 3600)))
+WAITING = "Answered. The agent is waiting on a prompt in its terminal, so it gets this once that is answered."
+
+
+def log(end, line):
+    """One line in data/chat-asks/deliver.log, so a failed delivery leaves its reason."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(end))), "deliver.log"), "a") as f:
+            f.write(f"{time.strftime('%F %T')} {os.path.basename(end)} {line}\n")
+    except OSError:
+        pass
+
+
+def put(end, line):
     try:
         with open(end + ".tmp", "w") as f:
-            f.write(why + "\n")
+            f.write(line + "\n")
         os.replace(end + ".tmp", end)
     except OSError:
         pass
+
+
+def send(req, text, end):
+    """Terminal.send refuses while the agent is blocked on a prompt, so that waits and tries again; any other
+    refusal gets three tries and then counts as the agent having stopped."""
+    import deafen
+    body = message(req, text)
+    target = os.environ["HC_TERMINAL_ID"]
+    began, fails, noted, was = time.time(), 0, False, None
+    while True:
+        try:
+            deafen.send_plain(target, body)
+            if noted and was:
+                put(end, was)
+            elif noted and os.path.exists(end):
+                os.remove(end)
+            log(end, f"delivered to {target}")
+            return 0
+        except Exception as e:
+            last = str(e) or type(e).__name__
+            log(end, f"send to {target} failed: {last}")
+            if BLOCKED in last and time.time() - began < PATIENCE:
+                if not noted:
+                    try:
+                        was = open(end).read().strip() or None
+                    except OSError:
+                        was = None
+                    put(end, WAITING)
+                    noted = True
+                time.sleep(RETRY)
+                continue
+            fails += 1
+            if fails >= 3:
+                break
+            time.sleep(min(RETRY, 1))
+    put(end, "The agent has stopped, so it never got this: " + body.replace("\n", " "))
     sys.stderr.write(last + "\n")
     return 4
 

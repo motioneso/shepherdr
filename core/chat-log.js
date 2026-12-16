@@ -218,7 +218,7 @@ BEGIN { pos = base; first = base; msgs = 0 }
     if (match(line, /"(backgroundTaskId|taskId)":"[^"]+"/)) { m = substr(line, RSTART, RLENGTH); sub(/^"[A-Za-z]*":"/, "", m); sub(/"$/, "", m); ids = ids " TASK=" m }
     print off "\tR\t" ids
     # An answer to a question, or words that declined a request: read whole (answers()).
-    if (claude && length(line) <= 262144 && ((index(line, "\"answers\":{") && index(line, "\"questions\":[")) || index(line, "wrote in the chat instead: "))) print off "\tJ\t" line
+    if (claude && length(line) <= 262144 && ((index(line, "\"answers\":{") && index(line, "\"questions\":[")) || index(line, "wrote in the chat instead: ") || index(line, "card. It does not block you"))) print off "\tJ\t" line
     next
   }
   # The queue of messages typed while Claude Code works: what goes in (the words of the person)
@@ -321,6 +321,8 @@ const CODEX_INJECTED = /^\s*(# AGENTS\.md instructions|<(environment_context|use
 // each is a news item of its own ({ kind: "news", ref, event, text }), shown as a slim line in
 // a Coordinator's chat (mods/chat newsLines()); the tags themselves never show.
 // None of these lines show in the chat; the reactions show on the messages they name.
+// A question call the hook refused so the agent goes on while the card stays up (mods/chat/ask-deliver.py notice).
+const PARKED = /card\. It does not block you/;
 const TAG = /^<hc((?:\s+[\w-]+="[^"]*")*)\s*\/>$/;
 function tagOf(line) {
   const m = TAG.exec(line.trim());
@@ -614,7 +616,8 @@ function opencodeStep(name, input = {}) {
 //   { kind: "tools", id, steps: [{ id, kind, line, out? }] }  (calls in a row, between texts;
 //                                             out: where the call's result line is)
 //   { kind: "ask", id, text, closed? }  (the agent's own question tool; closed once its dialog
-//                                          is gone: "answered" | "dismissed")   { kind: "error", id, text }
+//                                          is gone: "answered" | "dismissed"; "parked" while its card still waits and
+//                                          the answer will come as a message)   { kind: "error", id, text }
 // `doing` is what it does right now (the last call not answered yet), for the status line.
 // `meta` is what the agent runs on, from its newest lines: { model, effort, speed, used, window }
 // (used: tokens in its context window now; window: that window's size when the log says it;
@@ -697,7 +700,7 @@ export class Conversation {
   }
 
   // The agent's own question, by its call id: once the call has its result the dialog is gone,
-  // answered or not (`closed`: "answered" | "dismissed").
+  // answered or not (`closed`: "answered" | "dismissed"), unless the card took it over ("parked").
   asked(id, item) {
     this.push(item);
     this.questions.set(id, item);
@@ -817,8 +820,11 @@ export class Conversation {
       if (b?.type !== "tool_result") continue;
       // Its question got an answer: picked, written, or words from the chat (not dismissed).
       const q = this.questions.get(String(b.tool_use_id ?? ""));
-      if (q && q.closed !== "answered") { q.closed = "answered"; this.editGen++; }
       const c = typeof b.content === "string" ? b.content : Array.isArray(b.content) ? b.content.map((x) => x?.text ?? "").join("\n") : "";
+      // The hook refused the call at once so the agent goes on (ask-deliver.py notice): the question is still open on its
+      // card and the answer comes later as a message, so the call's result closes nothing.
+      if (q && PARKED.test(c)) { if (q.closed !== "parked") { q.closed = "parked"; this.editGen++; } continue; }
+      if (q && q.closed !== "answered") { q.closed = "answered"; this.editGen++; }
       const m = /wrote in the chat instead: ([\s\S]*)$/.exec(c);
       if (m && m[1].trim()) said.push(m[1].trim());
     }

@@ -578,7 +578,7 @@ export interface Message {
    *  live: still needs you (red); accept: the newest ready line of a task still Ready */
   news?: { task: string; ref: string; mark: 'started' | 'needs' | 'ready' | 'done' | 'other'; what: string; text: string; live?: boolean; accept?: boolean }
   /** the agent's own question as the log has it (3.0's "Asked you" box): open, answered, or closed without one */
-  asked?: 'open' | 'answered' | 'dismissed'
+  asked?: 'open' | 'answered' | 'dismissed' | 'parked'
   /** an error the CLI wrote: red words, no bubble */
   error?: boolean
   /** images sent with it that the chat can't show, as 3.0's paperclip line ("1 image") */

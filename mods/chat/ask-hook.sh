@@ -63,7 +63,7 @@ if [ "$1" = --keep ]; then
     if [ -f "$ans" ]; then
       # a card writes its answer in place: let a slow write finish
       sleep 0.3
-      python3 "$here/ask-deliver.py" send "$req" "$ans" "$end" 2>/dev/null
+      python3 "$here/ask-deliver.py" send "$req" "$ans" "$end" 2>>"$d/deliver.log"
       done_
     fi
     [ -f "$req" ] || exit 0

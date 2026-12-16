@@ -245,7 +245,7 @@ export function AskedRow({ msg }: { msg: Message }) {
   return (
     <div className="flex w-full flex-col gap-1 self-start rounded-[10px] px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line2)]">
       <div className={clsx('text-[0.75rem] font-medium phone:text-[0.8125rem]', closed ? 'text-fg3' : 'text-need')}>
-        {msg.asked === 'answered' ? WORDS.askedAnswered : closed ? WORDS.askedClosed : WORDS.asked}
+        {msg.asked === 'answered' ? WORDS.askedAnswered : msg.asked === 'parked' ? WORDS.askedParked : closed ? WORDS.askedClosed : WORDS.asked}
       </div>
       <div className={closed ? 'text-fg2' : 'text-fg'}><Markdown text={msg.text ?? ''} /></div>
     </div>

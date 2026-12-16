@@ -102,3 +102,19 @@ test("a broadcast to every coordinator shows as the person's words after \"Broad
   const c = await read([{ ...person, message: { role: "user", content: body }, uuid: "u-b" }]);
   expect(c.items.map((x) => x.text)).toEqual(["Broadcast: Router update at noon"]);
 });
+
+// A question the hook refused so the agent goes on (the card holds it): the call's result must not close it.
+const askCall = { type: "tool_use", id: "toolu_q", name: "AskUserQuestion", input: { questions: [{ question: "Pick a colour?", header: "Colour", options: [] }] } };
+const resultOf = (content) => ({ parentUuid: null, isSidechain: false, type: "user",
+  message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_q", content, is_error: true }] }, uuid: `r${n++}`, timestamp: at });
+
+test("a question parked on its card stays open after the hook refuses the call", async () => {
+  const c = await read([person, reply("mq", [askCall]),
+    resultOf("Your question \"Colour\" is on Ben's card. It does not block you. His answer will come later as a message that names the question.")]);
+  expect(c.items.find((x) => x.kind === "ask").closed).toBe("parked");
+});
+
+test("a question closed by Claude itself still reads as dismissed", async () => {
+  const c = await read([person, reply("mq", [askCall]), resultOf("User rejected tool use")]);
+  expect(c.items.find((x) => x.kind === "ask").closed).toBe("dismissed");
+});

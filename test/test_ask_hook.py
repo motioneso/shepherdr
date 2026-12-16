@@ -28,13 +28,16 @@ class AskHook(unittest.TestCase):
         os.makedirs(self.bin)
         with open(os.path.join(self.bin, "hc"), "w") as f:
             # `hc connect` takes the message (kept in sent.log), or refuses it when the agent has stopped
-            f.write('#!/bin/sh\nif [ "$1" = connect ]; then cat >> "$HERDR_APP_HOME/sent.log"; '
+            f.write('#!/bin/sh\nif [ "$1" = connect ]; then cat > "$HERDR_APP_HOME/in.tmp"; '
+                    # terminal.send refuses while the agent sits on a prompt (the real hc says "<t> is blocked (permission)")
+                    'if [ -e "$HERDR_APP_HOME/blocked" ]; then echo \'{"id":2,"error":{"message":"t99 is blocked (permission)"}}\'; exit 0; fi; '
+                    'cat "$HERDR_APP_HOME/in.tmp" >> "$HERDR_APP_HOME/sent.log"; '
                     '[ -e "$HERDR_APP_HOME/stopped" ] && echo \'{"id":2,"error":{"message":"No such terminal"}}\' '
                     '|| echo \'{"id":2,"result":{}}\'; exit 0; fi\n'
                     'echo \'{"state":"live","status":{"state":"blocked"}}\'\n')
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
         self.env = {**os.environ, "HERDR_APP_HOME": self.home, "HC_TERMINAL_ID": "t99",
-                    "PATH": f"{self.bin}:{os.environ['PATH']}"}
+                    "PATH": f"{self.bin}:{os.environ['PATH']}", "ASK_DELIVER_RETRY": "0.2"}
 
     def tearDown(self):
         d = os.path.join(self.asks, "req")
@@ -153,6 +156,36 @@ class AskHook(unittest.TestCase):
             self.assertIsNotNone(self.filed(p))
         finally:
             p.kill()
+
+
+    def test_answer_waits_while_the_agent_is_on_a_prompt_then_arrives(self):
+        _, rid = self.ask()
+        blocked = os.path.join(self.home, "blocked")
+        open(blocked, "w").close()
+        self.answer(rid, self.decision("allow", updatedInput={**QUESTION["tool_input"], "answers": {"Which fruit?": "Pear"}}))
+        # refused (blocked) over and over: not given up as "stopped", the card's line says it is waiting
+        time.sleep(2)
+        end = os.path.join(self.asks, "end", rid)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "sent.log")))
+        self.assertTrue(os.path.exists(os.path.join(self.asks, "req", f"{rid}.json")), "the keeper is still holding it")
+        self.assertIn("waiting on a prompt", open(end).read())
+        os.remove(blocked)
+        self.assertIn("- Which fruit?: Pear", self.sent(wait=5))
+        time.sleep(0.5)
+        self.assertFalse(os.path.exists(end), "the waiting line is gone once it arrived")
+        # and the refusals left their reason where it can be read
+        self.assertIn("is blocked", open(os.path.join(self.asks, "deliver.log")).read())
+
+    def test_a_failed_delivery_logs_why(self):
+        _, rid = self.ask()
+        open(os.path.join(self.home, "stopped"), "w").close()
+        self.answer(rid, self.decision("allow", updatedInput={**QUESTION["tool_input"], "answers": {"Which fruit?": "Pear"}}))
+        log = os.path.join(self.asks, "deliver.log")
+        for _ in range(100):
+            if os.path.exists(log) and "No such terminal" in open(log).read():
+                break
+            time.sleep(0.1)
+        self.assertIn("No such terminal", open(log).read())
 
 
 if __name__ == "__main__":

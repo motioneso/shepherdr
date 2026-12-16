@@ -2762,7 +2762,7 @@ export default class Chat extends View {
     // agent's own question in place of its "Asked you" line, the rest by time.
     const ownQ = cards.find((c) => c.question && c.owner === this.cards);
     let qAt = -1;
-    if (ownQ) for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "ask" && !items[i].closed) { qAt = i; break; }
+    if (ownQ) for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "ask" && (!items[i].closed || items[i].closed === "parked")) { qAt = i; break; }
     const tasks = [...news.extra, ...this.askEnds.map((e) => ({ at: e.at, row: { kind: "askend", id: `ae:${e.id}`, text: `${e.title} · ${e.how}` } })), ...screenEnds,
       ...cards.filter((c) => !(c === ownQ && qAt >= 0)).map((c) => ({ at: c.at, card: c }))]
       .sort((a, b) => a.at - b.at);
@@ -3352,7 +3352,7 @@ export default class Chat extends View {
         // Red while its dialog is open; once it's gone (answered, or closed without an answer), calm.
         return pad(v_flex().w_full().gap(4).px(12).py(10).rounded(10).border_1().border_color(t.border)
           .child(div().text_size(12).font_medium().text_color(x.closed ? t.dim : t.blocked)
-            .child(x.closed === "answered" ? WORDS.askedAnswered : x.closed ? WORDS.askedClosed : WORDS.asked))
+            .child(x.closed === "answered" ? WORDS.askedAnswered : x.closed === "parked" ? WORDS.askedParked : x.closed ? WORDS.askedClosed : WORDS.asked))
           .child(div().text_color(x.closed ? t.muted : t.foreground).child(TextView.markdown(`${pre}chat-md-${x.id}`, x.text).selectable(true))));
       case "error":
         return pad(div().w_full().text_size(12.5).text_color(t.blocked).child(x.text));
