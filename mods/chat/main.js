@@ -1464,7 +1464,7 @@ export default class Chat extends View {
     if (openCard(this.addr)) { this.queue.push(msg); return; }
     // A card asks (a question, a permission, a plan): typed words must not answer or decline it,
     // so they wait in the held list and go once the card is answered or closed (drainQueue()).
-    if (this.asks.length) { this.queue.push(msg); return; }
+    if (this.asks.length || this.status() === "blocked") { this.queue.push(msg); return; }
     // Herdr tag lines before the words: the message it replies to, the tasks it mentions.
     const body = messageBody({ text: msg.text, quote: msg.quote?.text ?? null, tags: this.taskTags(msg.text) });
     const p = { id: `pending-${msg.id}`, text: msg.text, replyTo: msg.quote ? excerpt(msg.quote.text, 80) : null, files: msg.files.filter((f) => !f.image).map((f) => f.name),
@@ -3639,7 +3639,7 @@ export default class Chat extends View {
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(12.5).text_color(t.foreground).child(m.label ?? (m.text || m.files.map((f) => f.name).join(", "))))
           .child(div().truncate().text_size(12).text_color(t.dim).child(WORDS.queued)))
-        .child(this.asks.length ? div() : ghost(`queued-now-${m.id}`, WORDS.sendNow, (cx) => this.sendQueued(m, cx)))
+        .child(this.asks.length || this.status() === "blocked" ? div() : ghost(`queued-now-${m.id}`, WORDS.sendNow, (cx) => this.sendQueued(m, cx)))
         .child(ghost(`queued-edit-${m.id}`, "Edit", (cx) => this.editQueued(m, cx)))
         .child(div().id(`queued-x-${m.id}`).size(22).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
