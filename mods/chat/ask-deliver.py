@@ -108,7 +108,8 @@ def send(req, text, end):
             return 0
         except Exception as e:
             last = str(e) or type(e).__name__
-            log(end, f"send to {target} failed: {last}")
+            if not (noted and BLOCKED in last):
+                log(end, f"send to {target} failed: {last}")
             if BLOCKED in last and time.time() - began < PATIENCE:
                 if not noted:
                     try:

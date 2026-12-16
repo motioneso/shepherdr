@@ -63,7 +63,11 @@ if [ "$1" = --keep ]; then
     if [ -f "$ans" ]; then
       # a card writes its answer in place: let a slow write finish
       sleep 0.3
-      python3 "$here/ask-deliver.py" send "$req" "$ans" "$end" 2>>"$d/deliver.log"
+      # background + wait, so a TERM reaches the trap while a blocked agent keeps the send waiting
+      python3 "$here/ask-deliver.py" send "$req" "$ans" "$end" 2>>"$d/deliver.log" &
+      dp=$!
+      wait "$dp"
+      kill "$dp" 2>/dev/null
       done_
     fi
     [ -f "$req" ] || exit 0
