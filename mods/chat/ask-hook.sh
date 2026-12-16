@@ -53,17 +53,30 @@ if [ "$1" = --keep ]; then
   trap '' HUP
   mv "$2" "$req" 2>/dev/null || exit 0
   # Delivery (and what the card shows after) is the keeper's, whoever answered.
-  i=0
-  while [ "$i" -lt 2016000 ]; do
+  watch=0
+  command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
+  status() {
+    hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then "live" else "gone" end' 2>/dev/null
+  }
+  i=0; gone=0; limit=2016000
+  while [ "$i" -lt "$limit" ]; do
     if [ -f "$ans" ]; then
+      # a card writes its answer in place: let a slow write finish
+      sleep 0.3
       python3 "$here/ask-deliver.py" send "$req" "$ans" "$end" 2>/dev/null
       done_
     fi
     [ -f "$req" ] || exit 0
+    # Every 10 s: an agent that has stopped leaves its card up for a day (the person may still answer, and the
+    # answer stays on the card's line), then it closes.
+    if [ $((i % 33)) = 0 ] && [ "$watch" = 1 ] && [ "$gone" = 0 ] && [ "$(status)" = gone ]; then
+      gone=1
+      [ $((i + 288000)) -lt 2016000 ] && limit=$((i + 288000))
+    fi
     sleep 0.3
     i=$((i + 1))
   done
-  ended "No answer in a week"
+  ended "$([ "$gone" = 1 ] && echo "Agent stopped" || echo "No answer in a week")"
 fi
 
 cat > "$req.tmp" 2>/dev/null || done_

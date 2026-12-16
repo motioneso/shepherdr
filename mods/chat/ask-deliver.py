@@ -53,13 +53,13 @@ def message(req, text):
     except ValueError:
         ans = None
     if not ans:
-        return f"Ben closed the card for your question \"{name}\" without answering."
+        return f"Ben closed the card for your question \"{name}\" without answering. Ask again only if you still need it."
     lines = picked(ans)
     if lines is not None:
         return f"Ben answered your question \"{name}\":\n" + "\n".join(lines)
     note = str((((ans.get("hookSpecificOutput") or {}).get("decision")) or {}).get("message") or "")
     if note.startswith(DISMISSED):
-        return f"Ben dismissed: {name}"
+        return f"Ben dismissed: {name}. It is no longer needed; go on without it and don't ask again unless it comes up anew."
     if note.startswith(TALK):
         return f"Ben wants to talk over your question \"{name}\" before answering. His message follows; don't ask it again."
     return f"Ben declined your question \"{name}\"." + (f" {note}" if note else "")
