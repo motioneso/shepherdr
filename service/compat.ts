@@ -540,6 +540,9 @@ export class Compat {
     // what pages sent it, known again in the log: the page's id comes back on it
     const sends = (own && this.sends.get(own)) || [], takenSends = new Set<string>();
     const asking = !!own && (this.asks?.of(own) ?? []).some((a: any) => a.words?.kind === "questions");
+    // the newest open or parked question is the one the card stands in for
+    let cardAt = -1;
+    if (asking) for (let j = items.length - 1; j >= 0; j--) if (items[j].kind === "ask" && (!items[j].closed || items[j].closed === "parked")) { cardAt = j; break; }
     // a Coordinator started from its chat with the person's words: what they asked (data/chat-first, as the window's)
     const ft = reader.start === 0 && items[0]?.kind === "user" ? this.firstTask(t, own)?.trim() : null;
     for (const [i, raw] of items.entries()) {
@@ -581,8 +584,8 @@ export class Compat {
       else if (x.kind === "agent" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, ...reactions });
       else if (x.kind === "error" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, error: true });
       // its own question asked now shows as its card (at the end), in place of its "Asked you" box, as the window's
-      else if (x.kind === "ask" && !x.closed && asking) continue;
-      else if (x.kind === "ask" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, asked: x.closed === "answered" ? "answered" : x.closed ? "dismissed" : "open" });
+      else if (x.kind === "ask" && (!x.closed || x.closed === "parked") && asking && i === cardAt) continue;
+      else if (x.kind === "ask" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, asked: x.closed === "answered" ? "answered" : x.closed === "parked" ? "parked" : x.closed ? "dismissed" : "open" });
       else if (x.kind === "news" && x.ref) {
         // a task's news line in its Coordinator's chat (<herdr-news task=… event=…>), as it was said
         const e = inline.get(x.id);

@@ -33,6 +33,7 @@ export const WORDS = {
   asked: "Asked you",
   askedAnswered: "Asked you · Answered",
   askedClosed: "Asked you · Closed without an answer",
+  askedParked: "Asked you · The answer comes as a message",
   attach: "Attach files",
   latest: "Latest",
   // A full-size notice instead of the conversation.
