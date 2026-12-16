@@ -188,10 +188,12 @@ class Guard:
                         if state.get('deafened') or state.get('asleep'):
                             # Those switches own the delivery now: the next undeafen or wake sends these too.
                             for x in mine: x.pop('why', None)
+                        elif mine and d.card_open(self.t):
+                            pass  # another card opened while this was on its way; wait for it
                         elif mine:
                             write_all(self.master, self.frame(d.digest(mine, reason='asking').encode()) + b'\r')
                             state['queue'] = [x for x in state['queue'] if x.get('why') != 'asking']
-                        self.asking_held = False
+                        self.asking_held = bool(mine) and d.card_open(self.t)
                     elif action == 'wake':
                         if not state.get('deafened') and state['queue']:
                             write_all(self.master, self.frame(d.digest(state['queue'], reason='asleep').encode()) + b'\r')
@@ -246,16 +248,25 @@ class Guard:
 
     def watch_card(self):
         """Deliver what waited for a question card once it is answered or closed."""
-        while not self.stopped.wait(.5):
-            if not self.asking_held or d.card_open(self.t):
+        wait = .5
+        while not self.stopped.wait(wait):
+            wait = .5
+            if d.card_open(self.t):
+                # `herdr-deafen send` holds from another process, so look at the queue when the card ends.
+                self.asking_held = True
+                continue
+            if not self.asking_held:
                 continue
             try:
+                with d.record(self.t) as state:
+                    waiting = any(x.get('why') == 'asking' for x in state['queue'])
+                if not waiting:
+                    self.asking_held = False
                 # The hook can give up (30 minutes) while the dialog is still showing.
-                if self.terminal_blocked():
-                    continue
-                self._run_release('asking')
+                elif not self.terminal_blocked():
+                    self._run_release('asking')
             except Exception:
-                pass
+                wait = 5  # back off while the coordinator is unreachable
 
     def _run_release(self, action):
         with self.release_lock:

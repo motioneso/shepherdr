@@ -350,3 +350,26 @@ class QuestionCard(unittest.TestCase):
         self.assertEqual((held, reason), (True, 'asking'))
         held, _, _ = d.hold_with_reason(self.t, '<hc from="t3">y</hc>', force=True, asking=True)
         self.assertFalse(held)
+
+    def test_message_held_by_the_cli_send_is_delivered_when_the_card_closes(self):
+        self.card()
+        d.hold_with_reason(self.t, '<hc from="t3">from the CLI</hc>', asking=d.card_open(self.t))
+        self.guard.terminal_blocked = lambda: False
+        sent = []
+        self.guard._run_release = lambda action: sent.append(action)
+        threading.Thread(target=self.guard.watch_card, daemon=True).start()
+        time.sleep(1.2); self.assertEqual(sent, [])  # card still open
+        self.card(False)
+        for _ in range(40):
+            if sent: break
+            time.sleep(.1)
+        self.assertEqual(sent, ['asking'])
+
+    def test_release_waits_when_another_card_opened_on_the_way(self):
+        self.card(); self.guard.paste(b'<hc from="t3">first</hc>')
+        release = {'token': '<herdr-deafen-release token="a3"/>', 'action': 'asking', 'event': threading.Event()}
+        self.guard.release = release
+        self.guard.paste(release['token'].encode())  # card still open
+        os.set_blocking(self.read, False)
+        with self.assertRaises(BlockingIOError): os.read(self.read, 10)
+        self.assertEqual([x.get('why') for x in self.queue()], ['asking'])
