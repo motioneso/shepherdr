@@ -88,6 +88,12 @@ class HaClientTest(unittest.TestCase):
             c.speak("Hi.")
         self.assertLess(time.monotonic() - t, 1.2)
 
+    def test_odd_reply_shape_still_means_fallback(self):
+        c = HaClient(self.url, "tok")
+        c._call = lambda *a, **k: b"[1]"
+        with self.assertRaises(HaDown):
+            c.speak("Hi.")
+
     def test_unreachable_raises(self):
         c = HaClient("http://127.0.0.1:1", "tok", budget=1)
         with self.assertRaises(HaDown):

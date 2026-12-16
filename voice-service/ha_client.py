@@ -48,6 +48,10 @@ class HaClient:
         finally:
             conn.close()
 
+    def fail(self):
+        """Rests Home Assistant for COOLDOWN (also used when the caller's own timer runs out)."""
+        self.down_until = time.monotonic() + self.COOLDOWN
+
     def speak(self, text):
         """Text -> 16 kHz mono PCM16 bytes. Raises HaDown on failure (and rests for COOLDOWN)."""
         deadline = time.monotonic() + self.budget
@@ -58,6 +62,6 @@ class HaClient:
             if p.returncode != 0 or not p.stdout:
                 raise OSError("could not decode audio")
             return p.stdout
-        except (OSError, http.client.HTTPException, ValueError, KeyError, subprocess.SubprocessError) as e:
-            self.down_until = time.monotonic() + self.COOLDOWN
+        except Exception as e:  # noqa: BLE001  any failure means Kokoro speaks the sentence
+            self.fail()
             raise HaDown(str(e)[:120]) from e

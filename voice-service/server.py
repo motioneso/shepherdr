@@ -531,9 +531,10 @@ class Call:
             if ha and not self.own_voice_pick and ha.usable():
                 t0 = time.monotonic()
                 try:
-                    pcm = await asyncio.get_running_loop().run_in_executor(ha_pool, ha.speak, piece)
-                except HaDown as e:
-                    log("ha voice unavailable, using Kokoro:", str(e))
+                    pcm = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(ha_pool, ha.speak, piece), ha.budget + 3)
+                except (HaDown, asyncio.TimeoutError) as e:
+                    ha.fail()
+                    log("ha voice unavailable, using Kokoro:", str(e) or "timed out")
                 else:
                     log("speak ha %d ms to audio, %d chars" % ((time.monotonic() - t0) * 1000, len(piece)))
                     await self.audio(pcm, metric=False)
