@@ -659,6 +659,17 @@ class TasksCheckTest(unittest.TestCase):
         self.assertTrue(any("skipped" in x for x in self.logged))
         self.assertTrue(any("errored, carrying on" in x for x in self.logged))
 
+    def test_space_names_with_quotes_reach_the_message(self):
+        deploy.tasks_check(self.st, "server", {"code": 1, "tail": [
+            "  ✗ Tasks panel in space \"Ben's\" (sp1) shows 0 tasks, the web app 2",
+            "  ✗ Tasks panel in space 'ranger' (sp2) shows 0 tasks, the web app 1"]})
+        self.assertIn("Spaces: Ben's, ranger.", self.sent[0])
+
+    def test_a_missing_tool_counts_as_cannot_run(self):
+        deploy.tasks_check(self.st, "mac", {"code": 2, "tail": [
+            "  ? couldn't check the Tasks panel: couldn't read the open spaces (herdr-app ls; is the window open?): herdr-app is not installed or not on PATH"]})
+        self.assertEqual(len(self.sent), 1)
+
     def test_a_check_that_cannot_run_is_sent_once_until_it_runs(self):
         missing = {"code": 2, "tail": ["  ? couldn't check the Tasks panel: Bun is not installed"]}
         deploy.tasks_check(self.st, "mac", missing)

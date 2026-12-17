@@ -885,7 +885,7 @@ def tasks_check(st, name, r):
         elif r.get("code") == 1:
             # the message names only the spaces, so changing task counts don't send it again; the counts go to the log
             say(f"{name}: Tasks panel check:\n" + "\n".join(r.get("tail") or []))
-            spaces = sorted(set(re.findall(r"in space '([^']*)'", "\n".join(r.get("tail") or []))))
+            spaces = sorted(set((m[1] for m in re.findall(r"""in space (['"])(.*?)\1 \(""", "\n".join(r.get("tail") or [])))))
             card(st, key, f"Tasks panel and web app disagree on {name}",
                  f"Spaces: {', '.join(spaces) or 'see the log'}. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
         else:
