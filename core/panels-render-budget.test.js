@@ -576,6 +576,28 @@ describe("Tabs bar render budget (1,000 tabs + 1,000 panes)", () => {
   });
 });
 
+describe("Tabs bar Needs you count", () => {
+  // Ben's layout still has the retired Inbox panel; the Tasks button counts every waiting card anyway.
+  test("the Tasks button counts 3 waiting cards from 2 agents beside an Inbox panel", () => {
+    state.layout = { ...defaultLayout(), children: [...defaultLayout().children, { id: "inbox", type: "block", content: { mod: "inbox" } }] };
+    state.spaces = [{ id: "sp-0", machine: null, name: "Space", folder: "/work/s", active: true, tabs: [{ id: "tb-0", name: "Tab", active: true, status: "idle" }] }];
+    state.panes = [];
+    state.terminals = [];
+    state.shared = {
+      "coordinator.slots": {},
+      "inbox.asks": [
+        { id: "tw1.1797480000.101", terminal: "tw1" }, { id: "tw1.1797480060.102", terminal: "tw1" }, { id: "tc2.1797480120.103", terminal: "tc2" },
+      ],
+      "inbox.tasks": [], "inbox.provider": [], "inbox.autos": [], "workspace.panels": ["files", "changes"],
+    };
+    const panel = new Tabs();
+    Object.assign(panel, { pressed: null, panels: {}, space: "sp-0", width: 1200 });
+    panel.render(fakeCx);
+    expect(collectTexts(nodesById.get("panel-tasks"))).toContain("3");
+    state.layout = defaultLayout();
+  });
+});
+
 describe("Task Changes panel render budget (1,000 changed files)", () => {
   test("reads settings once per render, caps file rows with Show more, and stays under 50ms", () => {
     state.shared = {

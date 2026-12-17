@@ -326,10 +326,10 @@ export function items() {
   const asks = shared("inbox.asks") ?? [];
   const asking = new Set(asks.map((a) => a.terminal));
   const all = terminals();
-  // A held task's agent asks quietly: its card waits out of the list and the counts until it is off hold.
+  // A held task's agent asks quietly: its card is listed and counted, marked held, but raises no alert.
   const held = new Set(all.filter((k) => k.labels?.["herdr.hold"]).map((k) => k.address));
-  const out = asks.filter((a) => !held.has(a.terminal))
-    .map((a) => ({ key: `ask:${a.id}`, kind: "ask", id: a.id, ...(a.machine ? { machine: a.machine, local: a.local } : {}), terminal: a.terminal, at: Number(String(a.local ?? a.id).split(".")[1]) * 1000 || 0 }));
+  const out = asks
+    .map((a) => ({ key: `ask:${a.id}`, kind: "ask", id: a.id, ...(a.machine ? { machine: a.machine, local: a.local } : {}), terminal: a.terminal, ...(held.has(a.terminal) ? { held: true } : {}), at: Number(String(a.local ?? a.id).split(".")[1]) * 1000 || 0 }));
   forgetUnblocked(all);
   for (const k of all)
     if (k.state === "live" && k.status === "blocked" && !asking.has(k.address) && !k.labels?.["herdr.hold"])

@@ -107,6 +107,7 @@ const capital = TK.capital as (s: string) => string
 const fit = ND.fit as (s: string) => string
 const day = TK.day as (ms: number) => string
 const REASONS = ND.REASONS as Record<string, string>
+const shownNeeds = ND.shownNeeds as <T>(list: T[], o: { isCard: (x: T) => boolean; inScope?: (x: T) => boolean }) => T[]
 const STATUS = TK.STATUS as Record<string, string>
 /** a task's id as its row shows it: its list's ref, without the machine ("SHEP-7"; the machine is in where it is) */
 const refOf = (id: string) => id.slice(id.lastIndexOf(':') + 1)
@@ -367,25 +368,46 @@ function scopedAutos(snap: Snapshot, chips: string[]): Automation[] {
   )
 }
 
-/** what needs you that is no task's: an agent asking (a Coordinator's question, a secret, its turn waiting), or an
- *  automation that didn't run or didn't start its task (the window's inbox items) */
-type AgentNeed = { id: string; chat?: string; who: string; why: string; where?: string; auto?: Automation }
-function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
+/** what needs you beside the tasks that do: every waiting card (a question, permission, plan or secret, a task
+ *  worker's too, from every space: its task can be Working), an agent waiting with no card, or an automation that
+ *  didn't run or didn't start its task (the window's inbox items) */
+type AgentNeed = { id: string; chat?: string; task?: string; ref?: string; held?: boolean; who: string; why: string; where?: string; auto?: Automation }
+/** A task whose agent has a card shows as its card rows alone (the window's inNeeds), never twice: these say which
+ *  tasks still need you as themselves, and take the carded ones out of a Needs you group. */
+export function needTaskOf(asks: AgentNeed[]) {
+  const carded = new Set(asks.flatMap((n) => (n.task ? [n.task] : [])))
+  return (t: Task) => t.status === 'need' && !carded.has(t.id)
+}
+export function dropCarded<G extends { key: string; tasks: Task[]; count: number }>(groups: G[], asks: AgentNeed[]): G[] {
+  const carded = new Set(asks.flatMap((n) => (n.task ? [n.task] : [])))
+  return groups.map((g) => {
+    if (g.key !== 'need') return g
+    const tasks = g.tasks.filter((t) => !carded.has(t.id))
+    return { ...g, tasks, count: g.count - (g.tasks.length - tasks.length) }
+  })
+}
+
+export function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
   const where = (machine: string | null | undefined, name?: string) => {
     const m = machine && machine !== snap.host ? snap.machines?.find((x) => x.machine === machine)?.name ?? machine : undefined
     return [m, name].filter(Boolean).join(' · ') || undefined
   }
-  const asks = snap.needs
-    .filter((n) => !n.task && n.chat && (!chips.length || inList(snap, chips, n.place)))
+  const asks = shownNeeds(snap.needs.filter((n) => n.chat), {
+    isCard: (n) => !!(n.question || n.secret),
+    inScope: (n) => !n.task && (!chips.length || inList(snap, chips, n.place)),
+  })
     .map((n) => {
       const p = snap.places.find((x) => x.id === n.place)
       // why, in the window's words (core/needs.js REASONS, reqReason): a plan, a permission's own words, a question
       const q = n.question
       const why = q ? (q.kind === 'Plan' ? REASONS.plan : fit(q.title) || (q.choices?.[0]?.label === 'Allow' ? REASONS.permission : REASONS.question))
         : n.secret ? fit(`Wants the secret ${n.secret.name}`) : REASONS.question
-      // an agent's item: its name (a space's agent is its Coordinator, or its tab's name), where it is: its machine and space
+      // a task worker's card: its task's id and title; an agent's: its name (a space's agent is its Coordinator, or
+      // its tab's name); where it is: its machine and space
+      const task = n.task ? snap.tasks.find((t) => t.id === n.task) : undefined
+      if (n.task) return { id: `${n.chat}:${n.id}`, chat: n.chat, task: n.task, ref: refOf(n.task), ...(n.held ? { held: true } : {}), who: task?.name ?? refOf(n.task), why, where: where(p?.machine, p?.name) }
       const tab = p?.tabs?.find((tb) => tb.term === n.chat)
-      return { id: n.id, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
+      return { id: `${n.chat}:${n.id}`, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
     })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
   const autos = scopedAutos(snap, chips)
@@ -400,8 +422,9 @@ function AgentNeedRow({ n, listKey, keepWhere }: { n: AgentNeed; listKey: string
   return (
     <Line
       glyph={n.auto ? <RepeatIcon className="size-3.5 text-need" /> : <TaskDot s="need" />}
+      ref_={n.ref}
       title={n.who}
-      sub={n.why}
+      sub={n.held ? `On hold · ${n.why}` : n.why}
       where={n.where}
       keepWhere={keepWhere}
       tip={n.auto?.error}
@@ -613,7 +636,8 @@ function TaskListBody(_: { placeId: string }) {
     .filter((a) => !q || matches(q, a.name, a.listName, a.machine ? machineName(snap.machines, a.machine) : undefined))
   // the chips' counts: what each status holds now, as far as the search lets it (Needs you: its tasks and what else
   // needs you)
-  const counts: Record<string, number> = { needs: live.filter((t) => t.status === 'need').length + asks.length, automations: autos.length }
+  const needTask = needTaskOf(asks)
+  const counts: Record<string, number> = { needs: live.filter(needTask).length + asks.length, automations: autos.length }
   for (const [k, st] of Object.entries(FILTER_STATUS)) counts[k] = live.filter((t) => t.status === st).length
   // Settings › Window › Status filters off: no status chips, all shown
   const filters = snap.look?.filters !== false
@@ -624,7 +648,7 @@ function TaskListBody(_: { placeId: string }) {
   const footer = q || filter !== 'all' ? null : registry.tasksFooter.map((F, i) => <F key={i} place={place} list={view} />)
   // one status picked: its rows alone, no headings
   if (filter !== 'all') {
-    const rows = filter === 'needs' ? live.filter((t) => t.status === 'need') : filter === 'automations' ? [] : live.filter((t) => t.status === FILTER_STATUS[filter])
+    const rows = filter === 'needs' ? live.filter(needTask) : filter === 'automations' ? [] : live.filter((t) => t.status === FILTER_STATUS[filter])
     const shown = filter === 'done' ? doneNewestFirst(rows) : rows
     const what = filter === 'needs' ? 'tasks that need you' : filter === 'automations' ? 'automations' : `${STATUS[filter]} tasks`
     const any = shown.length || (filter === 'needs' && asks.length) || (filter === 'automations' && autos.length)
@@ -649,6 +673,7 @@ function TaskListBody(_: { placeId: string }) {
     ? filteredGroups(snap, view, '', { groups: chosen }).map((g) => ({ ...g, tasks: g.tasks.filter((t) => found(snap, t, q)) })).filter((g) => g.tasks.length)
       .map((g) => ({ ...g, count: g.tasks.length, more: 0, less: false, shut: false }))
     : shownGroups(snap, view, { groups: chosen, allDone, shut })
+  groups = dropCarded(groups, asks)
   // Needs you holds what agents ask too: a group of its own after Pinned when no task needs you
   if (asks.length && !groups.some((g) => g.key === 'need')) {
     const at = groups[0]?.key === 'pinned' ? 1 : 0

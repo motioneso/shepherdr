@@ -1,4 +1,4 @@
-import { attentionCounts } from './attention.ts'
+import { attentionCounts, panelNeeds } from './attention.ts'
 import { StatusBar } from './status.tsx'
 // The layout: places | coordinator chat | tasks or artifacts on a desktop (sidebars resize, places hides), and an open
 // task's side panel after them (focus hides places and the chat, for the task); chat | tasks or artifacts with places in a drawer on a tablet; one column with a
@@ -366,13 +366,14 @@ function TaskColumn({ snap }: { snap: Snapshot }) {
 }
 
 
-/** Ready tasks in the panel’s scope. What needs you is counted once, on Needs you, so no two red numbers can differ. */
+/** What the Tasks panel holds: its Needs you (panelNeeds) and Ready tasks in its scope. With a Needs you view, what
+ *  needs you is counted there alone, so no two red numbers can differ. */
 function TaskAttention() {
   const snap = useSnap()!
   const view = useStore((s) => listView(s.ui, snap))
   const ids = snap.places.filter((p) => !view.chips.length || view.chips.includes(p.id) || view.chips.includes(`m:${p.machine}`)).map((p) => p.id)
   const c = attentionCounts(snap, ids)
-  return <AttentionBadge need={registry.views.needs ? 0 : c.need} ready={c.ready} scope="panel scope" />
+  return <AttentionBadge need={registry.views.needs ? 0 : panelNeeds(snap, ids)} ready={c.ready} scope="panel scope" />
 }
 
 /** Everything that needs you, every space and machine: the sidebar's counts added up. */

@@ -19,6 +19,7 @@ import { paneOf } from "./own-pane.js";
 // bar runs its engine): agents asking or waiting, task problems, failed automations, merges.
 import { items as needs, ASKS, toAgent, reasonOf, reqReason, REASONS, fit } from "./inbox.js";
 import { words } from "./core/asks.js";
+import { shownNeeds } from "./core/needs.js";
 import { taskDot, ownProgress } from "./dot.js";
 // The rules for a task's status, order and words: shared with the web app (core/tasks.js).
 import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, ownerOf, scopeLists, scopeLabel, autoPrefix, place,
@@ -499,14 +500,14 @@ export default class Tasks extends View {
     }
     if (needArchived && archived.length > 1) archived.sort((a, b) => (b.task.archived ?? 0) - (a.task.archived ?? 0));
     // Needs you: asks, stuck agents, problems, failed automations (a task ready to merge is in Ready).
-    // A layout with an Inbox panel (mods/inbox) shows these there, so Needs you stays empty.
+    // A waiting card shows from every space (core/needs.js shownNeeds); the rest only in scope.
     const needInScope = (x) => {
       if (this.allSpaces && !activeSpaceKeys.length) return true;
       const w = this.needWhere(x);
       if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(w.folder, w.machine, this.lists.find((l) => l.folder === w.folder && (l.machine ?? null) === (w.machine ?? null))?.owner ?? null);
       return !this.allSpaces ? false : !activeSpaceKeys.length;
     };
-    let inbox = hasMod(this.frameLayout(), "inbox") ? [] : needs().filter(needInScope);
+    let inbox = shownNeeds(needs(), { isCard: (x) => x.kind === "ask", inScope: needInScope });
     this.readAsks(inbox, cx);
     this.readPrefixes(inbox, cx);
     if (q) {
@@ -538,8 +539,9 @@ export default class Tasks extends View {
     const by = multi || !chosen.startsWith("machine") ? chosen : chosen === "machine" ? "status" : "space";
     this.names = { machine: true, space: true };
 
-    // Needs you: everything that needs the person (inbox.js), in scope. A task
-    // in it isn't shown again further down.
+    // Needs you: everything that needs the person (inbox.js), each waiting card
+    // from every space and the rest in scope. A task in it isn't shown again
+    // further down.
     const named = new Set(inbox.filter((x) => x.ref && x.folder).map((x) => `${x.machine ?? ""}:${x.folder}:${x.ref}`));
     const asking = new Set(inbox.filter((x) => x.terminal).map((x) => x.terminal));
     const inNeeds = (p) => named.has(`${p.list.machine ?? ""}:${p.list.folder}:${refOf(p.list, p.task)}`) || p.live.some((a) => asking.has(a.address));
@@ -1170,7 +1172,8 @@ export default class Tasks extends View {
     switch (x.kind) {
       case "ask": {
         const w = this.asks.get(x.id);
-        return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal), w?.reason ?? reasonOf(x));
+        const why = w?.reason ?? reasonOf(x);
+        return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal), x.held ? `On hold · ${why}` : why);
       }
       case "blocked": return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal));
       case "provider": return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal));
@@ -1574,10 +1577,6 @@ function agentName(address) {
 // where the shown layout has that view. Shared "tasks.thread" = { terminal (its agent, live or its
 // last one; null: never started), task (its id), title, key ({ machine, folder, slug, id }), log
 // ({ path, kind }: an ended agent's own log), note (why one never started waits), at }.
-const hasMod = (n, mod) => Boolean(n && typeof n === "object")
-  && (n.mod === mod || n.content?.mod === mod || hasMod(n.header, mod)
-    || (n.children ?? []).some((c) => hasMod(c, mod))
-    || (n.floating ?? []).some((c) => hasMod(c, mod)));
 const hasThread = (n) => Boolean(n && typeof n === "object") && (n.id === "tasks-thread" || (n.children ?? []).some(hasThread));
 const threads = () => hasThread(layout());
 function openThread({ terminal = null, task = null, title = null, key = null, log = null, note = null, prompt }) {
