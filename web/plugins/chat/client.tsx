@@ -1367,10 +1367,13 @@ export function Rich({ text }: { text: string }) {
     its words (or a long press that selects them) does not */
 function Pick({ pressed, disabled, onPick, className, children }: { pressed?: boolean; disabled?: boolean; onPick: () => void; className: string; children: ReactNode }) {
   const down = useRef<{ x: number; y: number } | null>(null)
-  const go = (e?: { clientX: number; clientY: number; detail: number }) => {
+  const go = (e?: { currentTarget: HTMLElement; clientX: number; clientY: number; detail: number }) => {
     if (disabled) return
-    // pointer only: selected words, a double or triple click, or a drag that started on the choice is not a tap
-    if (e && (window.getSelection()?.toString() || e.detail > 1 || (down.current && Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 6))) return
+    // pointer only: words selected on this choice, a double or triple click, or a drag that started on it is not a tap.
+    // A selection elsewhere stays: the choice is select-none, so a press on it never clears one.
+    const sel = e && window.getSelection()
+    const onThis = !!e && !!sel?.toString() && [sel.anchorNode, sel.focusNode].some((n) => !!n && e.currentTarget.contains(n))
+    if (e && (onThis || e.detail > 1 || (down.current && Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 6))) return
     onPick()
   }
   return (

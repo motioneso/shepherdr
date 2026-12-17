@@ -2835,7 +2835,7 @@ export default class Chat extends View {
     }
     const lastItem = items.length ? items[items.length - 1] : null;
     const cardsSig = cards.length
-      ? cards.map((c) => `${c.id}:${c.at}:${c.strips.map((s) => strips.sig(s)).join(",")}`).join("|")
+      ? cards.map((c) => `${c.id}:${c.at}:${c.strips.map((s) => strips.look(s)).join("\u0002")}`).join("|")
       : "";
     const pendingSig = this.pending.length
       ? this.pending.map((p) => `${p.id}:${p.delivered ? 1 : 0}${p.failed ? 1 : 0}${p.late ? 1 : 0}${p.waiting ?? ""}:${p.paths?.length ?? 0}`).join(",")
