@@ -10,7 +10,7 @@ export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 export const STATUS = { needs: "Needs you", working: "Working", merging: "Merging", ready: "Ready", queued: "Queued", todo: "To do", hold: "On hold", done: "Done" };
 export const RANK_OF = Object.fromEntries(["needs", "ready", "merging", "working", "queued", "todo", "hold", "done"].map((id, i) => [id, i]));
 // The list's order: its groups, and the filter row's chips.
-export const ORDER = ["needs", "ready", "merging", "working", "queued", "todo", "hold", "done", "automations"];
+export const ORDER = ["needs", "ready", "merging", "working", "queued", "hold", "todo", "done", "automations"];
 // How the list can be grouped (the ⋯ menu's Group by; Shepherdr's GROUP_WORDS). "folder" was Space's old key.
 export const GROUP_BY = ["status", "space", "machine", "machine-space"];
 export const groupBy = (v) => (v === "folder" ? "space" : GROUP_BY.includes(v) ? v : "status");
