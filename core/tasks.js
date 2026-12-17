@@ -26,32 +26,68 @@ export const taskKey = (list, task) => `${list.machine ?? ""}:${list.folder}#${t
 export const listKey = (list) => `${list.machine ?? ""}:${list.folder}`;
 
 // A space id without its machine prefix ("laptop/sp123" -> "sp123"), as tasks store it.
-export const bareSpace = (id) => String(id ?? "").split("/").pop();
+export const bareSpace = (id) => String(id ?? "").split("/").pop() ?? "";
 
-// The one space every task in a list that names a space belongs to, else null (no task names a space,
-// or the list mixes spaces). A list outside a space's folders shows in that space when it owns the list.
-export function ownerOf(tasks) {
+// The distinct space ids (bare) a list's tasks name.
+export function spaceIdsOf(tasks) {
   const seen = new Set();
   for (const t of tasks ?? []) if (t.space) seen.add(bareSpace(t.space));
-  return seen.size === 1 ? [...seen][0] : null;
+  return [...seen];
+}
+
+// The one space a list's tasks name, else null (none named, or several). With live (a Set of bare ids of open
+// spaces), ids of closed or recreated spaces are ignored: tasks keep the id of the space that started them.
+/** @param {any[]} tasks @param {Set<string> | null} [live] */
+export function ownerOf(tasks, live = null) {
+  return soleOwner(spaceIdsOf(tasks), live);
+}
+
+function soleOwner(ids, live) {
+  const kept = (ids ?? []).filter((id) => !live || live.has(id));
+  return kept.length === 1 ? kept[0] : null;
+}
+
+// A space's extra folders in the shared setting "tasks.extraFolders", matched by name in any case
+// ("Ranger" and "ranger" are one space: herdr names a space after its folder until someone renames it).
+/** @param {Record<string, string[]> | null | undefined} extraFolders @param {string} name @returns {string[]} */
+export function extrasOf(extraFolders, name) {
+  if (!extraFolders || typeof extraFolders !== "object") return [];
+  const key = String(name ?? "").trim().toLowerCase();
+  return Object.entries(extraFolders).flatMap(([k, v]) => (k.trim().toLowerCase() === key && Array.isArray(v) ? v : []));
+}
+
+// What inSpace needs besides the active space, from the open spaces: home, the other spaces' folders, and the
+// bare ids of the active machine's open spaces.
+/** @param {any[]} spaces @param {any} active @param {string | null} [home] */
+export function spaceCtxFor(spaces, active, home = null) {
+  const others = (spaces ?? []).filter((s) => s !== active && s.id !== active?.id).map((s) => ({ folder: s.folder, machine: s.machine ?? null }));
+  const live = new Set((spaces ?? []).filter((s) => (s.machine ?? null) === (active?.machine ?? null)).map((s) => bareSpace(s.id)));
+  return { home, others, live };
 }
 
 // Whether a list (or folder + machine) belongs to the active space: its own folder, a folder inside
 // it (a coordinator keeps each project's tasks in a subfolder), or any extraFolders configured for it,
-// or a list whose tasks all name this space (list.owner), wherever its folder is.
+// or a list whose tasks name this space and no other open one, wherever its folder is.
+// The list's owner comes from list.spaceIds with ctx.live, else list.owner.
 // A folder inside another space's folder belongs to that space, and a space at home or at the root
-// owns no subfolders (they are unrelated projects). ctx = { home, others: [{ folder, machine }] }.
+// owns no subfolders (they are unrelated projects). ctx = { home, others: [{ folder, machine }], live }.
 export function inSpace(list, activeSpace, extraFolders = null, ctx = {}) {
   if (!activeSpace) return true;
   if ((list.machine ?? null) !== (activeSpace.machine ?? null)) return false;
   if (list.folder === activeSpace.folder) return true;
-  if (list.owner && list.owner === bareSpace(activeSpace.id)) return true;
-  const extras = extraFolders && Array.isArray(extraFolders[activeSpace.name]) ? extraFolders[activeSpace.name] : [];
-  if (extras.includes(list.folder)) return true;
+  const owner = list.spaceIds && ctx.live ? soleOwner(list.spaceIds, ctx.live) : list.owner;
+  if (owner && owner === bareSpace(activeSpace.id)) return true;
+  if (extrasOf(extraFolders, activeSpace.name).includes(list.folder)) return true;
   const own = String(activeSpace.folder ?? "").replace(/\/+$/, "");
   const within = (dir, root) => Boolean(root) && String(dir ?? "").startsWith(`${root}/`);
   if (!own || own === String(ctx.home ?? "").replace(/\/+$/, "") || !within(list.folder, own)) return false;
   return !(ctx.others ?? []).some((o) => (o.machine ?? null) === (list.machine ?? null) && o.folder !== own && within(o.folder, own) && (list.folder === o.folder || within(list.folder, o.folder.replace(/\/+$/, ""))));
+}
+
+// The id of the open space whose Tasks panel shows a list, else null: the first space inSpace accepts.
+/** @param {any} list @param {any[]} spaces @param {Record<string, string[]> | null} [extraFolders] @param {string | null} [home] @returns {string | null} */
+export function spaceOfList(list, spaces, extraFolders = null, home = null) {
+  return (spaces ?? []).find((s) => inSpace(list, s, extraFolders, spaceCtxFor(spaces, s, home)))?.id ?? null;
 }
 
 // Lists in view for the Tasks panel: when allSpaces is off, the active space's lists only; when on,

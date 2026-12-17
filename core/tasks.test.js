@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
+import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, extrasOf, spaceCtxFor, spaceOfList, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -219,6 +219,28 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(inSpace({ folder: "~/user/Jarv1s", machine: null }, home, null, { home: "~/user" })).toBe(false);
     expect(inSpace({ folder: "~/user", machine: null }, home, null, { home: "~/user" })).toBe(true);
     expect(inSpace(sub, space, null, { home: "~/user", others: [] })).toBe(true);
+  });
+
+  // GENE-206: the Ranger space was renamed "ranger" and moved folder; its list's tasks name two dead space ids
+  // besides the live one. Neither the name-keyed extra folders nor the one-owner rule matched it.
+  test("a renamed, moved space keeps its list: extra folders match any case, dead space ids are ignored", () => {
+    const rangerSpace = { id: "spf30d", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
+    const genSpace = { id: "sp890", name: "general", folder: "/work/general", machine: null };
+    const spaces = [rangerSpace, genSpace];
+    const game = { folder: "/projects/ranger-game", machine: null, tasks: [{ space: "spranger" }, { space: "spf0ec" }, { space: "spf30d" }, {}] };
+    const list = { ...game, spaceIds: spaceIdsOf(game.tasks) };
+    expect(inSpace(list, rangerSpace, extras, spaceCtxFor(spaces, rangerSpace))).toBe(true);
+    expect(inSpace(list, rangerSpace, null, spaceCtxFor(spaces, rangerSpace))).toBe(true);
+    expect(inSpace(list, genSpace, null, spaceCtxFor(spaces, genSpace))).toBe(false);
+    expect(extrasOf({ Ranger: ["/a"] }, "ranger")).toEqual(["/a"]);
+    expect(extrasOf({ Ranger: ["/a"], ranger: ["/b"] }, "RANGER")).toEqual(["/a", "/b"]);
+    expect(extrasOf(null, "ranger")).toEqual([]);
+    expect(ownerOf(game.tasks, new Set(["spf30d", "sp890"]))).toBe("spf30d");
+    expect(ownerOf(game.tasks)).toBe(null);
+    expect(ownerOf([{ space: "spf30d" }, { space: "sp890" }], new Set(["spf30d", "sp890"]))).toBe(null);
+    expect(spaceOfList(list, spaces, extras)).toBe("spf30d");
+    expect(spaceOfList({ folder: "/work/general", machine: null, spaceIds: [] }, spaces, extras)).toBe("sp890");
+    expect(spaceOfList({ folder: "/nowhere", machine: null, spaceIds: ["spdead"] }, spaces, extras)).toBe(null);
   });
 
   test("a list whose tasks all name the space shows there, wherever its folder is", () => {

@@ -22,7 +22,7 @@ import { words } from "./core/asks.js";
 import { shownNeeds } from "./core/needs.js";
 import { taskDot, ownProgress } from "./dot.js";
 // The rules for a task's status, order and words: shared with the web app (core/tasks.js).
-import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, ownerOf, scopeLists, scopeLabel, autoPrefix, place,
+import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, spaceCtxFor, scopeLists, scopeLabel, autoPrefix, place,
   queueReason, reportOf as report, secondLine, leftOf, order, matches, day, ago, capital, short } from "./core/tasks.js";
 import { providerOf } from "./core/providers.js";
 import { ListsStore } from "./core/tasklists.js";
@@ -74,13 +74,14 @@ const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
 
 // What inSpace needs to tell a space's own subfolders from another space's or from home.
 function spaceCtx(active) {
-  return { home: home(), others: spaces().filter((s) => s !== active && s.id !== active?.id).map((s) => ({ folder: s.folder, machine: s.machine })) };
+  return spaceCtxFor(spaces(), active, home());
 }
 
-function inThisSpace(folder, machine = null, owner = null) {
+// list: { folder, machine, spaceIds? } (a read list, or a worker's folder).
+function inThisSpace(list) {
   const a = spaces().find((s) => s.active) ?? null;
   const extra = shared("tasks.extraFolders") ?? EXTRA_FOLDERS;
-  return inSpace({ folder, machine, owner }, a, extra, spaceCtx(a));
+  return inSpace(list, a, extra, spaceCtx(a));
 }
 
 export { GROUP_BY };
@@ -214,7 +215,7 @@ export default class Tasks extends View {
       }
       const _todoSeq = _todo.sort(order("todo")).map((x) => x.task);
       const _todoIndex = new Map(_todoSeq.map((task, i) => [task, i]));
-      return { ...d, machine, prefix, tasks, owner: ownerOf(tasks), _active, _archived, _archivedById, _byId, _todoSeq, _todoIndex, _maxIdLen };
+      return { ...d, machine, prefix, tasks, owner: ownerOf(tasks), spaceIds: spaceIdsOf(tasks), _active, _archived, _archivedById, _byId, _todoSeq, _todoIndex, _maxIdLen };
     };
     const r = await this.store.load(machine, build);
     if (r.again) cx.spawn(async (cx) => this.load(cx, machine));
@@ -504,7 +505,7 @@ export default class Tasks extends View {
     const needInScope = (x) => {
       if (this.allSpaces && !activeSpaceKeys.length) return true;
       const w = this.needWhere(x);
-      if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(w.folder, w.machine, this.lists.find((l) => l.folder === w.folder && (l.machine ?? null) === (w.machine ?? null))?.owner ?? null);
+      if (w.folder) return this.allSpaces ? scopedKeys.has(listKey({ machine: w.machine, folder: w.folder })) : inThisSpace(this.lists.find((l) => l.folder === w.folder && (l.machine ?? null) === (w.machine ?? null)) ?? { folder: w.folder, machine: w.machine });
       return !this.allSpaces ? false : !activeSpaceKeys.length;
     };
     let inbox = shownNeeds(needs(), { isCard: (x) => x.kind === "ask", inScope: needInScope });
@@ -949,7 +950,7 @@ export default class Tasks extends View {
     if (!title || this.addBusy) return;
     const desc = String(this.addDesc.value() ?? "").trim();
     const active = spaces().find((s) => s.active) ?? null;
-    const list = this.lists.find((l) => inThisSpace(l.folder, l.machine, l.owner));
+    const list = this.lists.find((l) => inThisSpace(l));
     const folder = list?.folder ?? active?.folder;
     if (!folder) { this.error = "Couldn't add the task: no folder for this space."; cx.notify(); return; }
     const machine = list ? (list.machine ?? null) : (active?.machine ?? null);
