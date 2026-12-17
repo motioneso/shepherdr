@@ -48,7 +48,7 @@ function soleOwner(ids, live) {
 }
 
 // A space's extra folders in the shared setting "tasks.extraFolders", matched by name in any case.
-// A space renamed from "Ranger" to "ranger" keeps its extra folders.
+// A space keeps its extra folders when "Ranger" becomes "ranger".
 /** @param {Record<string, string[]> | null | undefined} extraFolders @param {string} name @returns {string[]} */
 export function extrasOf(extraFolders, name) {
   if (!extraFolders || typeof extraFolders !== "object") return [];
