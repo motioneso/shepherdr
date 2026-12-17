@@ -1186,10 +1186,9 @@ describe("Chat pinned user-message bar (GENE-52)", () => {
 });
 
 describe("Chat waiting question card (GENE-201)", () => {
-  // GPUI keys a TextView's state by its id, so one id drawn twice in a frame (the hidden
-  // measurer's copy and the list's copy) breaks the list: the chat draws blank wherever a
-  // card is waiting.
-  test("draws a waiting card without reusing any TextView id in one frame", () => {
+  // A TextView inside a card strip blanks the desktop chat list while the card waits
+  // (seen live on :0 and the Mac), so card strips draw plain text there.
+  test("draws a waiting card with no TextView in its strips", () => {
     state.props = { terminal: "t0" };
     state.spaces = [{ id: "sp-0", active: true, folder: "/work/general", tabs: [{ id: "tb-0" }] }];
     state.panes = [{ pane: "p-0", tab: "tb-0", mod: "chat", terminal: null }];
@@ -1221,8 +1220,7 @@ describe("Chat waiting question card (GENE-201)", () => {
     panel.render(fakeCx);
 
     expect(panel.rowsMemo.rows.some((r) => r.kind === "cardstrip")).toBe(true);
-    expect(textViewIds.some((x) => x.endsWith(":q0-t"))).toBe(true);
-    const twice = textViewIds.filter((x, i) => textViewIds.indexOf(x) !== i);
-    expect(twice).toEqual([]);
+    expect(textViewIds.length).toBeGreaterThan(0);
+    expect(textViewIds.filter((x) => x.includes("cs:card:"))).toEqual([]);
   });
 });
