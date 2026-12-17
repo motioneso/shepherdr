@@ -45,3 +45,10 @@ export function needKind(x) {
     : x.needs === "stopped" || x.status === "stopped" ? "stopped" : x.needs === "reply" || x.needs === "provider" ? "waiting"
     : x.needs === "asks" ? "asks" : null;
 }
+
+// Which Needs-you items a list shows. A waiting card (a question, permission or plan an agent asked) shows from
+// every space, one row per card: a question no longer blocks its agent, so its task can sit in Working and Needs you
+// is the one place that lists it. Anything else shows only in scope.
+export function shownNeeds(list, { isCard, inScope = () => true }) {
+  return list.filter((x) => isCard(x) || inScope(x));
+}

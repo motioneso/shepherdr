@@ -46,19 +46,42 @@ def picked(ans):
     return [f"- {q}: {a}" for q, a in got.items()]
 
 
-def message(req, text):
+def closer(end):
+    """The end note's first line, or None. A card the person closes says "Dismissed <where>" there."""
+    try:
+        with open(end) as f:
+            return f.readline().strip() or None
+    except OSError:
+        return None
+
+
+def by_person(how):
+    return bool(how) and how.startswith("Dismissed ")
+
+
+def closed(name, how):
+    return (f"Closed: {name} ({how or 'no reason given'}). Ben did not answer it. "
+            "Ask again only if you still need it.")
+
+
+def message(req, text, how=None):
+    """how: the card's end note as it was when the answer came (closer())."""
     name = label(req)
     try:
         ans = json.loads(text) if text.strip() else None
     except ValueError:
         ans = None
     if not ans:
+        if how and not by_person(how):
+            return closed(name, how)
         return f"Ben closed the card for your question \"{name}\" without answering. Ask again only if you still need it."
     lines = picked(ans)
     if lines is not None:
         return f"Ben answered your question \"{name}\":\n" + "\n".join(lines)
     note = str((((ans.get("hookSpecificOutput") or {}).get("decision")) or {}).get("message") or "")
     if note.startswith(DISMISSED):
+        if not by_person(how):
+            return closed(name, how)
         return f"Ben dismissed: {name}. It is no longer needed; go on without it and don't ask again unless it comes up anew."
     if note.startswith(TALK):
         return f"Ben wants to talk over your question \"{name}\" before answering. His message follows; don't ask it again."
@@ -94,7 +117,7 @@ def send(req, text, end):
     """Terminal.send refuses while the agent is blocked on a prompt, so that waits and tries again; any other
     refusal gets three tries and then counts as the agent having stopped."""
     import deafen
-    body = message(req, text)
+    body = message(req, text, closer(end))
     target = os.environ["HC_TERMINAL_ID"]
     began, fails, noted, was = time.time(), 0, False, None
     while True:

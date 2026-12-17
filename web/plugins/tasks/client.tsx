@@ -107,6 +107,7 @@ const capital = TK.capital as (s: string) => string
 const fit = ND.fit as (s: string) => string
 const day = TK.day as (ms: number) => string
 const REASONS = ND.REASONS as Record<string, string>
+const shownNeeds = ND.shownNeeds as <T>(list: T[], o: { isCard: (x: T) => boolean; inScope?: (x: T) => boolean }) => T[]
 const STATUS = TK.STATUS as Record<string, string>
 /** a task's id as its row shows it: its list's ref, without the machine ("SHEP-7"; the machine is in where it is) */
 const refOf = (id: string) => id.slice(id.lastIndexOf(':') + 1)
@@ -367,25 +368,31 @@ function scopedAutos(snap: Snapshot, chips: string[]): Automation[] {
   )
 }
 
-/** what needs you that is no task's: an agent asking (a Coordinator's question, a secret, its turn waiting), or an
- *  automation that didn't run or didn't start its task (the window's inbox items) */
-type AgentNeed = { id: string; chat?: string; who: string; why: string; where?: string; auto?: Automation }
-function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
+/** what needs you beside the tasks that do: every waiting card (a question, permission, plan or secret, a task
+ *  worker's too, from every space: its task can be Working), an agent waiting with no card, or an automation that
+ *  didn't run or didn't start its task (the window's inbox items) */
+type AgentNeed = { id: string; chat?: string; ref?: string; who: string; why: string; where?: string; auto?: Automation }
+export function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
   const where = (machine: string | null | undefined, name?: string) => {
     const m = machine && machine !== snap.host ? snap.machines?.find((x) => x.machine === machine)?.name ?? machine : undefined
     return [m, name].filter(Boolean).join(' · ') || undefined
   }
-  const asks = snap.needs
-    .filter((n) => !n.task && n.chat && (!chips.length || inList(snap, chips, n.place)))
+  const asks = shownNeeds(snap.needs.filter((n) => n.chat), {
+    isCard: (n) => !!(n.question || n.secret),
+    inScope: (n) => !n.task && (!chips.length || inList(snap, chips, n.place)),
+  })
     .map((n) => {
       const p = snap.places.find((x) => x.id === n.place)
       // why, in the window's words (core/needs.js REASONS, reqReason): a plan, a permission's own words, a question
       const q = n.question
       const why = q ? (q.kind === 'Plan' ? REASONS.plan : fit(q.title) || (q.choices?.[0]?.label === 'Allow' ? REASONS.permission : REASONS.question))
         : n.secret ? fit(`Wants the secret ${n.secret.name}`) : REASONS.question
-      // an agent's item: its name (a space's agent is its Coordinator, or its tab's name), where it is: its machine and space
+      // a task worker's card: its task's id and title; an agent's: its name (a space's agent is its Coordinator, or
+      // its tab's name); where it is: its machine and space
+      const task = n.task ? snap.tasks.find((t) => t.id === n.task) : undefined
+      if (n.task) return { id: `${n.chat}:${n.id}`, chat: n.chat, ref: refOf(n.task), who: task?.name ?? refOf(n.task), why, where: where(p?.machine, p?.name) }
       const tab = p?.tabs?.find((tb) => tb.term === n.chat)
-      return { id: n.id, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
+      return { id: `${n.chat}:${n.id}`, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
     })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
   const autos = scopedAutos(snap, chips)
@@ -400,6 +407,7 @@ function AgentNeedRow({ n, listKey, keepWhere }: { n: AgentNeed; listKey: string
   return (
     <Line
       glyph={n.auto ? <RepeatIcon className="size-3.5 text-need" /> : <TaskDot s="need" />}
+      ref_={n.ref}
       title={n.who}
       sub={n.why}
       where={n.where}

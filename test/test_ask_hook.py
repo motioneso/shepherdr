@@ -116,10 +116,39 @@ class AskHook(unittest.TestCase):
         time.sleep(0.5)
         self.assertFalse(os.path.exists(os.path.join(self.asks, "req", f"{rid}.json")))
 
+    def close(self, rid, how):
+        """As a card (or a script) closes one: how it ended in end/<id> first, then the answer."""
+        with open(os.path.join(self.asks, "end", rid), "w") as f:
+            f.write(how + "\n")
+
     def test_dismissal_reaches_the_agent(self):
         _, rid = self.ask()
+        self.close(rid, "Dismissed in its chat")
         self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
         self.assertIn("Ben dismissed: Fruit", self.sent())
+
+    def test_a_card_closed_by_an_agent_or_script_does_not_say_ben(self):
+        _, rid = self.ask()
+        self.close(rid, "Replaced by the Phone test card")
+        self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
+        text = self.sent()
+        self.assertIn("Closed: Fruit (Replaced by the Phone test card)", text)
+        self.assertNotIn("Ben dismissed", text)
+
+    def test_a_dismissal_with_no_end_note_is_not_the_persons(self):
+        _, rid = self.ask()
+        self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
+        text = self.sent()
+        self.assertIn("Closed: Fruit (no reason given)", text)
+        self.assertNotIn("Ben dismissed", text)
+
+    def test_an_empty_answer_from_a_script_says_closed(self):
+        _, rid = self.ask()
+        self.close(rid, "Superseded by a newer question")
+        self.answer(rid, "")
+        text = self.sent()
+        self.assertIn("Closed: Fruit (Superseded by a newer question)", text)
+        self.assertNotIn("Ben closed", text)
 
     def test_card_survives_agent_turns_and_other_messages(self):
         _, rid = self.ask()
