@@ -2157,13 +2157,13 @@ export default class Chat extends View {
   // Scrolls a specific row (e.g. from the pinned user-message bar) to the top of the view and
   // highlights it briefly, using the same native fade as reply-reference jumps.
   // light: the rows lit (a card's strips share their card's id as a prefix); the row itself by default.
-  jumpToRow(index, id, cx, light = id) {
+  jumpToRow(index, id, cx, light = id, at = "top") {
     const liveRows = this.rowsMemo?.rows ?? [];
     const targetIdx = liveRows[index]?.id === id ? index : liveRows.findIndex((r) => r.id === id);
     if (targetIdx < 0) return;
     this.pinned = false;
-    this.anchor = { id, until: Date.now() + 1200, jump: true };
-    this.scroll.scroll_to_item(targetIdx, "top");
+    this.anchor = { id, until: Date.now() + 1200, jump: true, at };
+    this.scroll.scroll_to_item(targetIdx, at);
     const gen = (this.flashGen = (this.flashGen ?? 0) + 1);
     this.flash = { id: light, on: true };
     cx.timer.after(80, (cx) => { if (this.flashGen === gen && this.flash) { this.flash.on = false; cx.notify(); } });
@@ -2760,7 +2760,7 @@ export default class Chat extends View {
     if (this.reanchor) {
       this.reanchor = false;
       const i = this.anchor && Date.now() < this.anchor.until ? rows.findIndex((r) => r.id === this.anchor.id) : -1;
-      if (i >= 0) this.scroll.scroll_to_item(i, "top");
+      if (i >= 0) this.scroll.scroll_to_item(i, this.anchor.at ?? "top");
     }
     if (!this.stick) return;
     this.stick = false;
@@ -4411,7 +4411,7 @@ export default class Chat extends View {
       const i = cardRowAt(rows, jq.ask);
       if (i >= 0) {
         this.jumpReqAt = jq.at;
-        cx.timer.after(0, (cx) => this.jumpToRow(i, rows[i].id, cx, `cs:card:${jq.ask}`));
+        cx.timer.after(0, (cx) => this.jumpToRow(i, rows[i].id, cx, `cs:card:${jq.ask}`, "center"));
       } else if (!this.jumpTick) {
         this.jumpTick = true;
         cx.timer.after(250, (cx) => { this.jumpTick = false; cx.notify(); });

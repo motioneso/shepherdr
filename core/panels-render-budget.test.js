@@ -1245,7 +1245,7 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     return { panel, ask };
   };
 
-  test("its card's first row is scrolled to the top and every row of the card lights up", () => {
+  test("its card's first row is scrolled into the middle and every row of the card lights up", () => {
     const { panel, ask } = makeChat();
     state.shared["chat.jumpreq"] = { terminal: "t0", ask, at: Date.now() };
     scrollCalls = [];
@@ -1257,9 +1257,15 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     expect(first).toBeGreaterThan(0);
     expect(rows.length - first).toBeGreaterThan(20);
     for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
-    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "top" });
+    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "center" });
     expect(panel.pinned).toBe(false);
     expect(panel.anchor?.id).toBe(rows[first].id);
+    // a row measured afterwards re-aims at the card in the middle too: "top" is the near edge,
+    // the bottom for a card below the view
+    scrollCalls = [];
+    panel.reanchor = true;
+    panel.follow_bottom(rows);
+    expect(scrollCalls).toEqual([{ kind: "item", index: first, align: "center" }]);
     expect(panel.flash).toEqual({ id: `cs:card:${ask}`, on: true });
     const lit = rows.filter((r) => r.id === panel.flash.id || String(r.id).startsWith(`${panel.flash.id}:`));
     expect(lit.length).toBe(rows.filter((r) => r.kind === "cardstrip").length);
@@ -1289,7 +1295,7 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     panel.render(fakeCx);
     for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
     const first = panel.rowsMemo.rows.findIndex((r) => r.kind === "cardstrip" && r.first);
-    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "top" });
+    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "center" });
   });
 
   test("another agent's card, or an old request, moves nothing", () => {
