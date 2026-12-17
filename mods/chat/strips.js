@@ -44,6 +44,8 @@ export function ctlEl(t, c, pre = "") {
 
 // Words a person can select and copy (backticks make a code span). uid keeps each one's id apart.
 // Plain words are escaped so markdown marks stay literal; only backtick spans render as code.
+// The id carries the row's pre, because the hidden measurer draws the same row in the same frame
+// and two TextViews with one id blank the whole chat list.
 const plain = (text) => String(text || " ").replace(/\\/g, "\\\\").replace(/([*_#\[\]<>~|])/g, "\\$1").replace(/^(\s*)([-+]|\d+[.)])(\s)/gm, "$1\\$2$3").replace(/\n/g, "  \n");
 const pick = (uid, text) => TextView.markdown(`sel-${uid}`, plain(text)).selectable(true)
   .on_selection_change((sel) => { if (sel) picked.at = Date.now(); });
@@ -61,6 +63,7 @@ export function sig(s) {
 
 // One strip, in the card's frame. first / last: whether it draws the card's top / bottom edge.
 export function strip(t, s, first, last, pre = "", uid = "") {
+  if (uid) uid = `${pre}${uid}`;
   const frame = v_flex().w_full().bg(t.surface).border_1().border_color(t.border).px(PAD)
     .pt(first ? 10 : s.gap ?? 8).pb(last ? 10 : 0)
     .when(!first, (el) => el.border_t(0)).when(!last, (el) => el.border_b(0))

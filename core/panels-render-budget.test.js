@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
+import { words } from "./asks.js";
 
 // Lightweight GPUI builder stub that records element ids, click handlers, and leaf text
 // so real Herdr mods can run their full render(cx) / draw(cx) pipeline inside Bun tests.
@@ -7,6 +8,7 @@ let elementCount = 0;
 let scrollCalls = [];
 let timers = [];
 let vlistRange = null;
+let textViewIds = [];
 
 function chain() { return this; }
 const elProto = new Proxy(
@@ -187,7 +189,7 @@ beforeAll(async () => {
     },
     Scrollbar: { vertical: () => makeEl() },
     Popup: { new: () => makeEl() },
-    TextView: { markdown: () => makeEl() },
+    TextView: { markdown: (id) => { textViewIds.push(id); return makeEl(); } },
   }));
 
   mock.module("herdr", () => ({
@@ -1183,3 +1185,44 @@ describe("Chat pinned user-message bar (GENE-52)", () => {
   });
 });
 
+describe("Chat waiting question card (GENE-201)", () => {
+  // GPUI keys a TextView's state by its id, so one id drawn twice in a frame (the hidden
+  // measurer's copy and the list's copy) breaks the list: the chat draws blank wherever a
+  // card is waiting.
+  test("draws a waiting card without reusing any TextView id in one frame", () => {
+    state.props = { terminal: "t0" };
+    state.spaces = [{ id: "sp-0", active: true, folder: "/work/general", tabs: [{ id: "tb-0" }] }];
+    state.panes = [{ pane: "p-0", tab: "tb-0", mod: "chat", terminal: null }];
+    state.terminals = [{ address: "t0", name: "worker", state: "live", status: "idle", turn: 1, labels: { "herdr.chat": "p-0" } }];
+    state.agents = [{ address: "t0", status: "idle", program: { name: "Claude Code" } }];
+    const panel = new Chat();
+    panel.init({ terminal: "t0" }, fakeCx);
+    panel.phase = "ready";
+    panel.kind = "claude";
+    panel.start = 0;
+    panel.folder = "/work/general";
+    panel.t = state.terminals[0];
+    const t0 = Date.now() - 60_000;
+    panel.conv = { items: [
+      { id: "u-1", kind: "user", at: t0, text: "Ask me something." },
+      { id: "a-1", kind: "agent", at: t0 + 1000, text: "Asking now." },
+    ], reactions: new Map(), queued: () => [] };
+    panel.width = 760;
+    panel.height = 800;
+    panel.listH = 700;
+    const id = `t0.${Math.floor(t0 / 1000) + 2}.4242`;
+    const req = { hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion", tool_input: { questions: [{
+      question: "Does this card draw?", header: "Check", multiSelect: false,
+      options: [{ label: "Yes", description: "It shows." }, { label: "No", description: "It is blank." }],
+    }] } };
+    panel.asks = [{ id, req, words: words(req) }];
+
+    textViewIds = [];
+    panel.render(fakeCx);
+
+    expect(panel.rowsMemo.rows.some((r) => r.kind === "cardstrip")).toBe(true);
+    expect(textViewIds.some((x) => x.endsWith(":q0-t"))).toBe(true);
+    const twice = textViewIds.filter((x, i) => textViewIds.indexOf(x) !== i);
+    expect(twice).toEqual([]);
+  });
+});
