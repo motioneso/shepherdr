@@ -208,3 +208,22 @@ test('a drag-select on an option does not pick it, a tap does, and a `command` s
   expect(sent.length).toBe(1)
   ;(window as any).getSelection = real
 })
+
+test('a multi-select card takes several picks and sends them all (GENE-209)', async () => {
+  setUI({ device: 'desktop', place: 'sp1', task: null })
+  const m: any = CHAT.messages.find((x: any) => 'question' in x && x.question)
+  const q = { ...m.question, title: 'Which ones?', multi: true, choices: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }] }
+  await act(async () => { root.render(<C.QuestionCard q={q} chat={CHAT as never} msg={m.id} from="Claude" />) })
+  const opt = (label: string) => [...document.querySelectorAll('[role="button"]')].find((b) => b.textContent === label) as HTMLElement
+  const pressed = () => [...document.querySelectorAll('[role="button"][aria-pressed="true"]')].map((b) => b.textContent)
+  sent.length = 0
+  await act(async () => { opt('Red').click() })
+  await act(async () => { opt('Blue').click() })
+  expect(pressed()).toEqual(['Red', 'Blue'])
+  expect(sent).toEqual([])
+  const submit = [...document.querySelectorAll('button')].find((b) => /^(Submit|Send)$/.test(b.textContent ?? '')) as HTMLButtonElement
+  expect(submit).toBeTruthy()
+  await act(async () => { submit.click() })
+  await flush()
+  expect(sent.map((x) => x.choices)).toEqual([[0, 2]])
+})
