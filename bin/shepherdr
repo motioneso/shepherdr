@@ -1061,7 +1061,8 @@ def cmd_tasks_check(root):
             + (f"; only in the web app: {', '.join(m['onlyWeb'])}" if m.get("onlyWeb") else ""))
     if r.get("mismatches"):
         return 1
-    say(f"  ✓ Tasks panel matches the web app in all {len(r.get('spaces', []))} spaces")
+    n = len(r.get("spaces", []))
+    say(f"  ✓ Tasks panel matches the web app in {'the one space' if n == 1 else f'all {n} spaces'}")
     return 0
 
 

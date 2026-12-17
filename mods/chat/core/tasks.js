@@ -47,8 +47,8 @@ function soleOwner(ids, live) {
   return kept.length === 1 ? kept[0] : null;
 }
 
-// A space's extra folders in the shared setting "tasks.extraFolders", matched by name in any case
-// ("Ranger" and "ranger" are one space: herdr names a space after its folder until someone renames it).
+// A space's extra folders in the shared setting "tasks.extraFolders", matched by name in any case.
+// A space renamed from "Ranger" to "ranger" keeps its extra folders.
 /** @param {Record<string, string[]> | null | undefined} extraFolders @param {string} name @returns {string[]} */
 export function extrasOf(extraFolders, name) {
   if (!extraFolders || typeof extraFolders !== "object") return [];
