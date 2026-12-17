@@ -252,7 +252,7 @@ export default class Tabs extends View {
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu-tasks", kind: "popup", width: 250, height: 543, props: { right: this.right } })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-      .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts && !inboxPanel ? inboxList.length : 0, greens ? readyList.length : 0]))
+      .child(panelButton("tasks", "Tasks", "mods/tasks/tasks.svg", [counts ? inboxList.length : 0, greens ? readyList.length : 0]))
       .when(enabled.includes("artifacts"), el => el.child(panelButton("artifacts", "Artifacts", "mods/artifacts/artifacts.svg")))
       .when(inboxPanel, el => el.child(panelButton("inbox", "Inbox", "mods/inbox/inbox.svg", [Number(shared("inbox.open") ?? 0), 0])))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs-tasks/win-min.svg").size(16) : "−", () => run("window.minimize")))
