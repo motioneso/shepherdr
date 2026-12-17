@@ -36,7 +36,8 @@ class FakeInputState {
 let mockTerminals = [];
 let mockSpaces = [];
 let mockMachines = [];
-let mockLayout = { id: "root", children: [{ id: "tasks-thread" }, { content: { mod: "inbox" } }] };
+// The person's layout (ben/layouts/shepherdr-here.json): a task thread view and the retired Inbox panel.
+let mockLayout = { id: "root", children: [{ id: "tasks-thread" }, { id: "inbox", type: "block", content: { mod: "inbox" } }] };
 let sharedState = {};
 let lastOpenedThread = null;
 let terminalsReadCount = 0;
@@ -334,5 +335,85 @@ describe("All mode grouping switch", () => {
     expect(chipText).toBe("By machine");
     clicked({}, { notify() {} });
     expect(sharedState["tasks.groupby"]).toBe("status");
+  });
+});
+
+
+// A list as the panel keeps it (load()): one running task, GENE-5, and one to do.
+function generalList() {
+  const tasks = [
+    { id: 5, state: "running", title: "Fix the mixer", started: 1000 },
+    { id: 6, state: "todo", title: "Paint the shed" },
+  ];
+  return { folder: "/work/general", name: "general", slug: "general", prefix: "GENE", machine: null, config: {}, tasks,
+    _active: tasks, _archived: [], _archivedById: new Map(), _byId: new Map(tasks.map((t) => [t.id, t])),
+    _todoSeq: [tasks[1]], _todoIndex: new Map([[tasks[1], 0]]), _maxIdLen: 6 };
+}
+
+function panelOf(Tasks) {
+  const panel = new Tasks();
+  Object.assign(panel, { lists: [generalList()], ready: true, error: null, shutKeys: new Set(), openKeys: new Set(),
+    allDone: new Set(), pageLimits: new Map(), filter: "all", allSpaces: false, spaceFilter: new Set(), asks: new Map(),
+    reading: new Set(), prefixes: new Map(), query: FakeInputState.new(), addTitle: FakeInputState.new(),
+    addDesc: FakeInputState.new(), listFocus: { focus() {} }, archivedOpen: false, adding: false, width: 480 });
+  return panel;
+}
+
+const cx = { notify() {}, spawn() {}, timer: { after() {}, every() {} } };
+
+describe("Needs you lists every waiting question card", () => {
+  afterEach(() => { mockTerminals = []; mockSpaces = []; sharedState = {}; });
+
+  test("3 cards from 2 agents, one Working, a coordinator in another space, beside an Inbox panel", async () => {
+    const { default: Tasks } = await import("../mods/tasks/main.js");
+    mockSpaces = [
+      { id: "sp-general", name: "general", folder: "/work/general", machine: null, active: true },
+      { id: "sp-other", name: "Ranger", folder: "/work/ranger", machine: null, active: false },
+    ];
+    mockMachines = [{ name: null, layout: "ready" }];
+    mockTerminals = [
+      // GENE-5's worker goes on working while its two questions wait
+      { address: "tw1", state: "live", status: "working", labels: { "herdr.task": "general#5" } },
+      // another space's coordinator, done with its turn, its question waiting
+      { address: "tc2", state: "live", status: "done", labels: { "herdr.role": "coordinator", "herdr.coordinator.space": "sp-other" } },
+    ];
+    sharedState = { "inbox.asks": [
+      { id: "tw1.1797480000.101", terminal: "tw1" },
+      { id: "tw1.1797480060.102", terminal: "tw1" },
+      { id: "tc2.1797480120.103", terminal: "tc2" },
+    ] };
+    const panel = panelOf(Tasks);
+    const needs = [], rows = [];
+    const needRow = panel.needRow.bind(panel), row = panel.row.bind(panel);
+    panel.needRow = (x, t) => { needs.push(x); return needRow(x, t); };
+    panel.row = (p, ...rest) => { rows.push(p.task.id); return row(p, ...rest); };
+    panel.render(cx);
+    // one row per card, the other space's coordinator's too
+    expect(needs.filter((x) => x.kind === "ask").map((x) => x.id).sort()).toEqual(["tc2.1797480120.103", "tw1.1797480000.101", "tw1.1797480060.102"]);
+    // the Working task shows as its cards in Needs you, not again under Working
+    expect(rows).not.toContain(5);
+    expect(rows).toContain(6);
+  });
+
+  test("a card answered or dismissed leaves Needs you, and the task goes back to Working", async () => {
+    const { default: Tasks } = await import("../mods/tasks/main.js");
+    mockSpaces = [{ id: "sp-general", name: "general", folder: "/work/general", machine: null, active: true }];
+    mockMachines = [{ name: null, layout: "ready" }];
+    mockTerminals = [{ address: "tw1", state: "live", status: "working", labels: { "herdr.task": "general#5" } }];
+    sharedState = { "inbox.asks": [] };
+    const panel = panelOf(Tasks);
+    const needs = [], rows = [];
+    const needRow = panel.needRow.bind(panel), row = panel.row.bind(panel);
+    panel.needRow = (x, t) => { needs.push(x); return needRow(x, t); };
+    panel.row = (p, ...rest) => { rows.push(p.task.id); return row(p, ...rest); };
+    panel.render(cx);
+    expect(needs.filter((x) => x.kind === "ask")).toEqual([]);
+    expect(rows).toContain(5);
+  });
+
+  test("an item that is no card still keeps to the space in view", async () => {
+    const { shownNeeds } = await import("./needs.js");
+    const list = [{ kind: "ask", here: false }, { kind: "check", here: false }, { kind: "check", here: true }];
+    expect(shownNeeds(list, { isCard: (x) => x.kind === "ask", inScope: (x) => x.here })).toEqual([list[0], list[2]]);
   });
 });
