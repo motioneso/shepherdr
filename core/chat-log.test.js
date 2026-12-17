@@ -103,6 +103,12 @@ test("a broadcast to every coordinator shows as the person's words after \"Broad
   expect(c.items.map((x) => x.text)).toEqual(["Broadcast: Router update at noon"]);
 });
 
+test("a card outcome the agent is told shows as a quiet line, never as the person's words", async () => {
+  const body = '<herdr-card line="Left to talk over: Magnet fix">Ben wants to talk over your question "Magnet fix" before answering.</herdr-card>';
+  const c = await read([{ ...person, message: { role: "user", content: body }, uuid: "u-c" }]);
+  expect(c.items.map((x) => [x.kind, x.text])).toEqual([["askend", "Left to talk over: Magnet fix"]]);
+});
+
 // A question the hook refused so the agent goes on (the card holds it): the call's result must not close it.
 const askCall = { type: "tool_use", id: "toolu_q", name: "AskUserQuestion", input: { questions: [{ question: "Pick a colour?", header: "Colour", options: [] }] } };
 const resultOf = (content) => ({ parentUuid: null, isSidechain: false, type: "user",

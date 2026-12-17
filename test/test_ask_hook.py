@@ -127,6 +127,17 @@ class AskHook(unittest.TestCase):
         self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
         self.assertIn("Ben dismissed: Fruit", self.sent())
 
+    def test_chat_about_this_tells_the_agent_to_repeat_the_question(self):
+        _, rid = self.ask()
+        self.answer(rid, self.decision("deny", message="The person wants to talk about these questions before answering, and the card is now closed."))
+        text = self.sent()
+        self.assertIn("Ben wants to talk over your question \\\"Fruit\\\"", text)
+        self.assertIn("each option and any command he needs to see", text)
+        self.assertIn("ask on a card again", text)
+        self.assertIn('<herdr-card line=\\"Left to talk over: Fruit\\">', text)
+        self.assertNotIn("His message follows", text)
+        self.assertNotIn("don't ask it again", text)
+
     def test_a_card_closed_by_an_agent_or_script_does_not_say_ben(self):
         _, rid = self.ask()
         self.close(rid, "Replaced by the Phone test card")
