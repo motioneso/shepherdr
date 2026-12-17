@@ -1224,3 +1224,66 @@ describe("Chat waiting question card (GENE-201)", () => {
     expect(textViewIds.filter((x) => x.includes("cs:card:"))).toEqual([]);
   });
 });
+
+describe("Chat question card clicks (GENE-209)", () => {
+  // The chat reuses its rows while every card strip's fingerprint matches. A pick must change the
+  // fingerprint, or the click is kept but never drawn and Submit keeps its dead, disabled copy.
+  const cardPanel = (multiSelect) => {
+    state.props = { terminal: "t0" };
+    state.spaces = [{ id: "sp-0", active: true, folder: "/work/general", tabs: [{ id: "tb-0" }] }];
+    state.panes = [{ pane: "p-0", tab: "tb-0", mod: "chat", terminal: null }];
+    state.terminals = [{ address: "t0", name: "worker", state: "live", status: "idle", turn: 1, labels: { "herdr.chat": "p-0" } }];
+    state.agents = [{ address: "t0", status: "idle", program: { name: "Claude Code" } }];
+    const panel = new Chat();
+    panel.init({ terminal: "t0" }, fakeCx);
+    Object.assign(panel, { phase: "ready", kind: "claude", start: 0, folder: "/work/general", t: state.terminals[0], width: 760, height: 800, listH: 700 });
+    const t0 = Date.now() - 60_000;
+    panel.conv = { items: [{ id: "u-1", kind: "user", at: t0, text: "Ask me something." }], reactions: new Map(), queued: () => [] };
+    const req = { hook_event_name: "PermissionRequest", tool_name: "AskUserQuestion", tool_input: { questions: [{
+      question: "Which ones?", header: "Pick", multiSelect,
+      options: [{ label: "Red" }, { label: "Green" }, { label: "Blue" }],
+    }] } };
+    const ask = { id: `t0.${Math.floor(t0 / 1000) + 2}.4243`, req, words: words(req) };
+    panel.asks = [ask];
+    const sent = [];
+    panel.reply = (_a, text) => { sent.push(JSON.parse(text)); };
+    vlistRange = { start: 0, end: 100 };
+    panel.render(fakeCx);
+    // A press on a strip, as the list reports it: where it landed, then the row's key. Options take the whole
+    // row; Submit sits at the card's right, inside its padding.
+    const click = (pred) => {
+      const rows = panel.rowsMemo.rows;
+      const row = rows.find((r) => r.kind === "cardstrip" && pred(r.s));
+      expect(row).toBeTruthy();
+      panel.press = { x: row.s.kind === "controls" ? panel.edges().right - 20 : 300, y: 0, at: Date.now() };
+      panel.clickRow(row.id, rows, fakeCx);
+      panel.render(fakeCx);
+    };
+    const drawn = () => panel.rowsMemo.rows.filter((r) => r.kind === "cardstrip").map((r) => r.s);
+    const picked = () => drawn().filter((s) => s.kind === "option" && s.on).map((s) => s.label);
+    const submit = () => drawn().find((s) => s.key === "submit").ctls[0];
+    return { panel, click, picked, submit, sent, opt: (label) => (s) => s.kind === "option" && s.label === label };
+  };
+
+  test("a single-select pick is drawn at once and Submit sends it", () => {
+    const c = cardPanel(false);
+    c.click(c.opt("Green"));
+    expect(c.picked()).toEqual(["Green"]);
+    expect(c.submit().disabled).toBe(false);
+    c.click((s) => s.key === "submit");
+    expect(c.sent.map((d) => d.hookSpecificOutput.decision.updatedInput.answers)).toEqual([{ "Which ones?": "Green" }]);
+  });
+
+  test("a multi-select card takes several picks, draws each, and submits them all", () => {
+    const c = cardPanel(true);
+    c.click(c.opt("Red"));
+    expect(c.picked()).toEqual(["Red"]);
+    c.click(c.opt("Blue"));
+    expect(c.picked()).toEqual(["Red", "Blue"]);
+    c.click(c.opt("Red"));
+    c.click(c.opt("Green"));
+    expect(c.picked()).toEqual(["Green", "Blue"]);
+    c.click((s) => s.key === "submit");
+    expect(c.sent.map((d) => d.hookSpecificOutput.decision.updatedInput.answers)).toEqual([{ "Which ones?": "Green, Blue" }]);
+  });
+});

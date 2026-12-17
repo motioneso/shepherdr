@@ -50,6 +50,14 @@ export function sig(s) {
   return `${s.kind}.${s.gap ?? ""}.${n(s.text)}.${n(s.who)}.${(s.links ?? []).length}.${s.x ? 1 : 0}.${s.lines?.length ?? ""}.${s.clip ?? ""}.${n(s.label)}.${n(s.desc)}.${n(s.answer)}.${s.tag ? 1 : 0}.${(s.ctls ?? []).length}.${s.kind === "input" ? (s.state ? 1 : 0) : ""}`;
 }
 
+// Everything a strip draws: its height (sig()) and the words, picks and live controls on it. The chat reuses its
+// built rows while these match (main.js rows()), so a pick that left this the same would stay undrawn.
+export function look(s) {
+  const ctl = (c) => `${c.label}.${c.on ? 1 : 0}${c.done ? 1 : 0}${c.disabled ? 1 : 0}${c.fn ? 1 : 0}`;
+  return [sig(s), s.on ? 1 : 0, s.multi ? 1 : 0, s.disabled ? 1 : 0, s.fn ? 1 : 0, s.text, s.label, s.desc, s.answer, s.missing ? 1 : 0,
+    ...(s.ctls ?? []).map(ctl), ...(s.links ?? []).map(ctl)].join("\u0001");
+}
+
 // One strip, in the card's frame. first / last: whether it draws the card's top / bottom edge.
 export function strip(t, s, first, last, pre = "") {
   const frame = v_flex().w_full().bg(t.surface).border_1().border_color(t.border).px(PAD)
