@@ -1269,12 +1269,19 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     expect(panel.flash).toEqual({ id: `cs:card:${ask}`, on: true });
     const lit = rows.filter((r) => r.id === panel.flash.id || String(r.id).startsWith(`${panel.flash.id}:`));
     expect(lit.length).toBe(rows.filter((r) => r.kind === "cardstrip").length);
-    // taken once: the next render leaves the scroll alone
+    // taken once: the next render, with the card landed mid-view, leaves the scroll alone
     scrollCalls = [];
     timers = [];
+    vlistRange = { start: first - 5, end: first + 5 };
     panel.render(fakeCx);
     for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
     expect(scrollCalls.filter((c) => c.kind === "item")).toEqual([]);
+    expect(panel.anchor?.jump).toBe(true);
+    // a scrollbar drag then lets go of the card
+    vlistRange = { start: first - 3, end: first + 7 };
+    panel.render(fakeCx);
+    expect(panel.anchor).toBeNull();
+    vlistRange = null;
   });
 
   test("a chat that opens before its card is read waits for the card, then goes to it", () => {
