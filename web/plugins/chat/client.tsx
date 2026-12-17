@@ -11,6 +11,7 @@ import { keyOf, partsOf, priorOf, reasonOf, SEND_TIMEOUT, type Outgoing } from '
 import { AlertIcon, BackIcon, CameraIcon, CheckIcon, CopyIcon, Count, DeleteIcon, dimmed, Dot, DownIcon, DownloadIcon, Empty, field, FileIcon, ic, IconButton, KeyIcon, LinkButton, LiveWave, MachineIcon, Menu, MenuItem, MenuSeparator, MenuSetting, MicIcon, ModeIcon, MoreIcon, NextIcon, PageIcon, PlanIcon, PlusIcon, Primary, QuestionIcon, ReplyIcon, RestartIcon, roundBtn, SearchIcon, SecretField, Sent, SmileIcon, Tab, Tabs, TextBox, UpIcon, useElapsed, XIcon } from '@client/ui.tsx'
 import { canDictate, dictate, dictSample, type Dictation } from '@client/dictation.ts'
 import { extOf, isImage } from '@shared/files.ts'
+import { useCopy } from '@client/copy.ts'
 import { modelCommand, modeName, taskChatId, type CardAsk, type Chat, type MergeEvidence, type Message, type Place, type Question, type ReplyQuote, type SecretAsk, type UpdateCard } from '@shared/types.ts'
 import { sendsOnTap } from '@shared/alerts.ts'
 import { buzz, ForkIcon, mine, openBar, openPicker, quick, react, RewindIcon } from '@plugins/reactions/client.tsx'
@@ -1271,7 +1272,7 @@ export function CardShell({ title, plan, icon, action, source, head, dismiss, ch
       ) : null}
       <div className={clsx('flex items-start gap-2 border-b border-line py-2 pl-3 text-[0.9375rem]', dismiss && !head && !source ? 'pr-9' : 'pr-2')}>
         <Icon className={clsx(ic, 'mt-[3px] text-fg2')} />
-        <b data-card-title className="min-w-0 flex-1 font-semibold text-pretty break-words">{title}</b>
+        <b data-card-title className="min-w-0 flex-1 font-semibold text-pretty break-words"><Rich text={title} /></b>
         {action}
       </div>
       <div className="flex flex-col gap-2 p-3">{children}</div>
@@ -1343,7 +1344,38 @@ function Evidence({ e, open }: { e: MergeEvidence; open: boolean }) {
   )
 }
 
-const optionLook = 'group press relative flex min-h-10 w-full items-center gap-2.5 rounded-row px-3 py-2 text-left shadow-[inset_0_0_0_1px_var(--line2)] enabled:hover:bg-hover disabled:cursor-default disabled:opacity-40 aria-pressed:shadow-[inset_0_0_0_1.5px_var(--fg)] disabled:aria-pressed:opacity-100 coarse:min-h-11 phone:min-h-12'
+/** a bit of `code` in a card's words: a small chip with a copy button beside it (selecting it by hand works too) */
+function CodeChip({ text }: { text: string }) {
+  const [state, copy] = useCopy()
+  return (
+    <span className="mx-0.5 inline-flex items-center gap-1 rounded bg-hover py-px pr-0.5 pl-1.5 align-baseline">
+      <code data-selectable data-chip className="font-mono text-[0.9em] break-all whitespace-pre-wrap select-text">{text}</code>
+      <button type="button" aria-label={state === 'copied' ? 'Copied' : `Copy ${text}`} onClick={(e) => { e.stopPropagation(); copy(text) }}
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded text-fg2 hover:text-fg">
+        {state === 'copied' ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+      </button>
+    </span>
+  )
+}
+
+/** a card's words, selectable and copyable; a `command` in backticks shows as a chip with a copy button */
+export function Rich({ text }: { text: string }) {
+  return <>{text.split(/`([^`\n]+)`/).map((part, i) => (i % 2 ? <CodeChip key={i} text={part} /> : part ? <span key={i} data-selectable className="select-text">{part}</span> : null))}</>
+}
+
+/** a card's choice. A div, not a button, so its words can be selected and copied; a tap picks it, but a drag across
+    its words (or a long press that selects them) does not */
+function Pick({ pressed, disabled, onPick, className, children }: { pressed?: boolean; disabled?: boolean; onPick: () => void; className: string; children: ReactNode }) {
+  const go = () => { if (!disabled && !window.getSelection()?.toString()) onPick() }
+  return (
+    <div role="button" tabIndex={disabled ? -1 : 0} aria-pressed={pressed} aria-disabled={disabled || undefined} onClick={go}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go() } }} className={className}>
+      {children}
+    </div>
+  )
+}
+
+const optionLook = 'group press relative flex min-h-10 w-full items-center gap-2.5 rounded-row px-3 py-2 text-left shadow-[inset_0_0_0_1px_var(--line2)] cursor-pointer not-aria-disabled:hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-40 aria-pressed:shadow-[inset_0_0_0_1.5px_var(--fg)] aria-disabled:aria-pressed:opacity-100 coarse:min-h-11 phone:min-h-12'
 
 /** several questions on one card, as 3.0's: a step for each (its header), its options, Other…, then a step to check
  *  the answers, each opening its question again, and one Submit */
@@ -1393,22 +1425,22 @@ function StepsCard({ q, chat, source, steady }: { q: Question & { parts: NonNull
       </div>
       {sent ? null : part ? (
         <>
-          <p className="text-pretty font-medium">{part.title}</p>
+          <p className="text-pretty font-medium"><Rich text={part.title} /></p>
           {part.multi ? <p className="text-[0.8125rem] text-fg2">Pick any that apply.</p> : null}
           {part.choices.map((c, k) => (
-            <button key={k} type="button" aria-pressed={picks[step].includes(k)} disabled={busy} onClick={() => pick(step, k)} className={optionLook}>
+            <Pick key={k} pressed={picks[step].includes(k)} disabled={busy} onPick={() => pick(step, k)} className={optionLook}>
               <span aria-hidden="true" className={clsx('size-4 shrink-0 shadow-[inset_0_0_0_1.5px_var(--fg3)] group-aria-pressed:shadow-[inset_0_0_0_5px_var(--fg)]', part.multi ? 'rounded-[4px]' : 'rounded-full')} />
               <span>
-                <span className="block">{c.label}{c.recommended ? <span className="ml-1.5 text-[0.75rem] text-fg2">Recommended</span> : null}</span>
-                {c.description ? <span className="block whitespace-pre-line text-[0.75rem]/[18px] text-fg2 phone:text-[0.8125rem]/5">{c.description}</span> : null}
+                <span className="block"><Rich text={c.label} />{c.recommended ? <span className="ml-1.5 text-[0.75rem] text-fg2">Recommended</span> : null}</span>
+                {c.description ? <span className="block whitespace-pre-line text-[0.75rem]/[18px] text-fg2 phone:text-[0.8125rem]/5"><Rich text={c.description} /></span> : null}
               </span>
-            </button>
+            </Pick>
           ))}
-          <button type="button" aria-pressed={others[step] !== null} disabled={busy} className={optionLook}
-            onClick={() => { setOthers((o) => o.map((x, j) => (j === step ? (x === null ? '' : null) : x))); if (!part.multi) setPicks((p) => p.map((x, j) => (j === step ? [] : x))) }}>
+          <Pick pressed={others[step] !== null} disabled={busy} className={optionLook}
+            onPick={() => { setOthers((o) => o.map((x, j) => (j === step ? (x === null ? '' : null) : x))); if (!part.multi) setPicks((p) => p.map((x, j) => (j === step ? [] : x))) }}>
             <span aria-hidden="true" className={clsx('size-4 shrink-0 shadow-[inset_0_0_0_1.5px_var(--fg3)] group-aria-pressed:shadow-[inset_0_0_0_5px_var(--fg)]', part.multi ? 'rounded-[4px]' : 'rounded-full')} />
             Other…
-          </button>
+          </Pick>
           {others[step] !== null ? (
             <input autoFocus aria-label="Your answer" placeholder="Your answer" className={noteBox} value={others[step]!}
               onChange={(e) => setOthers((o) => o.map((x, j) => (j === step ? e.target.value : x)))}
@@ -1517,18 +1549,17 @@ function OneQuestionCard({ q, chat, msg, from, source, steady }: { q: Question; 
         const on = sent ? q.sent === j : sel.includes(j)
         const word = c.label
         return (
-          <button
+          <Pick
             key={j}
-            type="button"
-            aria-pressed={immediate ? undefined : on}
+            pressed={immediate ? undefined : on}
             disabled={sent || busy}
-            onClick={() => {
+            onPick={() => {
               if (immediate) {
                 setSel([j])
                 void send(false, j)
               } else choose(j)
             }}
-            className="group press relative flex min-h-10 w-full items-center gap-2.5 rounded-row px-3 py-2 text-left shadow-[inset_0_0_0_1px_var(--line2)] enabled:hover:bg-hover disabled:cursor-default disabled:opacity-40 aria-pressed:shadow-[inset_0_0_0_1.5px_var(--fg)] disabled:aria-pressed:opacity-100 coarse:min-h-11 phone:min-h-12"
+            className="group press relative flex min-h-10 w-full items-center gap-2.5 rounded-row px-3 py-2 text-left shadow-[inset_0_0_0_1px_var(--line2)] cursor-pointer not-aria-disabled:hover:bg-hover aria-disabled:cursor-default aria-disabled:opacity-40 aria-pressed:shadow-[inset_0_0_0_1.5px_var(--fg)] aria-disabled:aria-pressed:opacity-100 coarse:min-h-11 phone:min-h-12"
           >
             {immediate ? null : <span
               aria-hidden="true"
@@ -1539,13 +1570,13 @@ function OneQuestionCard({ q, chat, msg, from, source, steady }: { q: Question; 
             />}
             {c.description ? (
               <span>
-                <span className="block">{word}</span>
-                <span className="block whitespace-pre-line text-[0.75rem]/[18px] text-fg2 phone:text-[0.8125rem]/5">{c.description}</span>
+                <span className="block"><Rich text={word} /></span>
+                <span className="block whitespace-pre-line text-[0.75rem]/[18px] text-fg2 phone:text-[0.8125rem]/5"><Rich text={c.description} /></span>
               </span>
             ) : (
-              word
+              <Rich text={word} />
             )}
-          </button>
+          </Pick>
         )
       })}
       {q.other && !sent ? (

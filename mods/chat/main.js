@@ -3420,7 +3420,7 @@ export default class Chat extends View {
       case "cardstrip":
         // One strip of a card waiting on the person (strips.js): its presses come through
         // clickRow(), by where they were.
-        return col(strips.strip(t, x.s, x.first, x.last, pre), 18, 0);
+        return col(strips.strip(t, x.s, x.first, x.last, pre, x.id), 18, 0);
       case "askend":
         // A closed ask: what it asked and how it went, quiet (the card itself is gone).
         return col(h_flex().w_full().py(QUIET_PY).gap(6).items_center().text_size(12).text_color(t.dim)
@@ -3497,6 +3497,13 @@ export default class Chat extends View {
       .child(v_flex().absolute().left(0).right(0).bottom(0).children(fade.map((o) => div().w_full().h(8).bg(bg).opacity(o))));
   }
 
+  // True when the press moved or was held, i.e. the person was selecting words, not clicking.
+  draggedPress() {
+    const p = this.press, u = p?.up;
+    if (!p || !u) return false;
+    return Math.hypot((u.x ?? 0) - (p.x ?? 0), (u.y ?? 0) - (p.y ?? 0)) > 4 || u.at - p.at > 500;
+  }
+
   // A press on a row: open a tools row, copy a code block, or a message action.
   clickRow(key, rows, cx, sizes) {
     const row = rows.find((r) => r.id === key);
@@ -3524,6 +3531,7 @@ export default class Chat extends View {
       // Which of the strip's controls the press was on (rows take no handlers: strips.js hit()).
       const c = strips.hit(row.s, this.press?.x, strips.innerOf(this.edges()), this.cardW);
       if (row.ask) row.owner?.pressed(row.ask);
+      if (this.draggedPress()) return;
       if (c?.kind === "input") (c.state ?? null)?.focus();
       else c?.fn?.(cx);
     }
@@ -4366,6 +4374,8 @@ export default class Chat extends View {
       // Where a press was, for the action buttons under messages (rows can't take handlers):
       // in layout px, like the places it is checked against. pressWin stays in window px.
       .on_mouse_down("left", (e) => { const at = layoutPoint(e.local_position, this.z()); this.press = { x: at?.x, y: at?.y, at: Date.now() }; this.pressWin = e.position; this.keepIcons = null; if (e.bounds) this.noteArea(e.bounds); })
+      // Where it let go, so a drag or a long press that selected words is not taken as a click on a card's option.
+      .on_mouse_up("left", (e) => { const at = layoutPoint(e.local_position, this.z()); if (this.press) this.press.up = { x: at?.x, y: at?.y, at: Date.now() }; })
       // Files dropped anywhere on the chat go with the next message.
       .on_drop((e, cx) => { this.addFiles(attach.paths(e.paths ?? [])); this.saveSoon(cx); this.box.focus(); cx.notify(); });
 
