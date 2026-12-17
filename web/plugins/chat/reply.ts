@@ -54,6 +54,12 @@ export function cancelReply(chat: string) {
   })
 }
 
+/** the message an alert's or Needs you's jump names (its id, or its question's), and whether to show its card */
+export function jumpMsg<M extends { id: string; question?: { id: string }; secret?: unknown }>(msgs: M[] | undefined, jump: string | null) {
+  const m = jump ? msgs?.find((x) => x.id === jump || x.question?.id === jump) : undefined
+  return m ? { m, card: (!!m.question && m.question.id === jump) || (!!m.secret && m.id === jump) } : null
+}
+
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const lit = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 
