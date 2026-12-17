@@ -90,3 +90,11 @@ test('the service\'s own Needs you list makes one row per card, and the counts a
   expect(attentionCounts(real, real.places.map((p) => p.id)).need).toBe(3)
   expect(real.tasks.filter((t) => t.status === 'need').length + rows.length).toBe(3)
 })
+
+test('the Tasks badge counts what the list shows: every card, and in-scope waits', async () => {
+  const { panelNeeds } = await import('./attention.ts')
+  // scoped to general: its two cards, the other space's card, not GENE-9's wait (another space's, no card)
+  const other = { ...snap, needs: snap.needs.map((n: any) => (n.task === 'GENE-9' ? { ...n, place: 'sp-ranger' } : n)) }
+  expect(panelNeeds(other, ['sp-general'])).toBe(3)
+  expect(panelNeeds(snap, ['sp-general'])).toBe(4)
+})
