@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, extrasOf, spaceCtxFor, spaceOfList, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
+import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, extrasOf, spaceCtxFor, spaceOfList, tasksCheck, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -241,6 +241,21 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(spaceOfList(list, spaces, extras)).toBe("spf30d");
     expect(spaceOfList({ folder: "/work/general", machine: null, spaceIds: [] }, spaces, extras)).toBe("sp890");
     expect(spaceOfList({ folder: "/nowhere", machine: null, spaceIds: ["spdead"] }, spaces, extras)).toBe(null);
+  });
+
+  test("tasksCheck: each space's panel count matches the web app's, and names the tasks that differ", () => {
+    const rangerSpace = { id: "spf30d", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
+    const genSpace = { id: "sp890", name: "general", folder: "/work/general", machine: null };
+    const spaces = [rangerSpace, genSpace];
+    const game = { folder: "/projects/ranger-game", prefix: "RG", tasks: [{ id: 1, space: "spranger" }, { id: 2, space: "spf30d" }, { id: 3 }] };
+    const gen = { folder: "/work/general", prefix: "GENE", tasks: [{ id: 1, space: "sp890" }, { id: 2 }] };
+    const ok = tasksCheck(spaces, [game, gen], extras, "/u");
+    expect(ok.mismatches).toEqual([]);
+    expect(ok.spaces.map((s) => [s.name, s.panel, s.web])).toEqual([["ranger", 3, 3], ["general", 2, 2]]);
+    // a task started in ranger but kept in general's list: the web app puts it in ranger, the panel in general
+    const odd = { ...gen, tasks: [...gen.tasks, { id: 3, space: "spf30d" }] };
+    const bad = tasksCheck(spaces, [game, odd], extras, "/u");
+    expect(bad.mismatches.map((m) => [m.name, m.onlyPanel, m.onlyWeb])).toEqual([["ranger", [], ["GENE-3"]], ["general", ["GENE-3"], []]]);
   });
 
   test("a list whose tasks all name the space shows there, wherever its folder is", () => {

@@ -117,6 +117,13 @@ if x["op"] == "install":
         p = subprocess.run([sys.executable, os.path.join(APP, "bin", "shepherdr"), "doctor"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL)
         out["doctor"] = {"code": p.returncode, "tail": tail(p)}
+        # each space's Tasks panel shows the tasks the web app puts there; a failure here never stops the install
+        try:
+            p = subprocess.run([sys.executable, os.path.join(APP, "bin", "shepherdr"), "doctor", "--tasks"], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL, timeout=180)
+            out["tasks_check"] = {"code": p.returncode, "tail": tail(p)}
+        except Exception as e:
+            out["tasks_check"] = {"code": 2, "tail": [f"couldn't run doctor --tasks: {e}"]}
         cur = os.path.join(SRC, "current")
         tmp = cur + ".new"
         if os.path.lexists(tmp):
@@ -863,6 +870,27 @@ def layout_diffs(repo, head, src, look, me=None):
     return diffs
 
 
+def tasks_check(st, name, r):
+    """doctor --tasks' result on a machine: a mismatch goes to the coordinator once (card), until it clears;
+    couldn't check (no window, no Bun) goes to the log only. Never fails the deploy."""
+    try:
+        if not r:
+            return
+        key = f"tasks-check:{name}"
+        if r.get("code") == 0:
+            clear(st, key)
+        elif r.get("code") == 1:
+            # the message names only the spaces, so changing task counts don't send it again; the counts go to the log
+            say(f"{name}: Tasks panel check:\n" + "\n".join(r.get("tail") or []))
+            spaces = sorted(set(re.findall(r"in space '([^']*)'", "\n".join(r.get("tail") or []))))
+            card(st, key, f"Tasks panel and web app disagree on {name}",
+                 f"Spaces: {', '.join(spaces) or 'see the log'}. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
+        else:
+            say(f"{name}: Tasks panel check skipped: " + "; ".join(r.get("tail") or []))
+    except Exception as e:
+        say(f"{name}: Tasks panel check errored, carrying on: {e}")
+
+
 def install_on(name, ssh, commit, d, want, st, blob):
     payload = {"op": "install", "commit": commit, "keep": KEEP, "paths": sorted(want), "here": ssh is None}
     # a device's own voice service address (devices.json "voice_url"), for its Call button
@@ -877,6 +905,7 @@ def install_on(name, ssh, commit, d, want, st, blob):
     doctor = res.get("doctor", {})
     if doctor.get("code"):
         raise Fail("installed, but `shepherdr doctor` failed:\n" + "\n".join(doctor["tail"]))
+    tasks_check(st, name, res.get("tasks_check"))
     d_lay = dir_layouts(d)
     sent_hashes = {}
     for n, path in sorted(d_lay.items()):

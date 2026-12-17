@@ -1038,8 +1038,37 @@ def update_hint(rec):
     return f"to update: {pull}`shepherdr update`" + (" (web only)" if rec.get("web") else "")
 
 
+def cmd_tasks_check(root):
+    """doctor --tasks: each open space's Tasks panel shows the tasks the web app puts in it (bin/tasks-check.js).
+    0: they match, 1: a mismatch, 2: couldn't check (no Bun, no window, no lists)."""
+    script = os.path.join(root, APP, "bin", "tasks-check.js")
+    bun = bun_path()
+    if not os.path.isfile(script) or not bun:
+        say(f"  ? couldn't check the Tasks panel: {'Bun is not installed' if not bun else f'{script} is missing'}")
+        return 2
+    try:
+        p = subprocess.run([bun, script], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        r = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {"error": (p.stderr or "no output").strip()[-300:]}
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        say(f"  ? couldn't check the Tasks panel: {e}")
+        return 2
+    if r.get("error"):
+        say(f"  ? couldn't check the Tasks panel: {r['error']}")
+        return 2
+    for m in r.get("mismatches", []):
+        say(f"  ✗ Tasks panel in space {m['name']!r} ({m['id']}) shows {m['panel']} tasks, the web app {m['web']}"
+            + (f"; only in the panel: {', '.join(m['onlyPanel'])}" if m.get("onlyPanel") else "")
+            + (f"; only in the web app: {', '.join(m['onlyWeb'])}" if m.get("onlyWeb") else ""))
+    if r.get("mismatches"):
+        return 1
+    say(f"  ✓ Tasks panel matches the web app in all {len(r.get('spaces', []))} spaces")
+    return 0
+
+
 def cmd_doctor(a):
     root = os.path.realpath(a.root or real_home())
+    if getattr(a, "tasks", False):
+        return cmd_tasks_check(root)
     home = root == os.path.realpath(real_home())
     rec = load_record(root)
     if not rec and os.path.isfile(os.path.join(root, WEB_RECORD)):
@@ -1398,6 +1427,8 @@ def main(argv):
         c.add_argument("--root", help="install under this folder instead of your home (a scratch try: it mirrors "
                                       ".config/herdr-app, .local/bin and .config/herdr-core/templates)")
         c.add_argument("--source", help="the Shepherdr checkout to install from (default: this script's, else the last one)")
+        if name == "doctor":
+            c.add_argument("--tasks", action="store_true", help="only check that each space's Tasks panel shows the tasks the web app puts there")
         if name in ("install", "update", "uninstall"):
             c.add_argument("--dry-run", action="store_true", help="say what would change, change nothing")
         if name in ("install", "update"):

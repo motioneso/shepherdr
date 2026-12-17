@@ -90,6 +90,44 @@ export function spaceOfList(list, spaces, extraFolders = null, home = null) {
   return (spaces ?? []).find((s) => inSpace(list, s, extraFolders, spaceCtxFor(spaces, s, home)))?.id ?? null;
 }
 
+// Extra folders a space shows besides its own, used when the shared setting "tasks.extraFolders" is absent.
+export const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
+
+// The open space a task belongs to in the web app: the open space that started it, else the one whose Tasks
+// panel shows its list (spaceOfList). Empty string when none. cache (a Map by listKey) keeps each list's answer.
+/** @param {any} task @param {any} list @param {any[]} spaces @param {Record<string, string[]> | null} [extraFolders] @param {string | null} [home] @param {Map<string, string> | null} [cache] @returns {string} */
+export function placeOfTask(task, list, spaces, extraFolders = null, home = null, cache = null) {
+  if (task?.space && (spaces ?? []).some((s) => s.id === task.space)) return task.space;
+  const k = listKey(list);
+  if (cache?.has(k)) return /** @type {string} */ (cache.get(k));
+  const id = spaceOfList(list, spaces, extraFolders, home) ?? "";
+  cache?.set(k, id);
+  return id;
+}
+
+// The Tasks panel check, for one machine's open spaces and task lists: each space's panel count (the lists
+// inSpace shows) must equal the web app's count (tasks placeOfTask puts there). Returns
+// { spaces: [{ id, name, panel, web }], mismatches: [{ id, name, panel, web, onlyPanel, onlyWeb }] },
+// where onlyPanel/onlyWeb list up to five task refs seen on one side only.
+/** @param {any[]} spaces @param {any[]} lists @param {Record<string, string[]> | null} [extraFolders] @param {string | null} [home] */
+export function tasksCheck(spaces, lists, extraFolders = null, home = null) {
+  const out = { spaces: /** @type {any[]} */ ([]), mismatches: /** @type {any[]} */ ([]) };
+  const full = (lists ?? []).map((l) => ({ ...l, machine: l.machine ?? null, spaceIds: spaceIdsOf(l.tasks) }));
+  const cache = new Map();
+  const refs = (l) => (l.tasks ?? []).map((t) => t.ref ?? `${l.prefix ?? l.folder}-${t.id}`);
+  for (const s of spaces ?? []) {
+    const ctx = spaceCtxFor(spaces, s, home);
+    const panel = new Set(full.filter((l) => inSpace(l, s, extraFolders, ctx)).flatMap(refs));
+    const web = new Set(full.flatMap((l) => (l.tasks ?? []).filter((t) => placeOfTask(t, l, spaces, extraFolders, home, cache) === s.id)
+      .map((t) => t.ref ?? `${l.prefix ?? l.folder}-${t.id}`)));
+    const row = { id: s.id, name: s.name, panel: panel.size, web: web.size };
+    out.spaces.push(row);
+    const onlyPanel = [...panel].filter((r) => !web.has(r)), onlyWeb = [...web].filter((r) => !panel.has(r));
+    if (onlyPanel.length || onlyWeb.length) out.mismatches.push({ ...row, onlyPanel: onlyPanel.slice(0, 5), onlyWeb: onlyWeb.slice(0, 5) });
+  }
+  return out;
+}
+
 // Lists in view for the Tasks panel: when allSpaces is off, the active space's lists only; when on,
 // every list, narrowed to selectedSpaces (listKey strings) if any picked keys match a known list.
 export function scopeLists(lists, { allSpaces = false, activeSpace = null, extraFolders = null, selectedSpaces = null, ctx = {} } = {}) {

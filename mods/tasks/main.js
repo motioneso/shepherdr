@@ -22,7 +22,7 @@ import { words } from "./core/asks.js";
 import { shownNeeds } from "./core/needs.js";
 import { taskDot, ownProgress } from "./dot.js";
 // The rules for a task's status, order and words: shared with the web app (core/tasks.js).
-import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, spaceCtxFor, scopeLists, scopeLabel, autoPrefix, place,
+import { RANK, STATUS, RANK_OF, ORDER, GROUP_BY, groupBy, machineOf, machineName, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, spaceCtxFor, EXTRA_FOLDERS, scopeLists, scopeLabel, autoPrefix, place,
   queueReason, reportOf as report, secondLine, leftOf, order, matches, day, ago, capital, short } from "./core/tasks.js";
 import { providerOf } from "./core/providers.js";
 import { ListsStore } from "./core/tasklists.js";
@@ -69,8 +69,7 @@ async function cli(machine, [command, ...args], folder) {
 
 // A space can list extra folders whose tasks it shows besides its own, by space name, in the shared
 // setting "tasks.extraFolders" (shared.json), e.g. { "Ranger": ["/path/to/ranger-game"] }.
-// Used when the setting is absent (the app rewrites shared.json, so a hand edit does not last).
-const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
+// Used when the setting is absent (the app rewrites shared.json, so a hand edit does not last): core's EXTRA_FOLDERS.
 
 // What inSpace needs to tell a space's own subfolders from another space's or from home.
 function spaceCtx(active) {

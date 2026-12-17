@@ -613,3 +613,48 @@ class Drift(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TasksCheckTest(unittest.TestCase):
+    """doctor --tasks after each install: a mismatch reaches the coordinator once per set of spaces, a skip or a
+    broken result only reaches the log, and neither fails the deploy."""
+
+    def setUp(self):
+        self.sent, self.logged = [], []
+        self.st = {}
+
+        def hc_send(cmd, **kw):
+            self.sent.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0)
+
+        for p in (mock.patch.object(deploy, "notify_to", lambda: "t-coord"),
+                  mock.patch.object(deploy.subprocess, "run", hc_send),
+                  mock.patch.object(deploy, "say", lambda *a: self.logged.append(" ".join(map(str, a))))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def bad(self, n):
+        return {"code": 1, "tail": [f"  ✗ Tasks panel in space 'ranger' (spf30d) shows 0 tasks, the web app {n}"]}
+
+    def test_a_mismatch_is_sent_once_even_as_counts_change(self):
+        deploy.tasks_check(self.st, "server", self.bad(150))
+        deploy.tasks_check(self.st, "server", self.bad(151))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("Tasks panel and web app disagree on server", self.sent[0])
+        self.assertIn("Spaces: ranger.", self.sent[0])
+        self.assertTrue(any("the web app 151" in x for x in self.logged), "counts go to the log")
+
+    def test_a_cleared_mismatch_is_sent_again_when_it_returns(self):
+        deploy.tasks_check(self.st, "server", self.bad(150))
+        deploy.tasks_check(self.st, "server", {"code": 0, "tail": ["  ✓ Tasks panel matches"]})
+        deploy.tasks_check(self.st, "server", self.bad(150))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_couldnt_check_or_a_broken_result_only_logs(self):
+        deploy.tasks_check(self.st, "mac", {"code": 2, "tail": ["  ? couldn't check: is the window open?"]})
+        deploy.tasks_check(self.st, "mac", {"code": 1, "tail": None})
+        deploy.tasks_check(self.st, "mac", "not a dict")
+        deploy.tasks_check(self.st, "mac", None)
+        self.assertEqual(len(self.sent), 1, "only the real mismatch (code 1) is sent")
+        self.assertTrue(any("skipped" in x for x in self.logged))
+        self.assertTrue(any("errored, carrying on" in x for x in self.logged))
