@@ -3500,6 +3500,8 @@ export default class Chat extends View {
   // True when the press moved or was held, i.e. the person was selecting words, not clicking.
   draggedPress() {
     const p = this.press, u = p?.up;
+    // Words selected since this press began mean a selection, whichever of up or the click came first.
+    if (p && strips.picked.at >= p.at) return true;
     if (!p || !u) return false;
     return Math.hypot((u.x ?? 0) - (p.x ?? 0), (u.y ?? 0) - (p.y ?? 0)) > 4 || u.at - p.at > 500;
   }

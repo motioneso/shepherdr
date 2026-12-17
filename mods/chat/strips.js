@@ -43,7 +43,11 @@ export function ctlEl(t, c, pre = "") {
 }
 
 // Words a person can select and copy (backticks make a code span). uid keeps each one's id apart.
-const pick = (uid, text) => TextView.markdown(`sel-${uid}`, String(text || " ")).selectable(true);
+const pick = (uid, text) => TextView.markdown(`sel-${uid}`, String(text || " ")).selectable(true)
+  .on_selection_change((sel) => { if (sel) picked.at = Date.now(); });
+
+// When words on a card were last selected (main.js draggedPress() reads it).
+export const picked = { at: 0 };
 
 const tone = (t, k) => ({ dim: t.dim, muted: t.muted, red: red(), fg: t.foreground })[k] ?? t.muted;
 

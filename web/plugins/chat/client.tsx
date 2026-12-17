@@ -1366,9 +1366,15 @@ export function Rich({ text }: { text: string }) {
 /** a card's choice. A div, not a button, so its words can be selected and copied; a tap picks it, but a drag across
     its words (or a long press that selects them) does not */
 function Pick({ pressed, disabled, onPick, className, children }: { pressed?: boolean; disabled?: boolean; onPick: () => void; className: string; children: ReactNode }) {
-  const go = () => { if (!disabled && !window.getSelection()?.toString()) onPick() }
+  const down = useRef<{ x: number; y: number } | null>(null)
+  const go = (e?: { clientX: number; clientY: number }) => {
+    if (disabled || window.getSelection()?.toString()) return
+    // a drag that started on the choice is not a tap, even when it caught no words
+    if (e && down.current && Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 6) return
+    onPick()
+  }
   return (
-    <div role="button" tabIndex={disabled ? -1 : 0} aria-pressed={pressed} aria-disabled={disabled || undefined} onClick={go}
+    <div role="button" onPointerDown={(e) => { down.current = { x: e.clientX, y: e.clientY } }} tabIndex={disabled ? -1 : 0} aria-pressed={pressed} aria-disabled={disabled || undefined} onClick={(e) => go(e)}
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go() } }} className={className}>
       {children}
     </div>

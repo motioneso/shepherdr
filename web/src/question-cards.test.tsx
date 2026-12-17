@@ -170,7 +170,7 @@ test('three waiting questions each render their own answerable card on desktop a
       'Second waiting question?',
       'Third waiting question?',
     ])
-    const opt = [...cards[c.cardIndex].querySelectorAll('button, [role="button"]')].find((b) => b.textContent?.includes(c.label))!
+    const opt = [...cards[c.cardIndex].querySelectorAll<HTMLElement>('button, [role="button"]')].find((b) => b.textContent?.includes(c.label))!
     expect(opt).toBeTruthy()
     await act(async () => { opt.click() })
     await flush()
