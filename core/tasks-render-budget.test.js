@@ -411,6 +411,22 @@ describe("Needs you lists every waiting question card", () => {
     expect(rows).toContain(5);
   });
 
+  test("a held task's card is listed, marked on hold", async () => {
+    const { default: Tasks } = await import("../mods/tasks/main.js");
+    mockSpaces = [{ id: "sp-general", name: "general", folder: "/work/general", machine: null, active: true }];
+    mockMachines = [{ name: null, layout: "ready" }];
+    mockTerminals = [{ address: "tw1", state: "live", status: "working", labels: { "herdr.task": "general#5", "herdr.hold": "1" } }];
+    sharedState = { "inbox.asks": [{ id: "tw1.1797480000.101", terminal: "tw1" }] };
+    const panel = panelOf(Tasks);
+    const needs = [], subs = [];
+    const needRow = panel.needRow.bind(panel), line = panel.line.bind(panel);
+    panel.needRow = (x, t) => { needs.push(x); return needRow(x, t); };
+    panel.line = (id, p, t) => { if (id.startsWith("need-")) subs.push(p.sub); return line(id, p, t); };
+    panel.render(cx);
+    expect(needs.filter((x) => x.kind === "ask").map((x) => [x.id, x.held])).toEqual([["tw1.1797480000.101", true]]);
+    expect(subs.some((s) => String(s).startsWith("On hold"))).toBe(true);
+  });
+
   test("an item that is no card still keeps to the space in view", async () => {
     const { shownNeeds } = await import("./needs.js");
     const list = [{ kind: "ask", here: false }, { kind: "check", here: false }, { kind: "check", here: true }];

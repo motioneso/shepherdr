@@ -1172,7 +1172,8 @@ export default class Tasks extends View {
     switch (x.kind) {
       case "ask": {
         const w = this.asks.get(x.id);
-        return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal), w?.reason ?? reasonOf(x));
+        const why = w?.reason ?? reasonOf(x);
+        return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal), x.held ? `On hold · ${why}` : why);
       }
       case "blocked": return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal));
       case "provider": return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal));

@@ -47,7 +47,8 @@ function news(was: Snapshot, now: Snapshot, looking: string[]) {
   const seen = (chat: string) => looking.includes(chat)
   const before = new Set(was.needs.map((n) => `${n.chat}\n${n.id}`))
   for (const n of now.needs) {
-    if (before.has(`${n.chat}\n${n.id}`) || seen(n.chat)) continue
+    // a held task's card is listed but raises no toast
+    if (n.held || before.has(`${n.chat}\n${n.id}`) || seen(n.chat)) continue
     if (!notifies(now, { go: { place: n.place }, task: n.task ? true : undefined })) continue
     const w = who(now, n)
     out.push({ key: `need:${n.chat}`, who: w, need: true, task: !!n.task, title: T.toastTitle(w, T.NEEDS_YOU), body: T.needReason(n), level: 'alert', go: () => goChat(n.chat) })

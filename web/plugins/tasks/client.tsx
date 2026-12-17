@@ -371,7 +371,7 @@ function scopedAutos(snap: Snapshot, chips: string[]): Automation[] {
 /** what needs you beside the tasks that do: every waiting card (a question, permission, plan or secret, a task
  *  worker's too, from every space: its task can be Working), an agent waiting with no card, or an automation that
  *  didn't run or didn't start its task (the window's inbox items) */
-type AgentNeed = { id: string; chat?: string; task?: string; ref?: string; who: string; why: string; where?: string; auto?: Automation }
+type AgentNeed = { id: string; chat?: string; task?: string; ref?: string; held?: boolean; who: string; why: string; where?: string; auto?: Automation }
 /** A task whose agent has a card shows as its card rows alone (the window's inNeeds), never twice: these say which
  *  tasks still need you as themselves, and take the carded ones out of a Needs you group. */
 export function needTaskOf(asks: AgentNeed[]) {
@@ -405,7 +405,7 @@ export function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
       // a task worker's card: its task's id and title; an agent's: its name (a space's agent is its Coordinator, or
       // its tab's name); where it is: its machine and space
       const task = n.task ? snap.tasks.find((t) => t.id === n.task) : undefined
-      if (n.task) return { id: `${n.chat}:${n.id}`, chat: n.chat, task: n.task, ref: refOf(n.task), who: task?.name ?? refOf(n.task), why, where: where(p?.machine, p?.name) }
+      if (n.task) return { id: `${n.chat}:${n.id}`, chat: n.chat, task: n.task, ref: refOf(n.task), ...(n.held ? { held: true } : {}), who: task?.name ?? refOf(n.task), why, where: where(p?.machine, p?.name) }
       const tab = p?.tabs?.find((tb) => tb.term === n.chat)
       return { id: `${n.chat}:${n.id}`, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
     })
@@ -424,7 +424,7 @@ function AgentNeedRow({ n, listKey, keepWhere }: { n: AgentNeed; listKey: string
       glyph={n.auto ? <RepeatIcon className="size-3.5 text-need" /> : <TaskDot s="need" />}
       ref_={n.ref}
       title={n.who}
-      sub={n.why}
+      sub={n.held ? `On hold · ${n.why}` : n.why}
       where={n.where}
       keepWhere={keepWhere}
       tip={n.auto?.error}

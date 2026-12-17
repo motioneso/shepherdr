@@ -772,6 +772,8 @@ export interface Need {
   place: string
   /** the task it belongs to; none for a coordinator */
   task?: string
+  /** its task is on hold: listed, but no push or alert */
+  held?: boolean
   /** when it began to wait (ms) */
   at: number
   question?: Question

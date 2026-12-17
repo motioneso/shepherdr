@@ -112,3 +112,23 @@ test('a task that needs you and has a card is listed and counted once, as its ca
   expect(need.tasks.map((t) => t.id)).toEqual(['GENE-7'])
   expect(need.count + asks.length).toBe(4)
 })
+
+test('a held task\'s card is listed, marked on hold, and raises no push', async () => {
+  const { Compat } = await import('../../service/compat.ts')
+  const { alertsOf } = await import('../../service/push.ts')
+  const open = new Map([['tw1.1797480000.101', { id: 'tw1.1797480000.101', terminal: 'tw1', at: 1000, req: {},
+    words: { kind: 'questions', questions: [{ text: 'TEST Which colour?', header: 'TEST', multi: false, options: [{ name: 'Yes' }] }] } }]])
+  const compat = new Compat()
+  compat.asks = { open, of: (t: string) => [...open.values()].filter((a) => a.terminal === t), endsOf: () => [] } as any
+  const real = compat.snapshot({
+    host: 'box', user: 'Ben', machines: [{ name: 'box', here: true, state: 'connected' }], sections: [],
+    spaces: [{ id: 'sp-general', name: 'general', folder: '/tmp/general', machine: null, assistant: 'tc1', assistantStatus: 'idle', tabs: [] }],
+    rows: [{ id: 5, ref: 'GENE-5', slug: 'general', folder: '/tmp/general', machine: null, key: ':/tmp/general#5',
+      title: 'Fix the mixer', section: 'hold', list: 'general', space: 'sp-general', worker: 'tw1' }],
+  } as any)
+  expect(real.tasks.find((t) => t.id === 'GENE-5')?.status).toBe('hold')
+  expect(real.needs.filter((n) => n.question).map((n) => [n.id, n.held])).toEqual([['tw1.1797480000.101', true]])
+  const rows = agentNeeds(real, ['sp-general'])
+  expect(rows.map((r) => [r.who, r.held])).toEqual([['Fix the mixer', true]])
+  expect([...alertsOf(real).keys()].filter((k) => k.startsWith('need:'))).toEqual([])
+})

@@ -413,18 +413,19 @@ export class Compat {
       const key = keyOf.get(a.terminal);
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
-      if (task && tasks.find((x) => x.id === task)?.status === "hold") continue; // a held task asks quietly
+      // a held task's card is listed, marked held; push.ts keeps it quiet
+      const held = !!task && tasks.find((x) => x.id === task)?.status === "hold";
       const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : placeForChat(key);
-      needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, question: this.question(a, key) });
+      needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), ...(held ? { held } : {}), at: a.at, question: this.question(a, key) });
     }
 
     for (const a of this.secrets?.asks() ?? []) {
       const key = keyOf.get(a.address);
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
-      if (task && tasks.find((x) => x.id === task)?.status === "hold") continue;
+      const held = !!task && tasks.find((x) => x.id === task)?.status === "hold";
       const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : placeForChat(key);
-      needs.push({ id: `secret:${a.address}:${a.name}`, chat: key, place, ...(task ? { task } : {}), at: Date.now(), secret: this.secretAsk(a) });
+      needs.push({ id: `secret:${a.address}:${a.name}`, chat: key, place, ...(task ? { task } : {}), ...(held ? { held } : {}), at: Date.now(), secret: this.secretAsk(a) });
     }
 
     // 'attention' is an agent waiting with no card: one whose chat has a card (its question, a secret) needs you once,
