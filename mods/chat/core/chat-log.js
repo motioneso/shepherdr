@@ -372,11 +372,19 @@ function newsOf(t) {
     ref: unattr(/\btask="([^"]*)"/.exec(a)?.[1]), event: unattr(/\bevent="([^"]*)"/.exec(a)?.[1]), text: text.trim() })).filter((n) => n.ref && n.event);
 }
 
-// A message's words, with the task news it carries (news: shown as their own lines).
+// A card's outcome the agent is told (mods/chat/ask-deliver.py) comes as <herdr-card line="...">words</herdr-card>.
+// The agent reads the words; the chat shows only the line, quiet, never as a message of the person's.
+function cardsOf(t) {
+  return [...String(t).matchAll(/<herdr-card\b([^>]*)>[\s\S]*?<\/herdr-card\s*>/g)]
+    .map(([, a]) => unattr(/\bline="([^"]*)"/.exec(a)?.[1])).filter(Boolean);
+}
+
+// A message's words, with the task news and card outcomes it carries (each shown as its own quiet line).
 function cleanUser(t) {
-  const news = newsOf(t);
+  const news = newsOf(t), cards = cardsOf(t);
   const u = cleanWords(t);
-  return news.length ? { ...(u ?? { text: "" }), news } : u;
+  if (!news.length && !cards.length) return u;
+  return { ...(u ?? { text: "" }), ...(news.length ? { news } : {}), ...(cards.length ? { cards } : {}) };
 }
 
 function cleanWords(t) {
@@ -434,8 +442,8 @@ function claudeUser(c) {
   const parts = c.filter((b) => b?.type === "text" && typeof b.text === "string")
     .map((b) => cleanUser(images ? b.text.replace(/\[Image #\d+\]\s*/g, "") : b.text)).filter(Boolean);
   if (!parts.length) return images ? { text: "", images } : null;
-  const reactions = parts.flatMap((p) => p.reactions ?? []), news = parts.flatMap((p) => p.news ?? []);
-  return { text: parts.map((p) => p.text).filter(Boolean).join("\n\n"), from: parts[0].from, images, reactions, news,
+  const reactions = parts.flatMap((p) => p.reactions ?? []), news = parts.flatMap((p) => p.news ?? []), cards = parts.flatMap((p) => p.cards ?? []);
+  return { text: parts.map((p) => p.text).filter(Boolean).join("\n\n"), from: parts[0].from, images, reactions, news, cards,
     replyTo: parts[0].replyTo, quoted: parts[0].quoted, rest: parts[0].rest };
 }
 
@@ -731,6 +739,8 @@ export class Conversation {
     for (const r of u?.reactions ?? []) this.react("you", r);
     // Task news: an item per line, at the moment Herdr told it.
     (u?.news ?? []).forEach((n, i) => this.push({ kind: "news", id: `${id}:n${i}`, at: u.at, ...n }));
+    // A card's outcome: a quiet line of its own, not a message from the person.
+    (u?.cards ?? []).forEach((text, i) => this.push({ kind: "askend", id: `${id}:c${i}`, at: u.at, text }));
     // Only reactions: nothing to show, but the agent's turn before it is over (its actions and
     // pills stay while it answers, and its answer is a turn of its own).
     if (!u?.text && !u?.images) { if (u?.reactions?.length) this.push({ kind: "mark", id }); return; }

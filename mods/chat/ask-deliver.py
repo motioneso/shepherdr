@@ -64,6 +64,10 @@ def closed(name, how):
             "Ask again only if you still need it.")
 
 
+def attr(v):
+    return str(v).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def message(req, text, how=None):
     """how: the card's end note as it was when the answer came (closer())."""
     name = label(req)
@@ -84,7 +88,11 @@ def message(req, text, how=None):
             return closed(name, how)
         return f"Ben dismissed: {name}. It is no longer needed; go on without it and don't ask again unless it comes up anew."
     if note.startswith(TALK):
-        return f"Ben wants to talk over your question \"{name}\" before answering. His message follows; don't ask it again."
+        # The tag keeps this out of the chat as words in Ben's voice; the chat shows only the line.
+        return (f"<herdr-card line=\"Left to talk over: {attr(name)}\">"
+                f"Ben wants to talk over your question \"{attr(name)}\" before answering, and his card is now closed. "
+                "In your chat reply, put the question again in plain words, with each option and any command he needs to see. "
+                "Then wait for his message and talk it through. Once he is ready to decide, ask on a card again if you still need the answer.</herdr-card>")
     return f"Ben declined your question \"{name}\"." + (f" {note}" if note else "")
 
 

@@ -80,7 +80,7 @@ export const answer = (req, label) => out({ behavior: "allow", updatedInput: { .
 // "Other" as written), as Claude's own prompt would give them.
 export const answers = (req, map) => out({ behavior: "allow", updatedInput: { ...(req.tool_input ?? {}), answers: map } });
 // "Chat about this": no answers; Claude hears the person wants to talk it over first.
-export const chatAbout = () => deny("The person wants to talk about these questions before answering. Don't ask them again now: wait for their message in the chat and answer it.");
+export const chatAbout = () => deny("The person wants to talk about these questions before answering, and the card is now closed. In your chat reply, put the questions again in plain words, with each option and any command they need to see. Then wait for their message and talk it through. Once they are ready to decide, ask on a card again if you still need the answers.");
 // "x" on a card: no decision and no answer. Claude hears the card is no longer needed and goes on without it.
 export const DISMISSED = "The person dismissed this card: it is no longer needed. Go on without it, and don't ask again unless it comes up anew.";
 export const dismissed = () => deny(DISMISSED);
