@@ -170,7 +170,7 @@ test('three waiting questions each render their own answerable card on desktop a
       'Second waiting question?',
       'Third waiting question?',
     ])
-    const opt = [...cards[c.cardIndex].querySelectorAll('button')].find((b) => b.textContent?.includes(c.label))!
+    const opt = [...cards[c.cardIndex].querySelectorAll<HTMLElement>('button, [role="button"]')].find((b) => b.textContent?.includes(c.label))!
     expect(opt).toBeTruthy()
     await act(async () => { opt.click() })
     await flush()
@@ -185,4 +185,26 @@ test('NeedsList shows all three waiting questions as separate answerable cards',
   expect(needs.length).toBe(3)
   expect(needs.map((el) => el.getAttribute('data-need'))).toEqual(['t1.100.1', 't1.200.2', 't1.300.3'])
   expect(document.querySelectorAll('[data-card]').length).toBe(3)
+})
+
+test('a drag-select on an option does not pick it, a tap does, and a `command` shows as a chip with a copy button', async () => {
+  setUI({ device: 'desktop', place: 'sp1', task: null })
+  const m: any = CHAT.messages.find((x: any) => 'question' in x && x.question)
+  const q = { ...m.question, title: 'Run `herdr-secret set KEY` first?', choices: [{ label: 'Done', description: 'I ran `herdr-secret set KEY`' }, ...m.question.choices.slice(1)] }
+  await act(async () => { root.render(<C.QuestionCard q={q} chat={CHAT as never} msg={m.id} from="Claude" />) })
+  const chips = [...document.querySelectorAll('[data-chip]')]
+  expect(chips.map((c) => c.textContent)).toEqual(['herdr-secret set KEY', 'herdr-secret set KEY'])
+  expect(document.querySelector('[aria-label="Copy herdr-secret set KEY"]')).toBeTruthy()
+  const opt = [...document.querySelectorAll('[role="button"]')].find((b) => b.textContent?.includes('Done')) as HTMLElement
+  const real = window.getSelection
+  sent.length = 0
+  ;(window as any).getSelection = () => ({ toString: () => 'herdr-secret' })
+  await act(async () => { opt.click() })
+  await flush()
+  expect(sent).toEqual([])
+  ;(window as any).getSelection = () => ({ toString: () => '' })
+  await act(async () => { opt.click() })
+  await flush()
+  expect(sent.length).toBe(1)
+  ;(window as any).getSelection = real
 })
