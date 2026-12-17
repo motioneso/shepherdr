@@ -17,7 +17,7 @@
 // disabled, fn }. fn(cx) runs on a press.
 
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex, Input, TextView } from "gpui-base";
+import { h_flex, v_flex, Input } from "gpui-base";
 import { button, red, RADIUS, TEXT } from "./ui.js";
 
 const PAD = 12, LINK_GAP = 12;
@@ -42,17 +42,6 @@ export function ctlEl(t, c, pre = "") {
       : c.look === "plain" ? s.bg(t.hover).text_color(t.foreground) : s.bg(t.hover))));
 }
 
-// Words a person can select and copy (backticks make a code span). uid keeps each one's id apart.
-// Plain words are escaped so markdown marks stay literal; only backtick spans render as code.
-// The id carries the row's pre, because the hidden measurer draws the same row in the same frame
-// and two TextViews with one id blank the whole chat list.
-const plain = (text) => String(text || " ").replace(/\\/g, "\\\\").replace(/([*_#\[\]<>~|])/g, "\\$1").replace(/^(\s*)([-+]|\d+[.)])(\s)/gm, "$1\\$2$3").replace(/\n/g, "  \n");
-const pick = (uid, text) => TextView.markdown(`sel-${uid}`, plain(text)).selectable(true)
-  .on_selection_change((sel) => { if (sel) picked.at = Date.now(); });
-
-// When words on a card were last selected (main.js draggedPress() reads it).
-export const picked = { at: 0 };
-
 const tone = (t, k) => ({ dim: t.dim, muted: t.muted, red: red(), fg: t.foreground })[k] ?? t.muted;
 
 // What a strip's height depends on (main.js key()).
@@ -62,14 +51,13 @@ export function sig(s) {
 }
 
 // One strip, in the card's frame. first / last: whether it draws the card's top / bottom edge.
-export function strip(t, s, first, last, pre = "", uid = "") {
-  if (uid) uid = `${pre}${uid}`;
+export function strip(t, s, first, last, pre = "") {
   const frame = v_flex().w_full().bg(t.surface).border_1().border_color(t.border).px(PAD)
     .pt(first ? 10 : s.gap ?? 8).pb(last ? 10 : 0)
     .when(!first, (el) => el.border_t(0)).when(!last, (el) => el.border_b(0))
     .when(first, (el) => el.rounded_t(RADIUS.card)).when(last, (el) => el.rounded_b(RADIUS.card));
-  if (s.kind === "head" && s.x) return frame.relative().child(dismissMark(t, s.x, pre)).child(body(t, s, pre, uid));
-  return frame.child(body(t, s, pre, uid));
+  if (s.kind === "head" && s.x) return frame.relative().child(dismissMark(t, s.x, pre)).child(body(t, s, pre));
+  return frame.child(body(t, s, pre));
 }
 
 // The x lies under the header, out of sight until the pointer is on that strip (the layer's own hover; rows take
@@ -81,7 +69,7 @@ function dismissMark(t, c, pre) {
         .child(svg("mods/chat/x.svg").size(14).flex_none())));
 }
 
-function body(t, s, pre, uid = "") {
+function body(t, s, pre) {
   switch (s.kind) {
     case "head":
       return h_flex().w_full().min_h(18).gap(LINK_GAP).items_center().when(Boolean(s.x), (el) => el.pr(X_ROOM))
@@ -90,7 +78,7 @@ function body(t, s, pre, uid = "") {
           .child(div().min_w(0).truncate().text_size(TEXT.label).font_medium().text_color(s.dot ? t.muted : red()).child(s.who)))
         .when((s.links ?? []).length > 0, (el) => el.child(h_flex().flex_none().gap(LINK_GAP).items_center().children(s.links.map((c) => ctlEl(t, c, pre)))));
     case "title":
-      return div().min_w(0).text_size(TEXT.body).font_medium().text_color(t.foreground).child(uid ? pick(`${uid}-t`, s.text) : s.text);
+      return div().min_w(0).text_size(TEXT.body).font_medium().text_color(t.foreground).child(s.text);
     case "text":
       return div().min_w(0).text_size(TEXT.label).line_height("18px").text_color(tone(t, s.tone)).child(s.text);
     case "detail":
@@ -115,9 +103,9 @@ function body(t, s, pre, uid = "") {
         .when(Boolean(s.on), (el) => el.bg(t.selected))
         .child(div().pt(s.num != null ? 0 : 2).child(mark))
         .child(v_flex().flex_1().min_w(0).gap(1)
-          .child(h_flex().gap(6).items_center().child(div().min_w(0).text_color(t.foreground).child(uid && s.desc != null ? pick(`${uid}-l`, s.label) : s.label))
+          .child(h_flex().gap(6).items_center().child(div().min_w(0).text_color(t.foreground).child(s.label))
             .when(Boolean(s.tag), (el) => el.child(div().px(6).h(16).flex_none().flex().items_center().rounded(4).bg(t.raised).text_size(TEXT.id).text_color(t.muted).child(s.tag))))
-          .when(Boolean(s.desc), (el) => el.child(div().text_size(TEXT.label).text_color(t.dim).child(uid ? pick(`${uid}-d`, s.desc) : s.desc))));
+          .when(Boolean(s.desc), (el) => el.child(div().text_size(TEXT.label).text_color(t.dim).child(s.desc))));
     }
     case "review":
       return h_flex().w_full().px(8).py(6).gap(10).rounded(RADIUS.card).cursor_pointer().hover((st) => st.bg(t.hover))
