@@ -62,3 +62,31 @@ test('every waiting card is a row, a Working task worker\'s and another space\'s
 test('an answered or dismissed card leaves the list', () => {
   expect(agentNeeds({ ...snap, needs: snap.needs.slice(1, 2) }, []).map((r) => r.why)).toEqual(['TEST Which size?'])
 })
+
+test('the service\'s own Needs you list makes one row per card, and the counts agree', async () => {
+  const { Compat } = await import('../../service/compat.ts')
+  const { attentionCounts } = await import('./attention.ts')
+  const ask = (id: string, text: string) => ({ id, terminal: id.split('.')[0], at: 1000, req: {},
+    words: { kind: 'questions', questions: [{ text, header: 'TEST', multi: false, options: [{ name: 'Yes' }, { name: 'No' }] }] } })
+  const open = new Map([ask('tw1.1797480000.101', 'TEST Which colour?'), ask('tw1.1797480060.102', 'TEST Which size?'),
+    ask('tc2.1797480120.103', 'TEST Ship it?')].map((a) => [a.id, a]))
+  const compat = new Compat()
+  compat.asks = { open, of: (t: string) => [...open.values()].filter((a) => a.terminal === t), endsOf: () => [] } as any
+  const real = compat.snapshot({
+    host: 'box', user: 'Ben', machines: [{ name: 'box', here: true, state: 'connected' }], sections: [],
+    spaces: [
+      { id: 'sp-general', name: 'general', folder: '/tmp/general', machine: null, assistant: 'tc1', assistantStatus: 'idle', tabs: [] },
+      { id: 'sp-ranger', name: 'Ranger', folder: '/tmp/ranger', machine: null, assistant: 'tc2', assistantStatus: 'idle', tabs: [] },
+    ],
+    rows: [{ id: 5, ref: 'GENE-5', slug: 'general', folder: '/tmp/general', machine: null, key: ':/tmp/general#5',
+      title: 'Fix the mixer', section: 'working', list: 'general', space: 'sp-general', worker: 'tw1' }],
+  } as any)
+  // the task is Working, not waiting: before, its two cards showed nowhere
+  expect(real.tasks.find((t) => t.id === 'GENE-5')?.status).toBe('work')
+  const rows = agentNeeds(real, ['sp-general'])
+  expect(rows.map((r) => [r.who, r.why])).toEqual([
+    ['Fix the mixer', 'TEST Which colour?'], ['Fix the mixer', 'TEST Which size?'], ['Coordinator', 'TEST Ship it?']])
+  // the red badge counts every card; the Needs you chip adds these rows to the tasks that need you (none here)
+  expect(attentionCounts(real, real.places.map((p) => p.id)).need).toBe(3)
+  expect(real.tasks.filter((t) => t.status === 'need').length + rows.length).toBe(3)
+})
