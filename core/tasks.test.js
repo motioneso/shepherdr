@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
+import { place, questionAnswered, BG_BUSY_MS, BG_HIDE_MS, queueReason, reportOf, estimated, order, ago, autoPrefix, refOf, taskKey, listKey, inSpace, ownerOf, spaceIdsOf, extrasOf, spaceCtxFor, spaceOfList, tasksCheck, scopeLists, scopeLabel, matches, busyAgain, secondLine, WORKING_AGAIN } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -219,6 +219,59 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(inSpace({ folder: "~/user/Jarv1s", machine: null }, home, null, { home: "~/user" })).toBe(false);
     expect(inSpace({ folder: "~/user", machine: null }, home, null, { home: "~/user" })).toBe(true);
     expect(inSpace(sub, space, null, { home: "~/user", others: [] })).toBe(true);
+  });
+
+  // GENE-206: the Ranger space was renamed "ranger" and moved folder; its list's tasks name two dead space ids
+  // besides the live one. Neither the name-keyed extra folders nor the one-owner rule matched it.
+  test("a renamed, moved space keeps its list: extra folders match any case, dead space ids are ignored", () => {
+    const rangerSpace = { id: "spf30d", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
+    const genSpace = { id: "sp890", name: "general", folder: "/work/general", machine: null };
+    const spaces = [rangerSpace, genSpace];
+    const game = { folder: "/projects/ranger-game", machine: null, tasks: [{ space: "spranger" }, { space: "spf0ec" }, { space: "spf30d" }, {}] };
+    const list = { ...game, spaceIds: spaceIdsOf(game.tasks) };
+    expect(inSpace(list, rangerSpace, extras, spaceCtxFor(spaces, rangerSpace))).toBe(true);
+    expect(inSpace(list, rangerSpace, null, spaceCtxFor(spaces, rangerSpace))).toBe(true);
+    expect(inSpace(list, genSpace, null, spaceCtxFor(spaces, genSpace))).toBe(false);
+    expect(extrasOf({ Ranger: ["/a"] }, "ranger")).toEqual(["/a"]);
+    expect(extrasOf({ Ranger: ["/a"], ranger: ["/b"] }, "RANGER")).toEqual(["/a", "/b"]);
+    expect(extrasOf(null, "ranger")).toEqual([]);
+    expect(ownerOf(game.tasks, new Set(["spf30d", "sp890"]))).toBe("spf30d");
+    expect(ownerOf(game.tasks)).toBe(null);
+    expect(ownerOf([{ space: "spf30d" }, { space: "sp890" }], new Set(["spf30d", "sp890"]))).toBe(null);
+    expect(spaceOfList(list, spaces, extras)).toBe("spf30d");
+    expect(spaceOfList({ folder: "/work/general", machine: null, spaceIds: [] }, spaces, extras)).toBe("sp890");
+    expect(spaceOfList({ folder: "/nowhere", machine: null, spaceIds: ["spdead"] }, spaces, extras)).toBe(null);
+  });
+
+  // Ben renames spaces. An entry keyed by the space id survives any rename; one keyed by name survives the
+  // space being made again under that name. Here no task names the live id, so only the extras can match.
+  test("extra folders keyed by space id survive a full rename", () => {
+    const byId = { "spf30d": ["/projects/ranger-game"], Ranger: ["/projects/ranger-game"] };
+    const renamed = { id: "spf30d", name: "game", folder: "/projects/ranger-terrain-grass", machine: null };
+    const remade = { id: "spnew1", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
+    const other = { id: "sp890", name: "general", folder: "/work/general", machine: null };
+    const list = { folder: "/projects/ranger-game", machine: null, spaceIds: ["spgone"] };
+    for (const s of [renamed, remade]) expect(inSpace(list, s, byId, spaceCtxFor([s, other], s))).toBe(true);
+    expect(inSpace(list, other, byId, spaceCtxFor([renamed, other], other))).toBe(false);
+    expect(extrasOf(byId, renamed)).toEqual(["/projects/ranger-game"]);
+    expect(extrasOf(byId, { id: "machine/spf30d", name: "x" })).toEqual(["/projects/ranger-game"]);
+    expect(extrasOf(byId, { id: "spf30d", name: "Ranger" })).toEqual(["/projects/ranger-game"]);
+    expect(extrasOf(byId, { id: null, name: "" })).toEqual([]);
+  });
+
+  test("tasksCheck: each space's panel count matches the web app's, and names the tasks that differ", () => {
+    const rangerSpace = { id: "spf30d", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
+    const genSpace = { id: "sp890", name: "general", folder: "/work/general", machine: null };
+    const spaces = [rangerSpace, genSpace];
+    const game = { folder: "/projects/ranger-game", prefix: "RG", tasks: [{ id: 1, space: "spranger" }, { id: 2, space: "spf30d" }, { id: 3 }] };
+    const gen = { folder: "/work/general", prefix: "GENE", tasks: [{ id: 1, space: "sp890" }, { id: 2 }] };
+    const ok = tasksCheck(spaces, [game, gen], extras, "/u");
+    expect(ok.mismatches).toEqual([]);
+    expect(ok.spaces.map((s) => [s.name, s.panel, s.web])).toEqual([["ranger", 3, 3], ["general", 2, 2]]);
+    // a task started in ranger but kept in general's list: the web app puts it in ranger, the panel in general
+    const odd = { ...gen, tasks: [...gen.tasks, { id: 3, space: "spf30d" }] };
+    const bad = tasksCheck(spaces, [game, odd], extras, "/u");
+    expect(bad.mismatches.map((m) => [m.name, m.onlyPanel, m.onlyWeb])).toEqual([["ranger", [], ["GENE-3"]], ["general", ["GENE-3"], []]]);
   });
 
   test("a list whose tasks all name the space shows there, wherever its folder is", () => {

@@ -519,6 +519,27 @@ describe('service/inbox', () => {
     expect(saved.sent_to).toBe('Sent to the Ranger coordinator')
   })
 
+  test('a reply reaches a renamed space through its extra folders, whatever the name\'s case', async () => {
+    const dir = makeDir()
+    writeCard(dir, {
+      id: 'c-lower', kind: 'question', title: 'Lowercase space', body: 'Reach ranger?', terminal: 't-dead', task: 'RG-701',
+      options: [], created: 1000, state: 'open', reply: '', answered_at: 0, space: '', tab: '',
+    })
+    const inbox = new Inbox({
+      dir,
+      cli: HERDR_INBOX,
+      send: async (addr) => (addr === 't-ranger' ? { code: 0, stdout: '{}', stderr: '' } : { code: 1, stdout: '', stderr: 'gone' }),
+      runLocal: async () => ({ code: 0, stdout: '', stderr: '' }),
+    })
+    inbox.spaces = () => [
+      { id: 'sp-ranger', name: 'ranger', folder: '/mnt/unity-nvme/projects/ranger-terrain-grass', assistant: 't-ranger', tabs: [] },
+    ]
+    inbox.tasks = () => [{ ref: 'RG-701', space: null, folder: '/mnt/unity-nvme/projects/ranger-game', machine: null }]
+    inbox.readLocal()
+
+    expect((await inbox.reply('c-lower', 'Ship it')).sentTo).toBe('t-ranger')
+  })
+
   test('delivers a rerouted inbox reply straight to an asleep coordinator so it wakes', async () => {
     const dir = makeDir()
     writeCard(dir, {

@@ -142,4 +142,29 @@ describe("Compat cross-space task disambiguation", () => {
       chat: "beta-general:GENE-1/worker",
     });
   });
+
+  test("a renamed, moved space keeps its list: lowercase name, list in another folder, tasks naming dead spaces", () => {
+    const compat = new Compat();
+    compat.shared = {
+      value: (k: string) => (k === "tasks.extraFolders" ? { Ranger: ["/tmp/r/game"] } : null),
+      set: async () => {},
+    };
+    const row = (id: number, space: string | null) => ({
+      id, ref: `RANG-${id}`, slug: "ranger-game", folder: "/tmp/r/game", machine: null,
+      key: `:/tmp/r/game#${id}`, title: `Ranger ${id}`, section: "todo", list: "ranger-game", ...(space ? { space } : {}),
+    });
+    const snap = compat.snapshot({
+      host: "server",
+      user: "Ben",
+      machines: [{ name: "server", here: true, state: "connected" }],
+      spaces: [
+        { id: "sp-r", name: "ranger", folder: "/tmp/r/terrain", machine: null, assistant: null, assistantStatus: "idle", tabs: [] },
+        { id: "sp-g", name: "general", folder: "/tmp/g", machine: null, assistant: null, assistantStatus: "idle", tabs: [] },
+      ],
+      sections: [],
+      rows: [row(1, "sp-r"), row(2, "sp-dead"), row(3, null)],
+    });
+
+    expect(snap.tasks.map((t: any) => t.place)).toEqual(["sp-r", "sp-r", "sp-r"]);
+  });
 });

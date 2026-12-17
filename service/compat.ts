@@ -75,8 +75,8 @@ export const taskId = (r: Row, disambiguate = false) => {
   return r.machine ? `${r.machine}:${ref}` : ref;
 };
 
-// Default extra folders shown under a space (matching mods/tasks/main.js EXTRA_FOLDERS).
-export const EXTRA_FOLDERS: Record<string, string[]> = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
+// Default extra folders shown under a space (core/tasks.js, as the window's Tasks panel).
+export const EXTRA_FOLDERS: Record<string, string[]> = T.EXTRA_FOLDERS;
 
 /** What a space's tasks give its Coordinator's news lines (newsTimeline: their status, ready and done): a chat is only
  *  read again when its conversation moves, so a task accepted or done since shows by this changing (SHEP-29: a
@@ -140,7 +140,7 @@ function automationsBySpace(
   for (const a of list) {
     // a list no space works in: under its folder's own key, named by its list (as the window's row)
     const s = spaces.find((x) => (x.machine ?? null) === (a.machine ?? null)
-      && (x.folder === a.folder || (Array.isArray(extraFolders?.[x.name]) && extraFolders[x.name].includes(a.folder))));
+      && (x.folder === a.folder || T.extrasOf(extraFolders, x).includes(a.folder)));
     const next = !a.last_error && !a.paused && a.next_run ? [new Date(a.next_run).toLocaleString("en", { weekday: "short", hour: "numeric", minute: "2-digit" })] : [];
     // as the window's automation row (mods/tasks autoRow): its name, why it won't run as planned, when it runs next,
     // its last task (a tap opens it), where it is
@@ -303,9 +303,17 @@ export class Compat {
     // what its row says it is in, as the window's Tasks: the space working in its list's folder, else the list's name
     const extraFolders = (this.shared?.value("tasks.extraFolders") as Record<string, string[]> | null) ?? EXTRA_FOLDERS;
     const placeName = (r: Row) => places.find((p) => spaces.find((s) => s.id === p.id && (s.machine ?? null) === (r.machine ?? null) && s.folder === r.folder))?.name ?? r.list ?? "";
-    const placeOf = (r: Row) => (r.space && spaces.some((s) => s.id === r.space)
-      ? r.space
-      : spaces.find((s) => (s.machine ?? null) === (r.machine ?? null) && (s.folder === r.folder || (Array.isArray(extraFolders?.[s.name]) && extraFolders[s.name].includes(r.folder))))?.id ?? "");
+    // else the space whose window Tasks panel shows its list, from the list's space ids (core/tasks.js placeOfTask)
+    const listIds = new Map<string, Set<string>>();
+    for (const r of rows) {
+      if (!r.space) continue;
+      const k = `${r.machine ?? ""}:${r.folder}`, ids = listIds.get(k) ?? new Set<string>();
+      ids.add(T.bareSpace(r.space));
+      listIds.set(k, ids);
+    }
+    const listSpace = new Map<string, string>();
+    const placeOf = (r: Row) => T.placeOfTask(r, { folder: r.folder, machine: r.machine ?? null, spaceIds: [...(listIds.get(`${r.machine ?? ""}:${r.folder}`) ?? [])] },
+      spaces, extraFolders, HOME, listSpace);
 
     const places: Place[] = spaces.map((s) => {
       const key = placeKey(s.id);
