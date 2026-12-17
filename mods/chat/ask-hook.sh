@@ -23,7 +23,8 @@
 # (the card, Needs you, the counts) closes at once.
 
 # Agents can start with a PATH that lacks ~/.local/bin, where hc lives.
-PATH="$HOME/.local/bin:$PATH"; export PATH
+# Append rather than prepend so an explicit hc earlier on PATH still wins.
+PATH="$PATH:$HOME/.local/bin"; export PATH
 
 t="${HC_TERMINAL_ID:-}"
 [ -n "$t" ] || exit 0

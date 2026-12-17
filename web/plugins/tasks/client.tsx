@@ -383,8 +383,9 @@ function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
       const q = n.question
       const why = q ? (q.kind === 'Plan' ? REASONS.plan : fit(q.title) || (q.choices?.[0]?.label === 'Allow' ? REASONS.permission : REASONS.question))
         : n.secret ? fit(`Wants the secret ${n.secret.name}`) : REASONS.question
-      // an agent's item: its name (a space's agent is its Coordinator), where it is: its machine and space
-      return { id: n.id, chat: n.chat, who: 'Coordinator', why, where: where(p?.machine, p?.name) }
+      // an agent's item: its name (a space's agent is its Coordinator, or its tab's name), where it is: its machine and space
+      const tab = p?.tabs?.find((tb) => tb.term === n.chat)
+      return { id: n.id, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
     })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
   const autos = scopedAutos(snap, chips)

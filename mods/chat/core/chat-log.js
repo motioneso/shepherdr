@@ -963,7 +963,7 @@ export class Conversation {
           if (b.name === "AskUserQuestion") {
             const qs = Array.isArray(b.input?.questions) ? b.input.questions : [];
             const text = qs.map((q) => q?.question).filter(Boolean).join("\n\n");
-            if (text) this.asked(String(b.id), { kind: "ask", id: `q${off}`, text });
+            if (text) this.asked(String(b.id), { kind: "ask", id: `q${off}`, text, at: time(l.timestamp) });
             this.open.set(b.id, "Asking you something");
             this.doing = "Asking you something";
           } else {
@@ -1006,7 +1006,7 @@ export class Conversation {
           let a = p.arguments;
           try { a = typeof a === "string" ? JSON.parse(a) : a; } catch {}
           const text = (Array.isArray(a?.questions) ? a.questions : []).map((q) => [q?.question, ...(Array.isArray(q?.options) ? q.options.map((o) => `- ${o?.label ?? o}`) : [])].filter(Boolean).join("\n")).join("\n\n");
-          if (text) this.asked(cid, { kind: "ask", id: `q${off}`, text });
+          if (text) this.asked(cid, { kind: "ask", id: `q${off}`, text, at: time(l.timestamp) });
           this.open.set(cid, "Asking you something");
           this.doing = "Asking you something";
           return;
@@ -1061,7 +1061,7 @@ export class Conversation {
         if (c.name === "ask_question") {
           const qs = agyArg(c.args?.questions);
           const text = (Array.isArray(qs) ? qs : []).map((q) => q?.question).filter(Boolean).join("\n\n");
-          if (text) this.asked(cid, { kind: "ask", id: `q${off}-${i}`, text });
+          if (text) this.asked(cid, { kind: "ask", id: `q${off}-${i}`, text, at });
           this.open.set(cid, "Asking you something");
           this.doing = "Asking you something";
           continue;

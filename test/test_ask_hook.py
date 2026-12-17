@@ -187,6 +187,48 @@ class AskHook(unittest.TestCase):
             time.sleep(0.1)
         self.assertIn("No such terminal", open(log).read())
 
+    def test_delivery_finds_hc_when_path_lacks_local_bin(self):
+        """An agent started without ~/.local/bin on PATH (like the HA coordinator) still receives card answers."""
+        local_bin = os.path.join(self.home, ".local", "bin")
+        os.makedirs(local_bin, exist_ok=True)
+        shutil.copy2(os.path.join(self.bin, "hc"), os.path.join(local_bin, "hc"))
+        # Strip self.bin and ~/.local/bin from PATH: only system dirs remain, so hc exists ONLY at $HOME/.local/bin/hc.
+        bare_path = "/usr/bin:/bin"
+        env = {**self.env, "HOME": self.home, "PATH": bare_path}
+        env.pop("SHEPHERDR_HC", None)
+        p = subprocess.Popen(["sh", HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
+        p.stdin.write(json.dumps(QUESTION))
+        p.stdin.close()
+        out = self.finish(p)
+        d = json.loads(out)["hookSpecificOutput"]["decision"]
+        self.assertIn("Your question \"Fruit\" is on Ben's card", d["message"])
+        names = os.listdir(os.path.join(self.asks, "req"))
+        self.assertEqual(len(names), 1)
+        rid = names[0][:-5]
+        self.answer(rid, self.decision("allow", updatedInput={**QUESTION["tool_input"], "answers": {"Which fruit?": "Apple"}}))
+        text = self.sent(wait=5)
+        self.assertIn("Ben answered your question \\\"Fruit\\\"", text)
+        self.assertIn("- Which fruit?: Apple", text)
+
+    def test_deliver_script_falls_back_to_local_bin_without_path(self):
+        """deafen.py / ask-deliver.py finds ~/.local/bin/hc even when invoked directly without ask-hook.sh's PATH."""
+        local_bin = os.path.join(self.home, ".local", "bin")
+        os.makedirs(local_bin, exist_ok=True)
+        shutil.copy2(os.path.join(self.bin, "hc"), os.path.join(local_bin, "hc"))
+        req_f = os.path.join(self.home, "req.json")
+        ans_f = os.path.join(self.home, "ans.json")
+        end_f = os.path.join(self.home, "end-direct")
+        with open(req_f, "w") as f:
+            json.dump(QUESTION, f)
+        with open(ans_f, "w") as f:
+            f.write(self.decision("allow", updatedInput={**QUESTION["tool_input"], "answers": {"Which fruit?": "Pear"}}))
+        env = {**self.env, "HOME": self.home, "PATH": "/usr/bin:/bin"}
+        env.pop("SHEPHERDR_HC", None)
+        deliver = os.path.join(ROOT, "mods", "chat", "ask-deliver.py")
+        r = subprocess.run(["python3", deliver, "send", req_f, ans_f, end_f], env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("- Which fruit?: Pear", self.sent(wait=2))
+
 
 if __name__ == "__main__":
     unittest.main()
