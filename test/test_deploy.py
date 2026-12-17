@@ -658,3 +658,13 @@ class TasksCheckTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1, "only the real mismatch (code 1) is sent")
         self.assertTrue(any("skipped" in x for x in self.logged))
         self.assertTrue(any("errored, carrying on" in x for x in self.logged))
+
+    def test_a_check_that_cannot_run_is_sent_once_until_it_runs(self):
+        missing = {"code": 2, "tail": ["  ? couldn't check the Tasks panel: Bun is not installed"]}
+        deploy.tasks_check(self.st, "mac", missing)
+        deploy.tasks_check(self.st, "mac", missing)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("Tasks panel check can't run on mac", self.sent[0])
+        deploy.tasks_check(self.st, "mac", {"code": 0, "tail": ["  ✓ Tasks panel matches"]})
+        deploy.tasks_check(self.st, "mac", missing)
+        self.assertEqual(len(self.sent), 2)

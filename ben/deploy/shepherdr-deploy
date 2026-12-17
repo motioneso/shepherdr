@@ -871,12 +871,15 @@ def layout_diffs(repo, head, src, look, me=None):
 
 
 def tasks_check(st, name, r):
-    """doctor --tasks' result on a machine: a mismatch goes to the coordinator once (card), until it clears;
-    couldn't check (no window, no Bun) goes to the log only. Never fails the deploy."""
+    """doctor --tasks' result on a machine: a mismatch goes to the coordinator once (card), until it clears.
+    A check that can't run at all (its script or Bun missing, doctor without --tasks) also goes once; one that
+    can't read the window's spaces or lists (window closed) goes to the log only. Never fails the deploy."""
     try:
         if not r:
             return
-        key = f"tasks-check:{name}"
+        key, broken = f"tasks-check:{name}", f"tasks-check-broken:{name}"
+        if r.get("code") in (0, 1):
+            clear(st, broken)
         if r.get("code") == 0:
             clear(st, key)
         elif r.get("code") == 1:
@@ -886,7 +889,11 @@ def tasks_check(st, name, r):
             card(st, key, f"Tasks panel and web app disagree on {name}",
                  f"Spaces: {', '.join(spaces) or 'see the log'}. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
         else:
-            say(f"{name}: Tasks panel check skipped: " + "; ".join(r.get("tail") or []))
+            tail = "; ".join(r.get("tail") or [])
+            say(f"{name}: Tasks panel check skipped: " + tail)
+            if re.search(r"is missing|not installed|couldn't run doctor|unrecognized arguments", tail):
+                card(st, broken, f"Tasks panel check can't run on {name}",
+                     f"`shepherdr doctor --tasks` on {name} says: {tail[-300:]}")
     except Exception as e:
         say(f"{name}: Tasks panel check errored, carrying on: {e}")
 
