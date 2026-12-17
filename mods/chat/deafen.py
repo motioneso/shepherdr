@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import socket
@@ -19,7 +20,10 @@ import tempfile
 import time
 
 ROOT = Path(os.environ.get("HERDR_DEAFEN_DIR", Path.home() / ".herdr" / "deafen"))
-HC = os.environ.get("SHEPHERDR_HC", "hc")
+
+# Agents can start with a PATH that lacks ~/.local/bin, where hc lives.
+
+HC = os.environ.get("SHEPHERDR_HC") or shutil.which("hc") or str(Path.home() / ".local" / "bin" / "hc")
 DIGEST = "<herdr-deafen-digest>"
 NOTICE = "<herdr-deafened "
 STRIP = ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SCOPE", "HC_CORE_ID")

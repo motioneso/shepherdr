@@ -22,6 +22,9 @@
 # terminal", from Claude's log when it can tell) for the chat's card, then goes, so every copy
 # (the card, Needs you, the counts) closes at once.
 
+# Agents can start with a PATH that lacks ~/.local/bin, where hc lives.
+PATH="$HOME/.local/bin:$PATH"; export PATH
+
 t="${HC_TERMINAL_ID:-}"
 [ -n "$t" ] || exit 0
 case "$t" in */*|*..*) exit 0 ;; esac
