@@ -98,3 +98,17 @@ test('the Tasks badge counts what the list shows: every card, and in-scope waits
   expect(panelNeeds(other, ['sp-general'])).toBe(3)
   expect(panelNeeds(snap, ['sp-general'])).toBe(4)
 })
+
+test('a task that needs you and has a card is listed and counted once, as its card', async () => {
+  const { needTaskOf, dropCarded } = await import('../plugins/tasks/client.tsx')
+  const t5 = { id: 'GENE-5', name: 'Fix the mixer', status: 'need', place: 'sp-general' } as any
+  const t7 = { id: 'GENE-7', name: 'Waits with no card', status: 'need', place: 'sp-general' } as any
+  const waiting = { ...snap, tasks: [t5, t7] }
+  const asks = agentNeeds(waiting, ['sp-general'])
+  const needTask = needTaskOf(asks)
+  // the chip: GENE-7's own row, and the 3 card rows (two of them GENE-5's); GENE-5's own row is not counted again
+  expect([t5, t7].filter(needTask).length + asks.length).toBe(4)
+  const [need] = dropCarded([{ key: 'need', tasks: [t5, t7], count: 2 }], asks)
+  expect(need.tasks.map((t) => t.id)).toEqual(['GENE-7'])
+  expect(need.count + asks.length).toBe(4)
+})

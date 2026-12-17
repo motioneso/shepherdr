@@ -539,8 +539,9 @@ export default class Tasks extends View {
     const by = multi || !chosen.startsWith("machine") ? chosen : chosen === "machine" ? "status" : "space";
     this.names = { machine: true, space: true };
 
-    // Needs you: everything that needs the person (inbox.js), in scope. A task
-    // in it isn't shown again further down.
+    // Needs you: everything that needs the person (inbox.js), each waiting card
+    // from every space and the rest in scope. A task in it isn't shown again
+    // further down.
     const named = new Set(inbox.filter((x) => x.ref && x.folder).map((x) => `${x.machine ?? ""}:${x.folder}:${x.ref}`));
     const asking = new Set(inbox.filter((x) => x.terminal).map((x) => x.terminal));
     const inNeeds = (p) => named.has(`${p.list.machine ?? ""}:${p.list.folder}:${refOf(p.list, p.task)}`) || p.live.some((a) => asking.has(a.address));
