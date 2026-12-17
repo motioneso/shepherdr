@@ -59,9 +59,10 @@ if [ "$1" = --keep ]; then
   # Delivery (and what the card shows after) is the keeper's, whoever answered.
   watch=0
   command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
-  # live; closed (hc has no such terminal); gone (its agent exited, the terminal still listed); or empty when hc can't say
+  # live; closed (removed, or ended by a tab closing or hc kill); gone (its program exited, or a server stop that
+  # may resume it); or empty when hc can't say
   status() {
-    hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then "live" elif .error.kind == "not_found" then "closed" elif .state then "gone" else "" end' 2>/dev/null
+    hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then "live" elif .error.kind == "not_found" or .reason == "killed" then "closed" elif .state then "gone" else "" end' 2>/dev/null
   }
   every="${ASK_KEEP_EVERY:-33}"
   case "$every" in ''|*[!0-9]*|0) every=33 ;; esac
@@ -79,8 +80,8 @@ if [ "$1" = --keep ]; then
     fi
     [ -f "$req" ] || exit 0
     # Every 10 s. A closed terminal (two looks in a row) closes the card: nobody is left to hear the answer.
-    # An agent that exited in a terminal still open leaves its card up for a day (the person may still answer,
-    # and the answer stays on the card's line), then it closes.
+    # One that ended otherwise leaves its card up for a day (the person may still answer, and the answer stays
+    # on the card's line), then it closes; back live, it gets its week again.
     if [ $((i % every)) = 0 ] && [ "$watch" = 1 ]; then
       st=$(status)
       if [ "$st" = closed ]; then
@@ -92,6 +93,9 @@ if [ "$1" = --keep ]; then
       if [ "$st" = gone ] && [ "$gone" = 0 ]; then
         gone=1
         [ $((i + 288000)) -lt 2016000 ] && limit=$((i + 288000))
+      elif [ "$st" = live ] && [ "$gone" = 1 ]; then
+        gone=0
+        limit=2016000
       fi
     fi
     sleep 0.3

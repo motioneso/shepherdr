@@ -36,7 +36,9 @@ class AskHook(unittest.TestCase):
                     '|| echo \'{"id":2,"result":{}}\'; exit 0; fi\n'
                     # `hc get`: the terminal closed (as the real hc says it), or its agent exited, or live and blocked
                     'if [ -e "$HERDR_APP_HOME/closed" ]; then echo \'{"error":{"kind":"not_found","message":"no terminal"}}\'; exit 3; fi; '
-                    'if [ -e "$HERDR_APP_HOME/finished" ]; then echo \'{"state":"finished"}\'; exit 0; fi; '
+                    'if [ -e "$HERDR_APP_HOME/killed" ]; then echo \'{"state":"finished","reason":"killed","signal":1}\'; exit 0; fi; '
+                    'if [ -e "$HERDR_APP_HOME/finished" ]; then echo \'{"state":"finished","reason":"exited","exit_code":0}\'; exit 0; fi; '
+                    'if [ -e "$HERDR_APP_HOME/server-stop" ]; then echo \'{"state":"finished","reason":"server_stop"}\'; exit 0; fi; '
                     'if [ -e "$HERDR_APP_HOME/hub-down" ]; then echo \'{"error":{"kind":"unavailable","message":"no hub"}}\'; exit 1; fi; '
                     'echo \'{"state":"live","status":{"state":"blocked"}}\'\n')
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
@@ -207,6 +209,17 @@ class AskHook(unittest.TestCase):
         with open(os.path.join(self.asks, "end", rid)) as f:
             self.assertEqual(f.read().strip(), "Its terminal closed")
         self.assertFalse(os.path.exists(os.path.join(self.home, "sent.log")), "nothing is sent to a closed terminal")
+
+    def test_card_closes_when_its_tab_closes(self):
+        _, rid = self.ask()
+        time.sleep(1)
+        open(os.path.join(self.home, "killed"), "w").close()
+        self.assertTrue(self.gone_within(rid, 8), "a closed tab's card leaves Needs you")
+
+    def test_card_stays_through_a_server_stop(self):
+        _, rid = self.ask()
+        open(os.path.join(self.home, "server-stop"), "w").close()
+        self.assertFalse(self.gone_within(rid, 4), "a server stop may resume the terminal, so the card stays")
 
     def test_card_stays_while_the_hub_cannot_say(self):
         _, rid = self.ask()
