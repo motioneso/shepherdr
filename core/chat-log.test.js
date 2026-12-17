@@ -109,6 +109,12 @@ test("a card outcome the agent is told shows as a quiet line, never as the perso
   expect(c.items.map((x) => [x.kind, x.text])).toEqual([["askend", "Left to talk over: Magnet fix"]]);
 });
 
+test("typed words beside a card outcome stay a message and the outcome stays a quiet line", async () => {
+  const body = 'Pear please\n<herdr-card line="Left to talk over: Fruit">Ben wants to talk.</herdr-card>';
+  const c = await read([{ ...person, message: { role: "user", content: body }, uuid: "u-d" }]);
+  expect(c.items.map((x) => [x.kind, x.text])).toEqual([["askend", "Left to talk over: Fruit"], ["user", "Pear please"]]);
+});
+
 // A question the hook refused so the agent goes on (the card holds it): the call's result must not close it.
 const askCall = { type: "tool_use", id: "toolu_q", name: "AskUserQuestion", input: { questions: [{ question: "Pick a colour?", header: "Colour", options: [] }] } };
 const resultOf = (content) => ({ parentUuid: null, isSidechain: false, type: "user",
