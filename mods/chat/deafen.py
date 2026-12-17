@@ -22,7 +22,6 @@ import time
 ROOT = Path(os.environ.get("HERDR_DEAFEN_DIR", Path.home() / ".herdr" / "deafen"))
 
 # Agents can start with a PATH that lacks ~/.local/bin, where hc lives.
-
 HC = os.environ.get("SHEPHERDR_HC") or shutil.which("hc") or str(Path.home() / ".local" / "bin" / "hc")
 DIGEST = "<herdr-deafen-digest>"
 NOTICE = "<herdr-deafened "

@@ -126,27 +126,36 @@ async function readAsks() {
   for (const a of asks) if (!a.question && onScreen(a.terminal)) await release(a.id);
   const left = asks.filter((a) => a.question || !onScreen(a.terminal)).map(({ id, terminal }) => ({ id, terminal }));
   // Connected machines' waiting asks (e.g. a Mac window viewing server agents).
+  // Publish local asks + cached remote asks first so a slow remote machine never delays local cards,
+  // then refresh remote machines in parallel with a bounded timeout.
   const remoteMachines = [...new Set(terminals().filter((k) => k.state === "live" && String(k.address).includes("/")).map((k) => k.address.split("/")[0]))].filter((m) => /^[\w.-]+$/.test(m));
   for (const m of [...remoteAsksCache.keys()]) if (!remoteMachines.includes(m)) remoteAsksCache.delete(m);
-  for (const m of remoteMachines) {
-    const rr = await exec("sh", ["-c", REMOTE_ASKS, "x", QUESTION], { on: m }).catch(() => null);
-    if (rr?.code === 0) {
-      const rlines = rr.stdout.split("\n").map((l) => l.split(" ")).filter(([f]) => f.endsWith(".json")).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      remoteAsksCache.set(m, rlines.map(([f]) => {
-        const local = f.slice(0, -5);
-        return { id: `${m}/${local}`, local, machine: m, terminal: `${m}/${local.split(".")[0]}` };
-      }));
+  const publish = () => {
+    const all = [...left];
+    for (const m of remoteMachines) for (const a of remoteAsksCache.get(m) ?? []) all.push(a);
+    // A few seconds in, an ask Herdr shows no agent waiting for gets its own alert.
+    const now = Date.now();
+    for (const a of all) {
+      if (!seenAt.has(a.id)) seenAt.set(a.id, now);
+      else if (now - seenAt.get(a.id) >= 3000 && !alerted.has(a.id)) { alerted.add(a.id); alert(a).catch(() => {}); }
     }
-    for (const a of remoteAsksCache.get(m) ?? []) left.push(a);
+    for (const id of seenAt.keys()) if (!all.some((a) => a.id === id)) { seenAt.delete(id); alerted.delete(id); }
+    put("inbox.asks", all);
+  };
+  publish();
+  if (remoteMachines.length) {
+    await Promise.all(remoteMachines.map(async (m) => {
+      const rr = await exec("sh", ["-c", REMOTE_ASKS, "x", QUESTION], { on: m, timeout: 8000 }).catch(() => null);
+      if (rr?.code === 0) {
+        const rlines = rr.stdout.split("\n").map((l) => l.split(" ")).filter(([f]) => f.endsWith(".json")).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        remoteAsksCache.set(m, rlines.map(([f]) => {
+          const local = f.slice(0, -5);
+          return { id: `${m}/${local}`, local, machine: m, terminal: `${m}/${local.split(".")[0]}` };
+        }));
+      }
+    }));
+    publish();
   }
-  // A few seconds in, an ask Herdr shows no agent waiting for gets its own alert.
-  const now = Date.now();
-  for (const a of left) {
-    if (!seenAt.has(a.id)) seenAt.set(a.id, now);
-    else if (now - seenAt.get(a.id) >= 3000 && !alerted.has(a.id)) { alerted.add(a.id); alert(a).catch(() => {}); }
-  }
-  for (const id of seenAt.keys()) if (!left.some((a) => a.id === id)) { seenAt.delete(id); alerted.delete(id); }
-  put("inbox.asks", left);
 }
 
 // No decision: Claude asks in its terminal.
@@ -162,7 +171,7 @@ async function alert(a) {
   let req = null;
   try {
     const raw = a.machine && a.local
-      ? (await exec("sh", ["-c", 'cat "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/chat-asks/req/$1.json" 2>/dev/null; true', "x", a.local], { on: a.machine }).catch(() => null))?.stdout
+      ? (await exec("sh", ["-c", 'cat "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/chat-asks/req/$1.json" 2>/dev/null; true', "x", a.local], { on: a.machine, timeout: 8000 }).catch(() => null))?.stdout
       : await readTextFile(`${ASKS()}/req/${a.id}.json`);
     req = JSON.parse(raw ?? "");
   } catch {}

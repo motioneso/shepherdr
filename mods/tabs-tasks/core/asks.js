@@ -160,5 +160,10 @@ export function matchQuestionItems(items, entries) {
     const i = pick(e, (a, b) => norm(a) === norm(b));
     if (i >= 0) { matched.set(i, e.card); usedItems.add(i); usedEntries.add(idx); }
   }
+  for (const { e, idx } of order) {
+    if (usedEntries.has(idx) || !norm(e?.text)) continue;
+    const i = pick(e, (a, b) => norm(String(a ?? "").split("\n")[0]) === norm(b));
+    if (i >= 0) { matched.set(i, e.card); usedItems.add(i); usedEntries.add(idx); }
+  }
   return matched;
 }

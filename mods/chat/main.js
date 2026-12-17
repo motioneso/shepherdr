@@ -180,7 +180,7 @@ printf '%s' "$3" > "$d/ans/$1.json.tmp" && mv "$d/ans/$1.json.tmp" "$d/ans/$1.js
 // Returns "sent", "gone", or "error" (remote unreachable).
 async function answerAsk(dir, id, text, how, machine = null) {
   if (machine) {
-    const r = await exec("sh", ["-c", REMOTE_ASK_ANSWER, "x", id, how ?? "", text], { on: machine }).catch(() => null);
+    const r = await exec("sh", ["-c", REMOTE_ASK_ANSWER, "x", id, how ?? "", text], { on: machine, timeout: 10000 }).catch(() => null);
     if (r?.code === 0) return "sent";
     if (r?.code === 3) {
       toast({ title: "Not sent", body: GONE });
@@ -598,7 +598,7 @@ export default class Chat extends View {
     if (!this.addr) return;
     if (this.machine) {
       const local = this.localAddr();
-      await exec("sh", ["-c", `${REMOTE_ASK_DIR}; rm -f "$d/open/$1"; for f in "$d/req/$1".*.json; do [ -f "$f" ] || continue; grep -q -- "$2" "$f" || : > "$d/ans/\${f##*/}"; done; true`, "x", local, QUESTION], { on: this.machine }).catch(() => {});
+      await exec("sh", ["-c", `${REMOTE_ASK_DIR}; rm -f "$d/open/$1"; for f in "$d/req/$1".*.json; do [ -f "$f" ] || continue; grep -q -- "$2" "$f" || : > "$d/ans/\${f##*/}"; done; true`, "x", local, QUESTION], { on: this.machine, timeout: 8000 }).catch(() => {});
       return;
     }
     await exec("sh", ["-c", 'rm -f "$1/open/$2"; for f in "$1/req/$2".*.json; do [ -f "$f" ] || continue; grep -q -- "$3" "$f" || : > "$1/ans/${f##*/}"; done; true', "x", this.askDir, this.addr, QUESTION]);
@@ -665,7 +665,7 @@ export default class Chat extends View {
     if (!this.addr || this.phase === "ended") return;
     if (this.machine) {
       const local = this.localAddr();
-      await exec("sh", ["-c", `${REMOTE_ASK_DIR}; mkdir -p "$d/open" "$d/req" "$d/ans" && touch "$d/open/$1"`, "x", local], { on: this.machine }).catch(() => {});
+      await exec("sh", ["-c", `${REMOTE_ASK_DIR}; mkdir -p "$d/open" "$d/req" "$d/ans" && touch "$d/open/$1"`, "x", local], { on: this.machine, timeout: 8000 }).catch(() => {});
       return;
     }
     await exec("sh", ["-c", 'mkdir -p "$1/open" "$1/req" "$1/ans" && touch "$1/open/$2"', "x", this.askDir, this.addr]);
@@ -693,7 +693,7 @@ export default class Chat extends View {
     if (this.machine) {
       const local = this.localAddr();
       const prevIds = this.asks.map((a) => a.id);
-      const r = await exec("sh", ["-c", REMOTE_ASK_READ, "x", local, ...prevIds], { on: this.machine }).catch(() => null);
+      const r = await exec("sh", ["-c", REMOTE_ASK_READ, "x", local, ...prevIds], { on: this.machine, timeout: 8000 }).catch(() => null);
       // Out of reach: keep what is open as it was.
       if (!r || r.code !== 0) return;
       const reqs = new Map(), ends = new Map();
@@ -809,7 +809,7 @@ export default class Chat extends View {
     await cx.sleep(2500);
     let line = null;
     if (this.machine) {
-      const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; [ -f "$d/end/$1" ] && head -n 1 "$d/end/$1"; true`, "x", ask.id], { on: this.machine }).catch(() => null);
+      const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; [ -f "$d/end/$1" ] && head -n 1 "$d/end/$1"; true`, "x", ask.id], { on: this.machine, timeout: 8000 }).catch(() => null);
       line = r?.stdout?.trim() || null;
     } else {
       line = (await readTextFile(`${this.askDir}/end/${ask.id}`).catch(() => null))?.trim();
@@ -941,7 +941,7 @@ export default class Chat extends View {
           if (a.answered) continue;
           let how = null;
           if (a.machine && a.local) {
-            const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; [ -f "$d/end/$1" ] && head -n 1 "$d/end/$1"; true`, "x", a.local], { on: a.machine }).catch(() => null);
+            const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; [ -f "$d/end/$1" ] && head -n 1 "$d/end/$1"; true`, "x", a.local], { on: a.machine, timeout: 8000 }).catch(() => null);
             how = r?.stdout?.trim() || null;
           } else {
             how = (await readTextFile(`${this.askDir}/end/${a.id}`).catch(() => null))?.trim();
@@ -952,7 +952,7 @@ export default class Chat extends View {
           const x = by.get(a.terminal);
           let raw = null;
           if (a.machine && a.local) {
-            const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; cat "$d/req/$1.json" 2>/dev/null; true`, "x", a.local], { on: a.machine }).catch(() => null);
+            const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; cat "$d/req/$1.json" 2>/dev/null; true`, "x", a.local], { on: a.machine, timeout: 8000 }).catch(() => null);
             raw = r?.stdout ?? null;
           } else {
             raw = await readTextFile(`${this.askDir}/req/${a.id}.json`).catch(() => null);

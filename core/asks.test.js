@@ -102,3 +102,12 @@ test("matchQuestionItems matches multi-question calls and never overwrites unrel
   expect([...matched.entries()].map(([i, c]) => [i, c.id])).toEqual([[1, "t1.2.1"]]);
   expect(matched.has(0)).toBe(false);
 });
+
+test("matchQuestionItems matches log lines that append bullet options under the question", () => {
+  const items = [
+    { kind: "ask", id: "q1", text: "Pick a branch?\n- Main\n- Dev", closed: null, at: 2000 },
+  ];
+  const card = qAsk("t1.2.1", "Pick a branch?", 2005);
+  const matched = matchQuestionItems(items, [{ card, text: askText(card), at: card.at }]);
+  expect([...matched.entries()].map(([i, c]) => [i, c.id])).toEqual([[0, "t1.2.1"]]);
+});
