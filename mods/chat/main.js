@@ -29,7 +29,7 @@ import { agents, panes, terminals, spaces, inRender } from "./live.js";
 import * as fs from "fs/promises";
 import { FIND, LOG, Conversation, records, resultText, summary, excerpt, names } from "./core/chat-log.js";
 import { BgJobs } from "./core/bg-jobs.js";
-import { words, howAnswered, GONE, QUESTION } from "./core/asks.js";
+import { words, howAnswered, GONE, QUESTION, askText, matchQuestionItems } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
 import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, buildUserRowIndex, pinnedUserRow } from "./core/chat-view.js";
@@ -148,21 +148,55 @@ const threadOf = (terminal) => Object.entries(threads()).find(([, v]) => v?.term
 // How a card's answer went, for its quiet line ("Allowed in the chat"); null for no decision
 // (the terminal asks instead).
 
+// Remote machine's data/chat-asks (same layout and protocol as service/asks.ts).
+const REMOTE_ASK_DIR = 'd="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/chat-asks"';
+const REMOTE_ASK_READ = `${REMOTE_ASK_DIR}
+t="$1"; shift
+for f in "$d/req/$t".*.json; do
+  [ -f "$f" ] || continue
+  n=\${f##*/}; n=\${n%.json}; p=\${n##*.}
+  [ -f "$d/ans/$n.json" ] && continue
+  if kill -0 "$p" 2>/dev/null; then
+    printf 'req\\t%s\\t' "$n"; tr '\\n\\t' '  ' < "$f"; echo
+  else
+    rm -f "$f"
+  fi
+done
+for n in "$@"; do
+  [ -f "$d/end/$n" ] && printf 'end\\t%s\\t%s\\n' "$n" "$(head -n 1 "$d/end/$n")"
+done; exit 0`;
+const REMOTE_ASK_ANSWER = `${REMOTE_ASK_DIR}
+mkdir -p "$d/ans" "$d/end"
+p=\${1##*.}
+[ -f "$d/req/$1.json" ] && [ ! -e "$d/ans/$1.json" ] && kill -0 "$p" 2>/dev/null || exit 3
+[ -z "$2" ] || printf '%s\\n' "$2" > "$d/end/$1"
+printf '%s' "$3" > "$d/ans/$1.json.tmp" && mv "$d/ans/$1.json.tmp" "$d/ans/$1.json"`;
+
 // An answer to a waiting hook (ask-hook.sh prints it as Claude's decision), the one way every
 // copy of a card delivers. First how it went (the hook's end/<id>), for the ask's other copies:
 // they read it once the request is gone.
 // Sends nothing, and says so, when the hook stopped waiting meanwhile (answered in the
 // terminal, timed out): its request is gone or its hook (the id's last part) has ended.
-// True when it was sent.
-async function answerAsk(dir, id, text, how) {
+// Returns "sent", "gone", or "error" (remote unreachable).
+async function answerAsk(dir, id, text, how, machine = null) {
+  if (machine) {
+    const r = await exec("sh", ["-c", REMOTE_ASK_ANSWER, "x", id, how ?? "", text], { on: machine, timeout: 10000 }).catch(() => null);
+    if (r?.code === 0) return "sent";
+    if (r?.code === 3) {
+      toast({ title: "Not sent", body: GONE });
+      return "gone";
+    }
+    toast({ title: "Not sent", body: `It didn't reach ${machine}: try again.` });
+    return "error";
+  }
   const r = await exec("sh", ["-c", 'p=${2##*.}; [ -f "$1/req/$2.json" ] && [ ! -e "$1/ans/$2.json" ] && kill -0 "$p" 2>/dev/null', "x", dir, id]).catch(() => null);
   if (!r || r.code !== 0) {
     toast({ title: "Not sent", body: GONE });
-    return false;
+    return "gone";
   }
   if (how) await writeTextFile(`${dir}/end/${id}`, `${how}\n`, null).catch(() => {});
   await writeTextFile(`${dir}/ans/${id}.json`, text, null).catch(() => {});
-  return true;
+  return "sent";
 }
 // The person's words keep the line breaks they typed: markdown joins single lines, so each one
 // becomes a hard break (outside code fences, which keep theirs).
@@ -454,7 +488,7 @@ export default class Chat extends View {
       this.anchor = null; this.pinned = true; this.stick = true;
       cx.notify();
     });
-    if (this.addr && !this.machine) cx.spawn(async (cx) => this.watchAsks(cx));
+    if (this.addr) cx.spawn(async (cx) => this.watchAsks(cx));
     // Keys (keys.json "mod:chat") and the header's buttons (pane-chat) for this chat.
     // At most 5 s per wait (one pending nextCommand), so a reload's old build ends at its next
     // cx use instead of staying in memory.
@@ -561,7 +595,12 @@ export default class Chat extends View {
     this.scroll.release();
     this.dict.cancel();
     if (this.call) await this.hangup();
-    if (!this.addr || this.machine) return;
+    if (!this.addr) return;
+    if (this.machine) {
+      const local = this.localAddr();
+      await exec("sh", ["-c", `${REMOTE_ASK_DIR}; rm -f "$d/open/$1"; for f in "$d/req/$1".*.json; do [ -f "$f" ] || continue; grep -q -- "$2" "$f" || : > "$d/ans/\${f##*/}"; done; true`, "x", local, QUESTION], { on: this.machine, timeout: 8000 }).catch(() => {});
+      return;
+    }
     await exec("sh", ["-c", 'rm -f "$1/open/$2"; for f in "$1/req/$2".*.json; do [ -f "$f" ] || continue; grep -q -- "$3" "$f" || : > "$1/ans/${f##*/}"; done; true', "x", this.askDir, this.addr, QUESTION]);
   }
 
@@ -614,31 +653,81 @@ export default class Chat extends View {
 
   // ---- Claude's permission asks -------------------------------------------------------------
 
+  // This terminal's id on its own machine (without "<machine>/").
+  localAddr() {
+    return this.machine && this.addr?.startsWith(`${this.machine}/`) ? this.addr.slice(this.machine.length + 1) : this.addr;
+  }
+
   // The hook's flag: this chat is showing. Touched every few seconds; stale after 15. From the
   // moment the chat knows its agent (not only once its conversation shows): an agent started
   // from here may ask in its first seconds, and without the flag the hook leaves it to the CLI.
   async flag() {
-    if (this.machine || !this.addr || this.phase === "ended") return;
+    if (!this.addr || this.phase === "ended") return;
+    if (this.machine) {
+      const local = this.localAddr();
+      await exec("sh", ["-c", `${REMOTE_ASK_DIR}; mkdir -p "$d/open" "$d/req" "$d/ans" && touch "$d/open/$1"`, "x", local], { on: this.machine, timeout: 8000 }).catch(() => {});
+      return;
+    }
     await exec("sh", ["-c", 'mkdir -p "$1/open" "$1/req" "$1/ans" && touch "$1/open/$2"', "x", this.askDir, this.addr]);
   }
 
   async watchAsks(cx) {
-    // One watcher per chat: it reads this.addr each time round.
+    // One watcher per chat: it reads this.addr (and this.machine) each time round.
     if (this.asksOn) return;
     this.asksOn = true;
-    await exec("sh", ["-c", 'mkdir -p "$1/open" "$1/req" "$1/ans"', "x", this.askDir]).catch(() => {});
+    if (!this.machine) await exec("sh", ["-c", 'mkdir -p "$1/open" "$1/req" "$1/ans"', "x", this.askDir]).catch(() => {});
     for (;;) {
       try { await this.readAsks(cx); } catch {}
-      // One watch at a time, as for the log.
-      this.askWatch ??= watchFolder(`${this.askDir}/req`).finally(() => { this.askWatch = null; });
-      await Promise.race([this.askWatch, cx.sleep(5000)]);
+      if (this.machine) {
+        await cx.sleep(3000);
+      } else {
+        // One watch at a time, as for the log.
+        this.askWatch ??= watchFolder(`${this.askDir}/req`).finally(() => { this.askWatch = null; });
+        await Promise.race([this.askWatch, cx.sleep(5000)]);
+      }
     }
   }
 
   async readAsks(cx) {
+    if (!this.addr) return;
+    if (this.machine) {
+      const local = this.localAddr();
+      const prevIds = this.asks.map((a) => a.id);
+      const r = await exec("sh", ["-c", REMOTE_ASK_READ, "x", local, ...prevIds], { on: this.machine, timeout: 8000 }).catch(() => null);
+      // Out of reach: keep what is open as it was.
+      if (!r || r.code !== 0) return;
+      const reqs = new Map(), ends = new Map();
+      for (const line of r.stdout.split("\n")) {
+        const [kind, id, ...rest] = line.split("\t");
+        if (!id || !/^[\w.-]+$/.test(id)) continue;
+        if (kind === "req") reqs.set(id, rest.join("\t"));
+        else if (kind === "end" && rest.join("\t").trim()) ends.set(id, rest.join("\t").trim());
+      }
+      const ids = [...reqs.keys()].sort();
+      const kept = this.asks.filter((a) => reqs.has(a.id));
+      for (const a of this.asks.filter((a) => !reqs.has(a.id))) {
+        this.askEnded(a, ends.get(a.id) || "No longer waiting");
+      }
+      let added = false;
+      for (const id of ids) {
+        if (kept.some((a) => a.id === id)) continue;
+        let req = null;
+        try { req = JSON.parse(reqs.get(id) ?? ""); } catch {}
+        const w = req ? words(req) : { kind: "permission", title: "Claude asks for something the chat can't read", detail: "", unread: true };
+        kept.push({ id, req, words: w });
+        added = true;
+      }
+      if (added || kept.length !== this.asks.length) {
+        this.asks = kept;
+        this.cards.keep(kept.map((a) => a.id));
+        if (added) this.askAlert();
+        cx.notify();
+      }
+      return;
+    }
     // Each request is named <terminal>.<time>.<hook pid>: one whose hook was killed (Claude or
-    // Codex stopped it) is gone, so drop its file.
-    const r = await exec("sh", ["-c", 'cd "$1/req" 2>/dev/null || exit 0; for f in "$2".*.json; do [ -f "$f" ] || continue; p=${f%.json}; p=${p##*.}; if kill -0 "$p" 2>/dev/null; then echo "$f"; else rm -f "$f"; fi; done; true', "x", this.askDir, this.addr]);
+    // Codex stopped it) is gone, so drop its file. Skip one whose answer has already been written.
+    const r = await exec("sh", ["-c", 'cd "$1/req" 2>/dev/null || exit 0; for f in "$2".*.json; do [ -f "$f" ] || continue; [ -f "$1/ans/$f" ] && continue; p=${f%.json}; p=${p##*.}; if kill -0 "$p" 2>/dev/null; then echo "$f"; else rm -f "$f"; fi; done; true', "x", this.askDir, this.addr]);
     const ids = r.stdout.split("\n").filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5));
     const kept = this.asks.filter((a) => ids.includes(a.id));
     // Gone without an answer from here: the hook says how (data/chat-asks/end/<id>: answered
@@ -705,11 +794,12 @@ export default class Chat extends View {
     // A task worker's ask may show in its Coordinator's chat too: that copy reads how it went.
     // Its quiet line once it's known to have gone (GONE when it came too late).
     cx.spawn(async () => {
-      const sent = await answerAsk(this.askDir, ask.id, text, howAnswered(ask, text, this.thread || this.t?.labels?.["herdr.task"] ? "in the task's chat" : "in its chat"));
-      if (!sent) this.askEnded(ask, GONE);
-      else if (how) this.askEnded(ask, how);
+      const sent = await answerAsk(this.askDir, ask.id, text, howAnswered(ask, text, this.thread || this.t?.labels?.["herdr.task"] ? "in the task's chat" : "in its chat"), this.machine);
+      if (sent === "gone") this.askEnded(ask, GONE);
+      else if (sent === "sent" && how) this.askEnded(ask, how);
+      else if (sent === "error" && !this.asks.some((a) => a.id === ask.id)) this.asks = [...this.asks, ask];
       cx.notify();
-      await this.stoppedLine(ask, cx);
+      if (sent === "sent") await this.stoppedLine(ask, cx);
     });
   }
 
@@ -717,7 +807,13 @@ export default class Chat extends View {
   async stoppedLine(ask, cx) {
     if (ask.words.kind !== "questions") return;
     await cx.sleep(2500);
-    const line = (await readTextFile(`${this.askDir}/end/${ask.id}`).catch(() => null))?.trim();
+    let line = null;
+    if (this.machine) {
+      const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; [ -f "$d/end/$1" ] && head -n 1 "$d/end/$1"; true`, "x", ask.id], { on: this.machine, timeout: 8000 }).catch(() => null);
+      line = r?.stdout?.trim() || null;
+    } else {
+      line = (await readTextFile(`${this.askDir}/end/${ask.id}`).catch(() => null))?.trim();
+    }
     if (!line || !STOPPED.test(line)) return;
     this.askEnds = this.askEnds.filter((e) => e.id !== ask.id);
     this.askEnded(ask, line);
@@ -813,17 +909,21 @@ export default class Chat extends View {
     const f = this.activeFrame();
     if (f?.workerTasks) return f.workerTasks;
     const space = this.assistant(), out = new Map();
-    if (space && !this.machine) {
+    if (space) {
+      const m = this.machine;
       for (const x of this.spaceTasks ?? []) {
         if ((x.space ?? x.queue?.space) !== space || !x.ref) continue;
-        for (const a of x.live ?? []) if (a.address && !out.has(a.address)) out.set(a.address, x);
+        for (const a of x.live ?? []) {
+          const addr = m && a.address && !String(a.address).includes("/") ? `${m}/${a.address}` : a.address;
+          if (addr && !out.has(addr)) out.set(addr, x);
+        }
       }
     }
     if (f) f.workerTasks = out;
     return out;
   }
 
-  // The worker asks to show now, one per task, in its rows' order. From render: a request not
+  // The worker asks to show now, in their tasks' rows' order. From render: a request not
   // read yet is read right after; one gone without an answer from here gets its quiet line.
   workerAsks(cx) {
     const by = this.workerTasks();
@@ -839,16 +939,29 @@ export default class Chat extends View {
       cx.timer.after(0, (cx) => cx.spawn(async (cx) => {
         for (const a of gone) {
           if (a.answered) continue;
-          const how = (await readTextFile(`${this.askDir}/end/${a.id}`).catch(() => null))?.trim();
+          let how = null;
+          if (a.machine && a.local) {
+            const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; [ -f "$d/end/$1" ] && head -n 1 "$d/end/$1"; true`, "x", a.local], { on: a.machine, timeout: 8000 }).catch(() => null);
+            how = r?.stdout?.trim() || null;
+          } else {
+            how = (await readTextFile(`${this.askDir}/end/${a.id}`).catch(() => null))?.trim();
+          }
           this.workerAskEnded(a, how || "No longer waiting");
         }
         for (const a of unread) {
           const x = by.get(a.terminal);
+          let raw = null;
+          if (a.machine && a.local) {
+            const r = await exec("sh", ["-c", `${REMOTE_ASK_DIR}; cat "$d/req/$1.json" 2>/dev/null; true`, "x", a.local], { on: a.machine, timeout: 8000 }).catch(() => null);
+            raw = r?.stdout ?? null;
+          } else {
+            raw = await readTextFile(`${this.askDir}/req/${a.id}.json`).catch(() => null);
+          }
           let req = null;
-          try { req = JSON.parse((await readTextFile(`${this.askDir}/req/${a.id}.json`).catch(() => null)) ?? ""); } catch {}
+          try { req = JSON.parse(raw ?? ""); } catch {}
           const w = req ? words(req) : { kind: "permission", title: "Claude asks for something the chat can't read", detail: "", unread: true };
           this.readingAsks.delete(a.id);
-          if ((shared("inbox.asks") ?? []).some((b) => b.id === a.id)) this.shownAsks.set(a.id, { id: a.id, terminal: a.terminal, req, words: w, ref: x.ref, title: x.title, at: Date.now() });
+          if ((shared("inbox.asks") ?? []).some((b) => b.id === a.id)) this.shownAsks.set(a.id, { id: a.id, local: a.local ?? null, machine: a.machine ?? null, terminal: a.terminal, req, words: w, ref: x.ref, title: x.title, at: Date.now() });
         }
         cx.notify();
       }));
@@ -857,15 +970,15 @@ export default class Chat extends View {
     const rankMap = new Map();
     for (let i = 0; i < order.length; i++) rankMap.set(order[i], i);
     const rank = (a) => rankMap.get(a.ref) ?? order.length;
-    const out = [], seenRefs = new Set();
+    const out = [], hasAsk = new Set();
     for (const a of [...this.shownAsks.values()].sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1))) {
-      if (!this.answeredAsks.has(a.id) && !seenRefs.has(a.ref)) { seenRefs.add(a.ref); out.push(a); }
+      if (!this.answeredAsks.has(a.id)) { hasAsk.add(a.ref); out.push(a); }
     }
     // A worker asking for a secret (secret-card.js): its masked card too, when it asks nothing else.
     for (const [address, x] of by) {
       for (const s of this.secretCards.items(address, this.termOf(address))) {
-        if (!seenRefs.has(x.ref)) {
-          seenRefs.add(x.ref);
+        if (!hasAsk.has(x.ref)) {
+          hasAsk.add(x.ref);
           out.push({ id: `secret:${address}:${s.name}`, terminal: address, ref: x.ref, title: x.title, words: { kind: "secret", title: `Secret: ${s.name}` }, secret: s });
         }
       }
@@ -880,9 +993,10 @@ export default class Chat extends View {
     const how = howAnswered(ask, text, "here");
     cx.notify();
     cx.spawn(async () => {
-      const sent = await answerAsk(this.askDir, ask.id, text, howAnswered(ask, text, "in the Coordinator's chat"));
-      if (!sent) this.workerAskEnded(ask, GONE);
-      else if (how) {
+      const sent = await answerAsk(this.askDir, ask.local ?? ask.id, text, howAnswered(ask, text, "in the Coordinator's chat"), ask.machine ?? null);
+      if (sent === "gone") this.workerAskEnded(ask, GONE);
+      else if (sent === "error") { this.answeredAsks.delete(ask.id); ask.answered = false; }
+      else if (sent === "sent" && how) {
         // Questions say what was answered (the worker's log isn't in this chat).
         let picked = "";
         try { picked = Object.values(JSON.parse(text).hookSpecificOutput?.decision?.updatedInput?.answers ?? {}).join("; "); } catch {}
@@ -1639,7 +1753,7 @@ export default class Chat extends View {
     this.phase = "finding";
     this.lookFail = null;
     cx.spawn(async (cx) => this.follow(cx));
-    if (!this.machine) cx.spawn(async (cx) => this.watchAsks(cx));
+    cx.spawn(async (cx) => this.watchAsks(cx));
     cx.notify();
   }
 
@@ -2758,13 +2872,13 @@ export default class Chat extends View {
     const screenEnds = [[this.addr, null], ...wt].flatMap(([addr, x]) => (addr ? cardsOf(addr, screens) : [])
       .filter((c) => c.state !== "open").map((c) => ({ at: x?.ref ? this.afterNews(x.ref, c.opened) : c.opened,
         row: { kind: "askend", id: `se:${c.id}`, text: `${x?.ref ? `${x.ref} · ` : ""}${c.cli}'s start screen · ${c.how}` } })));
-    // Cards waiting on the person, in the timeline at their moment (DECISIONS, Chat): this
-    // agent's own question in place of its "Asked you" line, the rest by time.
-    const ownQ = cards.find((c) => c.question && c.owner === this.cards);
-    let qAt = -1;
-    if (ownQ) for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "ask" && (!items[i].closed || items[i].closed === "parked")) { qAt = i; break; }
+    // Cards waiting on the person, in the timeline at their moment (DECISIONS, Chat): each of this
+    // agent's own waiting questions replaces its own "Asked you" line; the rest go by time.
+    const ownQs = cards.filter((c) => c.question && c.owner === this.cards);
+    const ownQAt = ownQs.length ? matchQuestionItems(items, ownQs.map((c) => ({ card: c, text: askText(c.ask), at: c.at }))) : new Map();
+    const matchedCards = new Set(ownQAt.values());
     const tasks = [...news.extra, ...this.askEnds.map((e) => ({ at: e.at, row: { kind: "askend", id: `ae:${e.id}`, text: `${e.title} · ${e.how}` } })), ...screenEnds,
-      ...cards.filter((c) => !(c === ownQ && qAt >= 0)).map((c) => ({ at: c.at, card: c }))]
+      ...cards.filter((c) => !matchedCards.has(c)).map((c) => ({ at: c.at, card: c }))]
       .sort((a, b) => a.at - b.at);
 
     // Tail-incremental prefix reuse: when only the last item streamed or new item(s) were appended
@@ -2772,7 +2886,7 @@ export default class Chat extends View {
     const prevMemo = this.rowsMemo;
     const prevPre = prevMemo?.prefix ?? null;
     const canReusePrefix = Boolean(
-      prevPre && !ownQ && !prevPre.hasPendingArt &&
+      prevPre && !ownQs.length && !prevPre.hasPendingArt &&
       items.length > prevPre.itemCount &&
       prevPre.baseSig.every((v, i) => v === baseSig[i]) &&
       items[prevPre.itemCount - 1]?.id === prevPre.itemId &&
@@ -2832,7 +2946,8 @@ export default class Chat extends View {
       }
       let x = items[i];
       while (ti < tasks.length && x.at && tasks[ti].at < x.at) { dated(tasks[ti].at); put(tasks[ti++]); }
-      if (i === qAt) { putCard(ownQ); continue; }
+      const matchedQ = ownQAt.get(i);
+      if (matchedQ) { dated(x.at || matchedQ.at); putCard(matchedQ); continue; }
       if (x.kind === "news") { const r = news.inline.get(x.id); if (r) { dated(x.at); out.push(r); } continue; }
       if (x.kind !== "mark") dated(x.at);
       if (x.kind === "artifact") {

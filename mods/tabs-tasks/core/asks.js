@@ -106,3 +106,64 @@ export const GONE = "That question was already answered or closed, so nothing wa
 
 // A hook request that is a question, as grep finds it in the request's file (ask-hook.sh checks the same).
 export const QUESTION = '"tool_name" *: *"AskUserQuestion"';
+
+// A question ask's combined text, matching how core/chat-log.js builds { kind: "ask", text }.
+export function askText(ask) {
+  const qs = ask?.words?.questions;
+  if (Array.isArray(qs) && qs.length) return qs.map((q) => q?.text).filter(Boolean).join("\n\n");
+  const raw = ask?.req?.tool_input?.questions;
+  if (Array.isArray(raw) && raw.length) return raw.map((q) => q?.question).filter(Boolean).join("\n\n");
+  return String(ask?.words?.title ?? "");
+}
+
+// Matches each waiting question card to its own open/parked "ask" item in the conversation log
+// (returns Map<itemIndex, card>). Each card claims at most one item and vice versa; unmatched
+// cards stay out of the map so callers still show them by timestamp rather than losing them or
+// overwriting an unrelated question's line.
+export function matchQuestionItems(items, entries) {
+  const matched = new Map();
+  if (!Array.isArray(items) || !Array.isArray(entries) || !entries.length) return matched;
+  const openIdx = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it?.kind === "ask" && (!it.closed || it.closed === "parked")) openIdx.push(i);
+  }
+  if (!openIdx.length) return matched;
+  const usedItems = new Set();
+  const usedEntries = new Set();
+  // Match newest waiting cards first so if the same question was asked earlier (already answered)
+  // and asked again now (still waiting), the waiting card claims the newer log entry.
+  const order = entries.map((e, idx) => ({ e, idx })).sort((a, b) => (b.e.at ?? 0) - (a.e.at ?? 0) || b.idx - a.idx);
+  const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const pick = (entry, eq) => {
+    let best = -1, bestDiff = Infinity;
+    for (let k = openIdx.length - 1; k >= 0; k--) {
+      const i = openIdx[k];
+      if (usedItems.has(i) || !eq(items[i].text, entry.text)) continue;
+      const iat = items[i].at, eat = entry.at;
+      if (iat > 0 && eat > 0) {
+        const diff = Math.abs(iat - eat);
+        if (diff < bestDiff) { bestDiff = diff; best = i; }
+      } else {
+        return i;
+      }
+    }
+    return best;
+  };
+  for (const { e, idx } of order) {
+    if (!e?.text) continue;
+    const i = pick(e, (a, b) => a === b);
+    if (i >= 0) { matched.set(i, e.card); usedItems.add(i); usedEntries.add(idx); }
+  }
+  for (const { e, idx } of order) {
+    if (usedEntries.has(idx) || !norm(e?.text)) continue;
+    const i = pick(e, (a, b) => norm(a) === norm(b));
+    if (i >= 0) { matched.set(i, e.card); usedItems.add(i); usedEntries.add(idx); }
+  }
+  for (const { e, idx } of order) {
+    if (usedEntries.has(idx) || !norm(e?.text)) continue;
+    const i = pick(e, (a, b) => norm(String(a ?? "").split("\n")[0]) === norm(b));
+    if (i >= 0) { matched.set(i, e.card); usedItems.add(i); usedEntries.add(idx); }
+  }
+  return matched;
+}

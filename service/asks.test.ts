@@ -163,3 +163,87 @@ test("a late answer sends nothing: the hook stopped waiting (answered in the ter
   await expect(again.answer(`t31.100.${P}`, { choice: 0 })).rejects.toThrow("nothing was sent");
   expect(readFileSync(join(dir, "ans", `t31.100.${P}.json`), "utf8")).toBe("first");
 });
+
+test("three waiting questions each replace their own log line with an answerable card, and answered ones stay in place", async () => {
+  const mkReq = (question: string, header: string, opts: string[]) => ({
+    tool_name: "AskUserQuestion",
+    tool_input: { questions: [{ question, header, options: opts.map((label) => ({ label })) }] },
+  });
+  put(`t40.1700000100.${P}`, mkReq("Merge branch one?", "One", ["Merge", "Hold"]));
+  put(`t40.1700000200.${P}`, mkReq("Merge branch two?", "Two", ["Ship", "Wait"]));
+  put(`t40.1700000300.${P}`, mkReq("Run phone test?", "Phone", ["Now", "Later"]));
+  const asks = new Asks();
+  asks.start();
+  const c = new Compat() as any;
+  c.asks = asks;
+  c.chats.set("p:sp1", "t40");
+  const conv = {
+    items: [
+      { kind: "ask", id: "q0", text: "Older already answered?", closed: "parked", at: 1700000050_000 },
+      { kind: "agent", id: "a0", text: "Moving on.", at: 1700000060_000 },
+      { kind: "ask", id: "q1", text: "Merge branch one?", closed: "parked", at: 1700000100_000 },
+      { kind: "agent", id: "a1", text: "Next update.", at: 1700000150_000 },
+      { kind: "ask", id: "q2", text: "Merge branch two?", closed: "parked", at: 1700000200_000 },
+      { kind: "agent", id: "a2", text: "Another update.", at: 1700000250_000 },
+      { kind: "ask", id: "q3", text: "Run phone test?", closed: "parked", at: 1700000300_000 },
+    ],
+  };
+  const chat = c.chat("p:sp1", { conv, start: 0, addr: "t40", kind: "claude" }, { state: "live", status: { state: "done" } });
+  const cards = chat.messages.filter((m: any) => m.question);
+  const asked = chat.messages.filter((m: any) => m.asked);
+  expect(cards.map((m: any) => [m.question.title, m.question.choices.map((x: any) => x.label), m.at])).toEqual([
+    ["Merge branch one?", ["Merge", "Hold"], 1700000100_000],
+    ["Merge branch two?", ["Ship", "Wait"], 1700000200_000],
+    ["Run phone test?", ["Now", "Later"], 1700000300_000],
+  ]);
+  // Only the already-answered question stays as an "Asked you" box, and it keeps its real timestamp (not 0).
+  expect(asked.map((m: any) => [m.text, m.asked, m.at])).toEqual([
+    ["Older already answered?", "parked", 1700000050_000],
+  ]);
+
+  // Answering the middle question closes only that card; the other two stay answerable.
+  await asks.answer(`t40.1700000200.${P}`, { choice: 0 });
+  const after = c.chat("p:sp1", { conv, start: 0, addr: "t40", kind: "claude" }, { state: "live", status: { state: "done" } });
+  expect(after.messages.filter((m: any) => m.question).map((m: any) => m.question.title)).toEqual([
+    "Merge branch one?",
+    "Run phone test?",
+  ]);
+  expect(after.messages.filter((m: any) => m.asked).map((m: any) => m.text)).toEqual([
+    "Older already answered?",
+    "Merge branch two?",
+  ]);
+});
+
+test("a coordinator chat shows all waiting questions of a task worker, and Needs you lists tab asks with their place", () => {
+  const mkReq = (question: string) => ({
+    tool_name: "AskUserQuestion",
+    tool_input: { questions: [{ question, header: question, options: [{ label: "Yes" }, { label: "No" }] }] },
+  });
+  put(`t41.1700000100.${P}`, mkReq("Worker question 1?"));
+  put(`t41.1700000200.${P}`, mkReq("Worker question 2?"));
+  put(`t42.1700000300.${P}`, mkReq("Tab question?"));
+  const asks = new Asks();
+  asks.start();
+  const c = new Compat() as any;
+  c.asks = asks;
+  const snap = c.snapshot({
+    host: "srv",
+    user: "me",
+    machines: [],
+    spaces: [{
+      id: "sp1", name: "general", folder: "/g", assistant: "t40c", assistantStatus: "done",
+      tabs: [{ id: "tb1", name: "Throwaway", terminals: ["t42"] }],
+    }],
+    sections: [],
+    rows: [{ section: "working", space: "sp1", worker: "t41", ref: "GENE-189", folder: "/g", slug: "g", id: 189, title: "Fix cards" }],
+  });
+  const tabNeed = snap.needs.find((n: any) => n.chat === "t:t42");
+  expect(tabNeed?.place).toBe("sp1");
+  expect(snap.needs.filter((n: any) => n.task === "GENE-189").length).toBe(2);
+
+  const coordChat = c.chat("p:sp1", { conv: { items: [] }, start: 0, addr: "t40c", kind: "claude" }, { state: "live", status: { state: "done" } });
+  expect(coordChat.messages.filter((m: any) => m.question).map((m: any) => m.question.title)).toEqual([
+    "Worker question 1?",
+    "Worker question 2?",
+  ]);
+});

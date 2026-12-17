@@ -1271,7 +1271,9 @@ export default class Tasks extends View {
       if (it.kind !== "ask" || this.asks.has(it.id) || this.reading.has(it.id)) continue;
       this.reading.add(it.id);
       cx.spawn(async (cx) => {
-        const text = await readTextFile(`${ASKS()}/req/${it.id}.json`).catch(() => null);
+        const text = it.machine && it.local
+          ? (await exec("sh", ["-c", 'cat "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/chat-asks/req/$1.json" 2>/dev/null; true', "x", it.local], { on: it.machine, timeout: 8000 }).catch(() => null))?.stdout ?? null
+          : await readTextFile(`${ASKS()}/req/${it.id}.json`).catch(() => null);
         let req = null;
         try { req = JSON.parse(text ?? ""); } catch {}
         this.asks.set(it.id, req ? { ...words(req), reason: reqReason(req) } : null);

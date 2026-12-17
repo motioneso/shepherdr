@@ -108,10 +108,12 @@ const askCall = { type: "tool_use", id: "toolu_q", name: "AskUserQuestion", inpu
 const resultOf = (content) => ({ parentUuid: null, isSidechain: false, type: "user",
   message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_q", content, is_error: true }] }, uuid: `r${n++}`, timestamp: at });
 
-test("a question parked on its card stays open after the hook refuses the call", async () => {
+test("a question parked on its card stays open after the hook refuses the call and keeps its timestamp", async () => {
   const c = await read([person, reply("mq", [askCall]),
     resultOf("Your question \"Colour\" is on Ben's card. It does not block you. His answer will come later as a message that names the question.")]);
-  expect(c.items.find((x) => x.kind === "ask").closed).toBe("parked");
+  const q = c.items.find((x) => x.kind === "ask");
+  expect(q.closed).toBe("parked");
+  expect(q.at).toBe(Date.parse(at));
 });
 
 test("a question closed by Claude itself still reads as dismissed", async () => {

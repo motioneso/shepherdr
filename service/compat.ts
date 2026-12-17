@@ -9,8 +9,10 @@ import * as SPc from "../core/spaces.js";
 import { kindOf as kindOfTerm } from "../core/chat-reader.js";
 import * as CL from "../core/chat-log.js";
 import * as CV from "../core/chat-view.js";
+import * as ASKc from "../core/asks.js";
 const { summary, names } = CL as any;
 const { senderName, briefLabel, newsTimeline, resolveArtifacts, unsigned } = CV as any;
+const { askText, matchQuestionItems } = ASKc as any;
 import { mentionedIn } from "../core/send.js";
 import * as SCc from "../core/screens.js";
 const { SCREEN } = SCc as any;
@@ -406,12 +408,13 @@ export class Compat {
 
     // hook asks waiting on the person: each a Need with its card
     const keyOf = new Map([...chats].map(([k, a]) => [a, k]));
+    const placeForChat = (key: string) => (places.find((p) => p.chat === key) ?? places.find((p) => p.tabs?.some((tab) => tab.term === key)))?.id ?? "";
     for (const a of this.asks?.open.values() ?? []) {
       const key = keyOf.get(a.terminal);
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
       if (task && tasks.find((x) => x.id === task)?.status === "hold") continue; // a held task asks quietly
-      const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : places.find((p) => p.chat === key)?.id ?? "";
+      const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : placeForChat(key);
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, question: this.question(a, key) });
     }
 
@@ -420,7 +423,7 @@ export class Compat {
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
       if (task && tasks.find((x) => x.id === task)?.status === "hold") continue;
-      const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : places.find((p) => p.chat === key)?.id ?? "";
+      const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : placeForChat(key);
       needs.push({ id: `secret:${a.address}:${a.name}`, chat: key, place, ...(task ? { task } : {}), at: Date.now(), secret: this.secretAsk(a) });
     }
 
@@ -539,10 +542,13 @@ export class Compat {
     const own = this.chats.get(key);
     // what pages sent it, known again in the log: the page's id comes back on it
     const sends = (own && this.sends.get(own)) || [], takenSends = new Set<string>();
-    const asking = !!own && (this.asks?.of(own) ?? []).some((a: any) => a.words?.kind === "questions");
-    // the newest open or parked question is the one the card stands in for
-    let cardAt = -1;
-    if (asking) for (let j = items.length - 1; j >= 0; j--) if (items[j].kind === "ask" && (!items[j].closed || items[j].closed === "parked")) { cardAt = j; break; }
+    const ownAsks = own ? this.asks?.of(own) ?? [] : [];
+    const ownQAsks = ownAsks.filter((a: any) => a.words?.kind === "questions");
+    // Each waiting question card replaces its own open/parked "Asked you" line in place.
+    const matchedAsks: Map<number, any> = ownQAsks.length
+      ? matchQuestionItems(items, ownQAsks.map((a: any) => ({ card: a, text: askText(a), at: a.at })))
+      : new Map();
+    const placedAsks = new Set(matchedAsks.values());
     // a Coordinator started from its chat with the person's words: what they asked (data/chat-first, as the window's)
     const ft = reader.start === 0 && items[0]?.kind === "user" ? this.firstTask(t, own)?.trim() : null;
     for (const [i, raw] of items.entries()) {
@@ -583,9 +589,12 @@ export class Compat {
       }
       else if (x.kind === "agent" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, ...reactions });
       else if (x.kind === "error" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, error: true });
-      // its own question asked now shows as its card (at the end), in place of its "Asked you" box, as the window's
-      else if (x.kind === "ask" && (!x.closed || x.closed === "parked") && asking && i === cardAt) continue;
-      else if (x.kind === "ask" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at, asked: x.closed === "answered" ? "answered" : x.closed === "parked" ? "parked" : x.closed ? "dismissed" : "open" });
+      // Each waiting question card replaces its own "Asked you" box in place, at its own moment, as the window's.
+      else if (x.kind === "ask" && matchedAsks.has(i)) {
+        const a = matchedAsks.get(i);
+        messages.push({ id: `ask:${a.id}`, who: "agent", at: x.at || a.at || at, question: this.question(a, key) });
+      }
+      else if (x.kind === "ask" && x.text) messages.push({ id: x.id, who: "agent", text: x.text, at: x.at || at, asked: x.closed === "answered" ? "answered" : x.closed === "parked" ? "parked" : x.closed ? "dismissed" : "open" });
       else if (x.kind === "news" && x.ref) {
         // a task's news line in its Coordinator's chat (<herdr-news task=… event=…>), as it was said
         const e = inline.get(x.id);
@@ -615,8 +624,8 @@ export class Compat {
       for (const [n, path] of (s?.files ?? []).entries()) messages.push({ id: `${q.id}:f${n}`, file: { name: path.split("/").pop() ?? "image", path }, ...mark } as Message);
       if (!s && q.images) messages.push({ id: `${q.id}:n`, images: q.images, ...mark } as Message);
     }
-    // what the agent asks now, as cards at the end of its chat
-    for (const a of addr ? this.asks?.of(addr) ?? [] : []) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: this.question(a, key) });
+    // what the agent asks now (permissions, plans, and any waiting question not in this log page yet)
+    for (const a of addr ? this.asks?.of(addr) ?? [] : []) if (!placedAsks.has(a)) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: this.question(a, key) });
     for (const a of (this.secrets?.asks() ?? []).filter((x) => x.address === addr)) messages.push({ id: `secret:${a.address}:${a.name}`, who: "agent", at: Date.now(), secret: this.secretAsk(a) } as Message);
     // asks that closed, as the window's quiet lines ("✓ Run: npm test · Allowed in the chat"); a question's own line is
     // its "Asked you" box, from the log
@@ -631,14 +640,14 @@ export class Compat {
       }
     };
     if (addr) screens(addr, null);
-    // a Coordinator's chat: its tasks' workers' asks on their own cards, headed by their task (one per task, its oldest),
+    // a Coordinator's chat: its tasks' workers' asks on their own cards, headed by their task,
     // their secrets, their start screens, and how each closed
     if (space) for (const r of spaceRows.filter((r) => r.worker)) {
       const id = (this as any).rowIds?.get(`${r.machine ?? ""}:${r.folder}:${r.ref}`) ?? taskId(r);
       const by = { ref: r.ref, title: r.title, chat: `${id}/worker` };
-      const a = (this.asks?.of(r.worker) ?? []).sort((p: any, q: any) => p.at - q.at)[0];
-      if (a) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: { ...this.question(a, key), by } as any });
-      else for (const s of (this.secrets?.asks() ?? []).filter((x) => x.address === r.worker)) messages.push({ id: `secret:${s.address}:${s.name}`, who: "agent", at: Date.now(), secret: { ...this.secretAsk(s), by } } as Message);
+      const wasks = (this.asks?.of(r.worker) ?? []).sort((p: any, q: any) => (p.at - q.at) || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
+      for (const a of wasks) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: { ...this.question(a, key), by } as any });
+      if (!wasks.length) for (const s of (this.secrets?.asks() ?? []).filter((x) => x.address === r.worker)) messages.push({ id: `secret:${s.address}:${s.name}`, who: "agent", at: Date.now(), secret: { ...this.secretAsk(s), by } } as Message);
       for (const e of (this.asks as any)?.endsOf?.(r.worker) ?? []) messages.push(quiet(`ae:${e.id}`, e.at, `${r.ref} · ${e.title} · ${e.how}`));
       screens(r.worker, r.ref, by);
     }

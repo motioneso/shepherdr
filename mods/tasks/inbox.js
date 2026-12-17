@@ -113,23 +113,49 @@ async function flags() {
   if (off.length) await exec("sh", ["-c", 'cd "$1/open" && shift && touch -- "$@"', "x", ASKS(), ...off]);
 }
 
-// The waiting requests (<terminal>.<time>.<hook pid>.json): one whose hook is gone is dropped.
+// The waiting requests (<terminal>.<time>.<hook pid>.json), here and on connected machines:
+// one whose hook is gone is dropped.
+const REMOTE_ASKS = 'd="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/chat-asks"; [ -d "$d/req" ] || exit 0; for f in "$d"/req/*.json; do [ -f "$f" ] || continue; n=${f##*/}; n=${n%.json}; [ -f "$d/ans/$n.json" ] && continue; p=${n##*.}; if kill -0 "$p" 2>/dev/null; then if grep -q -- "$1" "$f"; then echo "$n.json q"; else echo "$n.json"; fi; fi; done; true';
+const remoteAsksCache = new Map();
 async function readAsks() {
   // Each line: the file, then " q" when it is a question.
-  const r = await exec("sh", ["-c", 'cd "$1/req" 2>/dev/null || exit 0; for f in *.json; do [ -f "$f" ] || continue; p=${f%.json}; p=${p##*.}; if kill -0 "$p" 2>/dev/null; then if grep -q -- "$2" "$f"; then echo "$f q"; else echo "$f"; fi; else rm -f "$f"; fi; done; true', "x", ASKS(), QUESTION]);
+  const r = await exec("sh", ["-c", 'cd "$1/req" 2>/dev/null || exit 0; for f in *.json; do [ -f "$f" ] || continue; [ -f "$1/ans/$f" ] && continue; p=${f%.json}; p=${p##*.}; if kill -0 "$p" 2>/dev/null; then if grep -q -- "$2" "$f"; then echo "$f q"; else echo "$f"; fi; else rm -f "$f"; fi; done; true', "x", ASKS(), QUESTION]);
   const lines = r.stdout.split("\n").map((l) => l.split(" ")).filter(([f]) => f.endsWith(".json")).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const asks = lines.map(([f, q]) => ({ id: f.slice(0, -5), terminal: f.split(".")[0], question: q === "q" }));
   // A permission or plan that came on screen as a terminal goes back to it; a question stays.
   for (const a of asks) if (!a.question && onScreen(a.terminal)) await release(a.id);
   const left = asks.filter((a) => a.question || !onScreen(a.terminal)).map(({ id, terminal }) => ({ id, terminal }));
-  // A few seconds in, an ask Herdr shows no agent waiting for gets its own alert.
-  const now = Date.now();
-  for (const a of left) {
-    if (!seenAt.has(a.id)) seenAt.set(a.id, now);
-    else if (now - seenAt.get(a.id) >= 3000 && !alerted.has(a.id)) { alerted.add(a.id); alert(a).catch(() => {}); }
+  // Connected machines' waiting asks (e.g. a Mac window viewing server agents).
+  // Publish local asks + cached remote asks first so a slow remote machine never delays local cards,
+  // then refresh remote machines in parallel with a bounded timeout.
+  const remoteMachines = [...new Set(terminals().filter((k) => k.state === "live" && String(k.address).includes("/")).map((k) => k.address.split("/")[0]))].filter((m) => /^[\w.-]+$/.test(m));
+  for (const m of [...remoteAsksCache.keys()]) if (!remoteMachines.includes(m)) remoteAsksCache.delete(m);
+  const publish = () => {
+    const all = [...left];
+    for (const m of remoteMachines) for (const a of remoteAsksCache.get(m) ?? []) all.push(a);
+    // A few seconds in, an ask Herdr shows no agent waiting for gets its own alert.
+    const now = Date.now();
+    for (const a of all) {
+      if (!seenAt.has(a.id)) seenAt.set(a.id, now);
+      else if (now - seenAt.get(a.id) >= 3000 && !alerted.has(a.id)) { alerted.add(a.id); alert(a).catch(() => {}); }
+    }
+    for (const id of seenAt.keys()) if (!all.some((a) => a.id === id)) { seenAt.delete(id); alerted.delete(id); }
+    put("inbox.asks", all);
+  };
+  publish();
+  if (remoteMachines.length) {
+    await Promise.all(remoteMachines.map(async (m) => {
+      const rr = await exec("sh", ["-c", REMOTE_ASKS, "x", QUESTION], { on: m, timeout: 8000 }).catch(() => null);
+      if (rr?.code === 0) {
+        const rlines = rr.stdout.split("\n").map((l) => l.split(" ")).filter(([f]) => f.endsWith(".json")).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        remoteAsksCache.set(m, rlines.map(([f]) => {
+          const local = f.slice(0, -5);
+          return { id: `${m}/${local}`, local, machine: m, terminal: `${m}/${local.split(".")[0]}` };
+        }));
+      }
+    }));
+    publish();
   }
-  for (const id of seenAt.keys()) if (!left.some((a) => a.id === id)) { seenAt.delete(id); alerted.delete(id); }
-  put("inbox.asks", left);
 }
 
 // No decision: Claude asks in its terminal.
@@ -143,7 +169,12 @@ async function alert(a) {
   // A Coordinator whose space's Notify is Off stays quiet, and so does a task on hold.
   if (!notifies(terminals().find((k) => k.address === a.terminal), "need")) return;
   let req = null;
-  try { req = JSON.parse(await readTextFile(`${ASKS()}/req/${a.id}.json`) ?? ""); } catch {}
+  try {
+    const raw = a.machine && a.local
+      ? (await exec("sh", ["-c", 'cat "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/chat-asks/req/$1.json" 2>/dev/null; true', "x", a.local], { on: a.machine, timeout: 8000 }).catch(() => null))?.stdout
+      : await readTextFile(`${ASKS()}/req/${a.id}.json`);
+    req = JSON.parse(raw ?? "");
+  } catch {}
   if (settings()?.sounds?.enabled !== false) playSound("blocked");
   const k = terminals().find((x) => x.address === a.terminal);
   toast({ title: `${whoOf(k)} · Needs you`, body: req ? reqReason(req) : REASONS.question, level: "alert",
@@ -298,7 +329,7 @@ export function items() {
   // A held task's agent asks quietly: its card waits out of the list and the counts until it is off hold.
   const held = new Set(all.filter((k) => k.labels?.["herdr.hold"]).map((k) => k.address));
   const out = asks.filter((a) => !held.has(a.terminal))
-    .map((a) => ({ key: `ask:${a.id}`, kind: "ask", id: a.id, terminal: a.terminal, at: Number(a.id.split(".")[1]) * 1000 || 0 }));
+    .map((a) => ({ key: `ask:${a.id}`, kind: "ask", id: a.id, ...(a.machine ? { machine: a.machine, local: a.local } : {}), terminal: a.terminal, at: Number(String(a.local ?? a.id).split(".")[1]) * 1000 || 0 }));
   forgetUnblocked(all);
   for (const k of all)
     if (k.state === "live" && k.status === "blocked" && !asking.has(k.address) && !k.labels?.["herdr.hold"])
