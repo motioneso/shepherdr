@@ -8,6 +8,7 @@ import { HOME } from "./paths.ts";
 import type { Hub } from "./hub.ts";
 import { exec } from "./model.ts";
 import { EXTRA_FOLDERS } from "./compat.ts";
+import { extrasOf } from "../core/tasks.js";
 import { kindOf } from "../core/chat-reader.js";
 import * as S from "../core/spaces.js";
 const { spaceName } = S as any;
@@ -441,7 +442,7 @@ export class Inbox {
         const sp = this.spaces().find(
           (s) =>
             (s.machine ?? null) === m &&
-            (s.folder === hit.folder || (Array.isArray(EXTRA_FOLDERS[s.name]) && EXTRA_FOLDERS[s.name].includes(hit.folder!))),
+            (s.folder === hit.folder || extrasOf(EXTRA_FOLDERS, s.name).includes(hit.folder!)),
         );
         if (sp?.id) return String(sp.id).split("/").pop() ?? "";
       }
