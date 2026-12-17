@@ -1360,17 +1360,17 @@ function CodeChip({ text }: { text: string }) {
 
 /** a card's words, selectable and copyable; a `command` in backticks shows as a chip with a copy button */
 export function Rich({ text }: { text: string }) {
-  return <>{text.split(/`([^`\n]+)`/).map((part, i) => (i % 2 ? <CodeChip key={i} text={part} /> : part ? <span key={i} data-selectable className="select-text">{part}</span> : null))}</>
+  return <>{String(text ?? '').split(/`([^`\n]+)`/).map((part, i) => (i % 2 ? <CodeChip key={i} text={part} /> : part ? <span key={i} data-selectable className="select-text">{part}</span> : null))}</>
 }
 
 /** a card's choice. A div, not a button, so its words can be selected and copied; a tap picks it, but a drag across
     its words (or a long press that selects them) does not */
 function Pick({ pressed, disabled, onPick, className, children }: { pressed?: boolean; disabled?: boolean; onPick: () => void; className: string; children: ReactNode }) {
   const down = useRef<{ x: number; y: number } | null>(null)
-  const go = (e?: { clientX: number; clientY: number }) => {
-    if (disabled || window.getSelection()?.toString()) return
-    // a drag that started on the choice is not a tap, even when it caught no words
-    if (e && down.current && Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 6) return
+  const go = (e?: { clientX: number; clientY: number; detail: number }) => {
+    if (disabled) return
+    // pointer only: selected words, a double or triple click, or a drag that started on the choice is not a tap
+    if (e && (window.getSelection()?.toString() || e.detail > 1 || (down.current && Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) > 6))) return
     onPick()
   }
   return (
