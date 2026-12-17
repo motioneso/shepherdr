@@ -198,7 +198,7 @@ test('a drag-select on an option does not pick it, a tap does, and a `command` s
   const opt = [...document.querySelectorAll('[role="button"]')].find((b) => b.textContent?.includes('Done')) as HTMLElement
   const real = window.getSelection
   sent.length = 0
-  ;(window as any).getSelection = () => ({ toString: () => 'herdr-secret' })
+  ;(window as any).getSelection = () => ({ toString: () => 'herdr-secret', anchorNode: opt.firstChild, focusNode: opt.lastChild })
   await act(async () => { opt.click() })
   await flush()
   expect(sent).toEqual([])
@@ -226,4 +226,21 @@ test('a multi-select card takes several picks and sends them all (GENE-209)', as
   await act(async () => { submit.click() })
   await flush()
   expect(sent.map((x) => x.choices)).toEqual([[0, 2]])
+})
+
+test('words selected elsewhere on the page do not block a pick (GENE-209)', async () => {
+  setUI({ device: 'desktop', place: 'sp1', task: null })
+  const m: any = CHAT.messages.find((x: any) => 'question' in x && x.question)
+  const q = { ...m.question, title: 'Which ones?', multi: true, choices: [{ label: 'Red' }, { label: 'Green' }] }
+  await act(async () => { root.render(<><p id="elsewhere">Some words in another message.</p><C.QuestionCard q={q} chat={CHAT as never} msg={m.id} from="Claude" /></>) })
+  const opt = (label: string) => [...document.querySelectorAll('[role="button"]')].find((b) => b.textContent === label) as HTMLElement
+  const pressed = () => [...document.querySelectorAll('[role="button"][aria-pressed="true"]')].map((b) => b.textContent)
+  const words = document.getElementById('elsewhere')!.firstChild
+  const real = window.getSelection
+  // An option takes no selection (select-none), so a press on it leaves this one in place.
+  ;(window as any).getSelection = () => ({ toString: () => 'Some words', anchorNode: words, focusNode: words })
+  await act(async () => { opt('Red').click() })
+  await act(async () => { opt('Green').click() })
+  ;(window as any).getSelection = real
+  expect(pressed()).toEqual(['Red', 'Green'])
 })
