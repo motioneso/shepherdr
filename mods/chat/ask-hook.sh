@@ -59,10 +59,13 @@ if [ "$1" = --keep ]; then
   # Delivery (and what the card shows after) is the keeper's, whoever answered.
   watch=0
   command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
+  # live; closed (hc has no such terminal); gone (its agent exited, the terminal still listed); or empty when hc can't say
   status() {
-    hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then "live" else "gone" end' 2>/dev/null
+    hc get "$t" --json 2>/dev/null | jq -r 'if .state == "live" then "live" elif .error.kind == "not_found" then "closed" elif .state then "gone" else "" end' 2>/dev/null
   }
-  i=0; gone=0; limit=2016000
+  every="${ASK_KEEP_EVERY:-33}"
+  case "$every" in ''|*[!0-9]*|0) every=33 ;; esac
+  i=0; gone=0; closed=0; limit=2016000
   while [ "$i" -lt "$limit" ]; do
     if [ -f "$ans" ]; then
       # a card writes its answer in place: let a slow write finish
@@ -75,11 +78,21 @@ if [ "$1" = --keep ]; then
       done_
     fi
     [ -f "$req" ] || exit 0
-    # Every 10 s: an agent that has stopped leaves its card up for a day (the person may still answer, and the
-    # answer stays on the card's line), then it closes.
-    if [ $((i % 33)) = 0 ] && [ "$watch" = 1 ] && [ "$gone" = 0 ] && [ "$(status)" = gone ]; then
-      gone=1
-      [ $((i + 288000)) -lt 2016000 ] && limit=$((i + 288000))
+    # Every 10 s. A closed terminal (two looks in a row) closes the card: nobody is left to hear the answer.
+    # An agent that exited in a terminal still open leaves its card up for a day (the person may still answer,
+    # and the answer stays on the card's line), then it closes.
+    if [ $((i % every)) = 0 ] && [ "$watch" = 1 ]; then
+      st=$(status)
+      if [ "$st" = closed ]; then
+        closed=$((closed + 1))
+        [ "$closed" -ge 2 ] && ended "Its terminal closed"
+      else
+        closed=0
+      fi
+      if [ "$st" = gone ] && [ "$gone" = 0 ]; then
+        gone=1
+        [ $((i + 288000)) -lt 2016000 ] && limit=$((i + 288000))
+      fi
     fi
     sleep 0.3
     i=$((i + 1))

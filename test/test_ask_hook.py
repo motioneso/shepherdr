@@ -34,10 +34,16 @@ class AskHook(unittest.TestCase):
                     'cat "$HERDR_APP_HOME/in.tmp" >> "$HERDR_APP_HOME/sent.log"; '
                     '[ -e "$HERDR_APP_HOME/stopped" ] && echo \'{"id":2,"error":{"message":"No such terminal"}}\' '
                     '|| echo \'{"id":2,"result":{}}\'; exit 0; fi\n'
+                    # `hc get`: the terminal closed (as the real hc says it), or its agent exited, or live and blocked
+                    'if [ -e "$HERDR_APP_HOME/closed" ]; then echo \'{"error":{"kind":"not_found","message":"no terminal"}}\'; exit 3; fi; '
+                    'if [ -e "$HERDR_APP_HOME/finished" ]; then echo \'{"state":"finished"}\'; exit 0; fi; '
+                    'if [ -e "$HERDR_APP_HOME/hub-down" ]; then echo \'{"error":{"kind":"unavailable","message":"no hub"}}\'; exit 1; fi; '
                     'echo \'{"state":"live","status":{"state":"blocked"}}\'\n')
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
         self.env = {**os.environ, "HERDR_APP_HOME": self.home, "HC_TERMINAL_ID": "t99",
-                    "PATH": f"{self.bin}:{os.environ['PATH']}", "ASK_DELIVER_RETRY": "0.2"}
+                    "PATH": f"{self.bin}:{os.environ['PATH']}", "ASK_DELIVER_RETRY": "0.2",
+                    # the keeper looks at its terminal every 3 loops (0.9 s), not every 10 s
+                    "ASK_KEEP_EVERY": "3"}
 
     def tearDown(self):
         d = os.path.join(self.asks, "req")
@@ -180,6 +186,37 @@ class AskHook(unittest.TestCase):
         line = open(end).read()
         self.assertTrue(line.startswith("The agent has stopped"), line)
         self.assertIn("Which fruit?: Pear", line)
+
+    def gone_within(self, rid, wait):
+        """True once the card's request file is gone and its keeper has exited."""
+        end = time.time() + wait
+        while time.time() < end:
+            if not os.path.exists(os.path.join(self.asks, "req", f"{rid}.json")):
+                try:
+                    os.kill(int(rid.split(".")[-1]), 0)
+                except OSError:
+                    return True
+            time.sleep(0.1)
+        return False
+
+    def test_card_closes_when_its_terminal_closes(self):
+        _, rid = self.ask()
+        time.sleep(1)
+        open(os.path.join(self.home, "closed"), "w").close()
+        self.assertTrue(self.gone_within(rid, 8), "a closed terminal's card leaves Needs you")
+        with open(os.path.join(self.asks, "end", rid)) as f:
+            self.assertEqual(f.read().strip(), "Its terminal closed")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "sent.log")), "nothing is sent to a closed terminal")
+
+    def test_card_stays_while_the_hub_cannot_say(self):
+        _, rid = self.ask()
+        open(os.path.join(self.home, "hub-down"), "w").close()
+        self.assertFalse(self.gone_within(rid, 4), "an hc error other than not_found keeps the card")
+
+    def test_card_stays_when_its_agent_exits_but_the_terminal_is_open(self):
+        _, rid = self.ask()
+        open(os.path.join(self.home, "finished"), "w").close()
+        self.assertFalse(self.gone_within(rid, 4), "an exited agent keeps its card for a day")
 
     def test_permission_does_nothing_with_no_chat_open(self):
         p = self.start(PERMISSION)
