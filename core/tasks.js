@@ -47,13 +47,19 @@ function soleOwner(ids, live) {
   return kept.length === 1 ? kept[0] : null;
 }
 
-// A space's extra folders in the shared setting "tasks.extraFolders", matched by name in any case.
-// A space keeps its extra folders when "Ranger" becomes "ranger".
-/** @param {Record<string, string[]> | null | undefined} extraFolders @param {string} name @returns {string[]} */
-export function extrasOf(extraFolders, name) {
+// A space's extra folders in the shared setting "tasks.extraFolders". An entry is keyed by the space's id
+// (survives a rename) or its name in any case (survives the space being made again).
+/**
+ * @param {Record<string, string[]> | null | undefined} extraFolders
+ * @param {{ id?: string | null, name?: string | null } | string | null | undefined} space a space, or just its name
+ * @returns {string[]}
+ */
+export function extrasOf(extraFolders, space) {
   if (!extraFolders || typeof extraFolders !== "object") return [];
-  const key = String(name ?? "").trim().toLowerCase();
-  return Object.entries(extraFolders).flatMap(([k, v]) => (k.trim().toLowerCase() === key && Array.isArray(v) ? v : []));
+  const s = typeof space === "string" ? { name: space } : (space ?? {});
+  const name = String(s.name ?? "").trim().toLowerCase(), id = s.id ? bareSpace(s.id) : "";
+  const hit = (/** @type {string} */ k) => (!!name && k.trim().toLowerCase() === name) || (!!id && bareSpace(k.trim()) === id);
+  return [...new Set(Object.entries(extraFolders).flatMap(([k, v]) => (hit(k) && Array.isArray(v) ? v : [])))];
 }
 
 // What inSpace needs besides the active space, from the open spaces: home, the other spaces' folders, and the
@@ -77,7 +83,7 @@ export function inSpace(list, activeSpace, extraFolders = null, ctx = {}) {
   if (list.folder === activeSpace.folder) return true;
   const owner = list.spaceIds && ctx.live ? soleOwner(list.spaceIds, ctx.live) : list.owner;
   if (owner && owner === bareSpace(activeSpace.id)) return true;
-  if (extrasOf(extraFolders, activeSpace.name).includes(list.folder)) return true;
+  if (extrasOf(extraFolders, activeSpace).includes(list.folder)) return true;
   const own = String(activeSpace.folder ?? "").replace(/\/+$/, "");
   const within = (dir, root) => Boolean(root) && String(dir ?? "").startsWith(`${root}/`);
   if (!own || own === String(ctx.home ?? "").replace(/\/+$/, "") || !within(list.folder, own)) return false;
@@ -91,7 +97,9 @@ export function spaceOfList(list, spaces, extraFolders = null, home = null) {
 }
 
 // Extra folders a space shows besides its own, used when the shared setting "tasks.extraFolders" is absent.
-export const EXTRA_FOLDERS = { Ranger: ["/mnt/unity-nvme/projects/ranger-game"] };
+// Ranger by its id and by its name, so a rename or a new Ranger space both keep its list.
+const RANGER_GAME = ["/mnt/unity-nvme/projects/ranger-game"];
+export const EXTRA_FOLDERS = { spf30d5d9a805330cd117bbce02ccd5db0: RANGER_GAME, Ranger: RANGER_GAME };
 
 // The open space a task belongs to in the web app: the open space that started it, else the one whose Tasks
 // panel shows its list (spaceOfList). Empty string when none. cache (a Map by listKey) keeps each list's answer.

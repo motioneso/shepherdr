@@ -140,7 +140,7 @@ function automationsBySpace(
   for (const a of list) {
     // a list no space works in: under its folder's own key, named by its list (as the window's row)
     const s = spaces.find((x) => (x.machine ?? null) === (a.machine ?? null)
-      && (x.folder === a.folder || T.extrasOf(extraFolders, x.name).includes(a.folder)));
+      && (x.folder === a.folder || T.extrasOf(extraFolders, x).includes(a.folder)));
     const next = !a.last_error && !a.paused && a.next_run ? [new Date(a.next_run).toLocaleString("en", { weekday: "short", hour: "numeric", minute: "2-digit" })] : [];
     // as the window's automation row (mods/tasks autoRow): its name, why it won't run as planned, when it runs next,
     // its last task (a tap opens it), where it is

@@ -243,6 +243,22 @@ describe("Tasks All-spaces toggle and space scoping", () => {
     expect(spaceOfList({ folder: "/nowhere", machine: null, spaceIds: ["spdead"] }, spaces, extras)).toBe(null);
   });
 
+  // Ben renames spaces. An entry keyed by the space id survives any rename; one keyed by name survives the
+  // space being made again under that name. Here no task names the live id, so only the extras can match.
+  test("extra folders keyed by space id survive a full rename", () => {
+    const byId = { "spf30d": ["/projects/ranger-game"], Ranger: ["/projects/ranger-game"] };
+    const renamed = { id: "spf30d", name: "game", folder: "/projects/ranger-terrain-grass", machine: null };
+    const remade = { id: "spnew1", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
+    const other = { id: "sp890", name: "general", folder: "/work/general", machine: null };
+    const list = { folder: "/projects/ranger-game", machine: null, spaceIds: ["spgone"] };
+    for (const s of [renamed, remade]) expect(inSpace(list, s, byId, spaceCtxFor([s, other], s))).toBe(true);
+    expect(inSpace(list, other, byId, spaceCtxFor([renamed, other], other))).toBe(false);
+    expect(extrasOf(byId, renamed)).toEqual(["/projects/ranger-game"]);
+    expect(extrasOf(byId, { id: "machine/spf30d", name: "x" })).toEqual(["/projects/ranger-game"]);
+    expect(extrasOf(byId, { id: "spf30d", name: "Ranger" })).toEqual(["/projects/ranger-game"]);
+    expect(extrasOf(byId, { id: null, name: "" })).toEqual([]);
+  });
+
   test("tasksCheck: each space's panel count matches the web app's, and names the tasks that differ", () => {
     const rangerSpace = { id: "spf30d", name: "ranger", folder: "/projects/ranger-terrain-grass", machine: null };
     const genSpace = { id: "sp890", name: "general", folder: "/work/general", machine: null };

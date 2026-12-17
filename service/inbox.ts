@@ -442,7 +442,7 @@ export class Inbox {
         const sp = this.spaces().find(
           (s) =>
             (s.machine ?? null) === m &&
-            (s.folder === hit.folder || extrasOf(EXTRA_FOLDERS, s.name).includes(hit.folder!)),
+            (s.folder === hit.folder || extrasOf(EXTRA_FOLDERS, s).includes(hit.folder!)),
         );
         if (sp?.id) return String(sp.id).split("/").pop() ?? "";
       }
