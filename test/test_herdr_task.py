@@ -1850,8 +1850,11 @@ class LowPriorityOomScore(unittest.TestCase):
         sys.path.insert(0, BIN)
         import herdr_task.launch as launch
         self.launch = launch
-        with open("/proc/self/oom_score_adj") as f:
-            self.base = f.read().strip()
+        # A start score apart from 500, so a raised shell shows even when the tests run inside a worker.
+        self.pin = ["sh", "-c", 'echo 400 > /proc/self/oom_score_adj && exec "$@"', "pin"]
+        if subprocess.run([*self.pin, "cat", "/proc/self/oom_score_adj"], capture_output=True, text=True).stdout.strip() != "400":
+            self.skipTest("cannot set OOM score 400 here")
+        self.base = "400"
         self.home = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, self.home, True)
         with open(os.path.join(self.home, ".bashrc"), "w") as f:
@@ -1863,7 +1866,7 @@ class LowPriorityOomScore(unittest.TestCase):
              mock.patch.object(self.launch, "scope_argv", return_value=None), \
              mock.patch.dict(os.environ, {"SHELL": "/bin/bash", "HOME": self.home}):
             argv = self.launch.low_priority(["env", "X=1", *self.launch.in_shell(agent, self.launch.low_on())], "t")
-            out = subprocess.run(argv, input="echo shell $(cat /proc/$$/oom_score_adj)\nexit\n", capture_output=True,
+            out = subprocess.run([*self.pin, *argv], input="echo shell $(cat /proc/$$/oom_score_adj)\nexit\n", capture_output=True,
                                  text=True, timeout=30, env={**os.environ, "SHELL": "/bin/bash", "HOME": self.home}).stdout
         return dict(line.split() for line in out.splitlines() if line.split()[:1] in (["agent"], ["child"], ["shell"]))
 
