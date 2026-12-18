@@ -1841,6 +1841,43 @@ class GeminiStartMessage(unittest.TestCase):
         self.assertIsNone(self.launch.resume_argv(["agy"], "sess"))
 
 
+@unittest.skipUnless(os.path.exists("/proc/self/oom_score_adj") and os.path.exists("/bin/bash"), "Linux with bash")
+class LowPriorityOomScore(unittest.TestCase):
+    """GENE-216: a low-priority worker's agent (and its children) gets OOM score 500; the pane's
+    shell that stays after the agent exits keeps the score it started with."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.launch as launch
+        self.launch = launch
+        with open("/proc/self/oom_score_adj") as f:
+            self.base = f.read().strip()
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.home, True)
+        with open(os.path.join(self.home, ".bashrc"), "w") as f:
+            f.write("PS1=\nagentfn() { sh -c 'echo agent $(cat /proc/self/oom_score_adj)'; }\n")
+
+    def scores(self, agent, low):
+        """{"agent", "child", "shell": score} from a launch built the real way, scope left out."""
+        with mock.patch("herdr_task.settings.machine_option", lambda k, d=None: low if k == "low_priority" else d), \
+             mock.patch.object(self.launch, "scope_argv", return_value=None), \
+             mock.patch.dict(os.environ, {"SHELL": "/bin/bash", "HOME": self.home}):
+            argv = self.launch.low_priority(["env", "X=1", *self.launch.in_shell(agent, self.launch.low_on())], "t")
+            out = subprocess.run(argv, input="echo shell $(cat /proc/$$/oom_score_adj)\nexit\n", capture_output=True,
+                                 text=True, timeout=30, env={**os.environ, "SHELL": "/bin/bash", "HOME": self.home}).stdout
+        return dict(line.split() for line in out.splitlines() if line.split()[:1] in (["agent"], ["child"], ["shell"]))
+
+    def test_program_agent_and_child_raised_shell_kept(self):
+        agent = ["sh", "-c", "echo agent $(cat /proc/self/oom_score_adj); sh -c 'echo child $(cat /proc/self/oom_score_adj)'"]
+        self.assertEqual(self.scores(agent, True), {"agent": "500", "child": "500", "shell": self.base})
+
+    def test_function_agent_raised_shell_kept(self):
+        self.assertEqual(self.scores(["agentfn"], True), {"agent": "500", "shell": self.base})
+
+    def test_low_priority_off_raises_nothing(self):
+        self.assertEqual(self.scores(["agentfn"], False), {"agent": self.base, "shell": self.base})
+
+
 class AssistantPane(unittest.TestCase):
     """coordinator_in() counts a Coordinator only while its agent runs in the pane."""
 
