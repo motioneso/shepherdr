@@ -131,12 +131,27 @@ def record_for(term: dict, get: dict) -> dict:
     pid = foreground.get("pid")
     agent = term["agent"]
     session = session_of(agent, pid, cwd, started_ms) if pid and (agent == "claude-code" or started_ms) else None
-    return {
+    rec = {
         "address": term["address"], "where": term.get("where") or labels.get("where"), "agent": agent,
         "argv": list(foreground.get("argv") or []), "cwd": cwd, "pid": pid, "started_ms": started_ms,
         "labels": labels, "session": session, "task": labels.get("herdr.task"),
         "status": "asked", "note": str(RESTART_DIR / run["id"] / "notes" / f"{term['address']}.md"),
     }
+    config = opencode_config(pid) if agent == "opencode" and pid else None
+    if config:
+        rec["opencode_config"] = config
+    return rec
+
+
+def opencode_config(pid: int) -> str | None:
+    """The inline config an OpenCode agent started with (herdr-task puts its model there)."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = f.read().split(b"\0")
+    except OSError:
+        return None
+    key = b"OPENCODE_CONFIG_CONTENT="
+    return next((e[len(key):].decode(errors="replace") for e in env if e.startswith(key)), None)
 
 
 def session_of(agent: str, pid: int, cwd: str, started_ms: int) -> str | None:
@@ -607,6 +622,11 @@ def resume_argv(rec: dict) -> list[str]:
             out = [out[0], "resume", *out[1:], session]
         else:
             out += ["--resume" if agent == "claude-code" else "--session", session]
+    if rec.get("opencode_config"):
+        # Its model came from the environment, which the live argv doesn't show.
+        if "--standalone" not in out:
+            out.insert(1, "--standalone")
+        out = ["env", "OPENCODE_CONFIG_CONTENT=" + rec["opencode_config"], *out]
     if rec.get("labels", {}).get("herdr.role") == "coordinator":
         out = [str(HOME_DIR / ".local/bin/herdr-deafen"), "run", "--", *out]
     return out

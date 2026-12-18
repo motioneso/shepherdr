@@ -1884,6 +1884,11 @@ class OpenCodeStart(unittest.TestCase):
         cmd = self.launch.runnable(self.launch.with_message(["opencode", "--model", "opencode-go/glm-5.3"], "pick up"))
         self.assertEqual(cmd[cmd.index("opencode"):], ["opencode", "--standalone", "--prompt", "pick up"])
 
+    def test_model_given_with_equals_also_moves_to_config(self):
+        cmd = self.launch.runnable(["opencode", "--model=opencode-go/glm-5.3", "--prompt", "x"])
+        self.assertEqual(cmd, ["env", 'OPENCODE_CONFIG_CONTENT={"model": "opencode-go/glm-5.3"}',
+                               "opencode", "--standalone", "--prompt", "x"])
+
     def test_other_agents_run_as_given(self):
         for argv in (["claude", "--model", "m", "x"], ["codex", "--no-daemon", "-m", "m", "x"]):
             self.assertEqual(self.launch.runnable(list(argv)), argv)

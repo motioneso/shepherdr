@@ -1453,6 +1453,24 @@ invalid row
         get["labels"]["herdr.task"] = "changed"
         self.assertEqual(rec["labels"]["herdr.task"], "task-3")
 
+    def test_opencode_model_from_its_environment_survives_restart(self):
+        restart.new_run(1)
+        cfg = '{"model": "opencode-go/glm-5.3"}'
+        term = {"address": "t7", "agent": "opencode"}
+        get = {"cwd": "/w", "created_ms": 5, "foreground": {"argv": ["opencode", "--standalone", "--prompt", "brief"], "pid": 7}}
+        env = b"HOME=/h\0OPENCODE_CONFIG_CONTENT=" + cfg.encode() + b"\0"
+        with mock.patch.object(restart, "session_of", return_value="ses_1"), \
+             mock.patch("builtins.open", mock.mock_open(read_data=env)):
+            rec = restart.record_for(term, get)
+        self.assertEqual(rec["opencode_config"], cfg)
+        self.assertEqual(restart.resume_argv(rec), ["env", "OPENCODE_CONFIG_CONTENT=" + cfg, "opencode",
+                                                    "--standalone", "--session", "ses_1"])
+
+    def test_opencode_without_inline_config_resumes_plain(self):
+        self.assertIsNone(restart.opencode_config(-1))
+        rec = {"agent": "opencode", "argv": ["opencode", "--prompt", "brief"], "session": "ses_1"}
+        self.assertEqual(restart.resume_argv(rec), ["opencode", "--session", "ses_1"])
+
     def test_record_for_without_foreground_or_task(self):
         restart.new_run(1)
         rec = restart.record_for({"address": "t8", "agent": "codex", "cwd": "/w"},
