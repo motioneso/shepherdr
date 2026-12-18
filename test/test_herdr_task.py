@@ -1881,6 +1881,17 @@ class LowPriorityOomScore(unittest.TestCase):
         self.assertEqual(self.scores(["agentfn"], False), {"agent": self.base, "shell": self.base})
 
 
+class LowPriorityWithoutProc(unittest.TestCase):
+    def test_mac_launch_is_unchanged(self):
+        """Without /proc (a Mac) there is no OOM score to raise, so low leaves the shell command as is."""
+        sys.path.insert(0, BIN)
+        import herdr_task.launch as launch
+        real = os.path.exists
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}), \
+             mock.patch("os.path.exists", lambda p: False if p == "/proc/self/oom_score_adj" else real(p)):
+            self.assertEqual(launch.in_shell(["claude"], True), launch.in_shell(["claude"], False))
+
+
 class AssistantPane(unittest.TestCase):
     """coordinator_in() counts a Coordinator only while its agent runs in the pane."""
 

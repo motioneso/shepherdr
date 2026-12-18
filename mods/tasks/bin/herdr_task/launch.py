@@ -173,6 +173,9 @@ def in_shell(argv, low=False):
     sh = os.environ.get("SHELL") or "/bin/sh"
     name = os.path.basename(sh)
     flag = "-lic" if sys.platform == "darwin" else "-ic"
+
+    # No OOM score to raise without /proc (a Mac): the command stays exactly as without low.
+    low = low and os.path.exists("/proc/self/oom_score_adj")
     if name in ("bash", "zsh", "sh", "ksh", "dash"):
         return [sh, flag, (RAISED if low else '"$@"') + '; exec "$0" -i', sh] + argv
     if name == "fish":
