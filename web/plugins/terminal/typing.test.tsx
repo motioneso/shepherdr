@@ -64,7 +64,7 @@ test('on a desktop it has none: the keys go straight to the terminal', async () 
 })
 
 /** a key pressed in the shown terminal, through the plugin's own key handler: whether it kept the browser's action */
-function press(init: KeyboardEventInit) {
+function press(init: { key: string; code: string; ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean }) {
   const e = new browser.KeyboardEvent('keydown', { cancelable: true, ...init }) as unknown as KeyboardEvent
   const ui = kernel.getState().ui
   for (const k of kernel.registry.keys) if (k.handle({ e, ui, snap: { places: [], tasks: [] } as never })) break

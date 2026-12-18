@@ -146,7 +146,28 @@ function Screen({ screen, stream, chat, editable, className, ...p }: { screen: T
   // its own input box takes pastes on a desktop (a right-click moves it under the pointer, so the menu has Paste);
   // never the keyboard on a phone, which types through the key row's box
   useEffect(() => {
-    if (term?.textarea) term.textarea.readOnly = !editable
+    const ta = term?.textarea, el = box.current
+    if (!ta || !el) return
+    ta.readOnly = !editable
+    if (!editable) return
+    // xterm moves its box under a right-click on its rows; on the blank screen below them this does, fixed to the
+    // pointer since the rows' frame clips it
+    const under = (e: MouseEvent) => {
+      if (e.type === 'mousedown' && e.button !== 2) return
+      if (term.element?.contains(e.target as Node)) return void (ta.style.position = '')
+      Object.assign(ta.style, { position: 'fixed', left: `${e.clientX - 10}px`, top: `${e.clientY - 10}px`, width: '20px', height: '20px', zIndex: '1000' })
+      ta.focus()
+    }
+    const back = () => (ta.style.position = '')
+    el.addEventListener('mousedown', under, true)
+    el.addEventListener('contextmenu', under, true)
+    ta.addEventListener('blur', back)
+    return () => {
+      el.removeEventListener('mousedown', under, true)
+      el.removeEventListener('contextmenu', under, true)
+      ta.removeEventListener('blur', back)
+      back()
+    }
   }, [term, editable])
 
   useEffect(() => {
