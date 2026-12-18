@@ -642,6 +642,10 @@ class Restart(unittest.TestCase):
              ["muse", "--model", "m1"]),
             ("opencode", ["opencode", "--session", "old", "--model=m1", "Do the task X"],
              ["opencode", "--model=m1"]),
+            ("opencode", ["opencode", "--standalone", "--prompt", "Your task, X-1:\n- do it"],
+             ["opencode", "--standalone"]),
+            ("opencode", ["opencode", "--prompt=Your task", "--agent", "build"],
+             ["opencode", "--agent", "build"]),
         ]
         for agent, argv, expected in cases:
             with self.subTest(agent=agent):

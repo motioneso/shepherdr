@@ -1841,6 +1841,78 @@ class GeminiStartMessage(unittest.TestCase):
         self.assertIsNone(self.launch.resume_argv(["agy"], "sess"))
 
 
+class OpenCodeStart(unittest.TestCase):
+    """OpenCode reads a bare word as its folder and its full-screen client refuses --model."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import herdr_task.launch as launch
+        import herdr_task.settings as settings
+        self.launch, self.settings = launch, settings
+
+    def started(self, pick, message):
+        argv = self.settings.argv_for(pick)
+        return argv, self.launch.runnable(self.launch.with_message(list(argv), message))
+
+    def test_fresh_start_without_model_sends_brief_as_prompt(self):
+        argv, cmd = self.started({"agent": "opencode"}, "Your task, X-1:\nDo it")
+        self.assertEqual(argv, ["opencode"])
+        self.assertEqual(cmd, ["opencode", "--prompt", "Your task, X-1:\nDo it"])
+
+    def test_fresh_start_with_model_runs_private_server_with_that_model(self):
+        argv, cmd = self.started({"agent": "opencode", "model": "opencode/hy4-flash-free"}, "do it")
+        self.assertEqual(argv, ["opencode", "--model", "opencode/hy4-flash-free"])
+        self.assertEqual(self.settings.argv_model(argv), ("opencode/hy4-flash-free", None))
+        self.assertEqual(cmd, ["env", 'OPENCODE_CONFIG_CONTENT={"model": "opencode/hy4-flash-free"}',
+                               "opencode", "--standalone", "--prompt", "do it"])
+        self.assertNotIn("--model", cmd)
+
+    def test_bare_model_is_an_opencode_go_model(self):
+        self.assertEqual(self.settings.argv_for({"agent": "opencode", "model": "glm-5.3"}),
+                         ["opencode", "--model", "opencode-go/glm-5.3"])
+
+    def test_picker_choice_reaches_the_argv(self):
+        picked = {"agent": "opencode", "model": "opencode/hy4-flash-free", "effort": None,
+                  "picker_model": "Hy4 flash", "picker_plan": "Free deals", "picker_reason": ""}
+        with mock.patch.object(self.settings.picker, "pick_for_task", return_value=picked), \
+             mock.patch.object(self.settings, "settings_for", return_value={"worker": {}}):
+            argv = self.settings.worker_argv({}, {"agents": []})
+        self.assertEqual(argv, ["opencode", "--model", "opencode/hy4-flash-free"])
+
+    def test_resume_starts_fresh_with_handoff_as_prompt(self):
+        self.assertIsNone(self.launch.resume_argv(["opencode", "--model", "opencode-go/glm-5.3"], "ses_1"))
+        cmd = self.launch.runnable(self.launch.with_message(["opencode", "--model", "opencode-go/glm-5.3"], "pick up"))
+        self.assertEqual(cmd[cmd.index("opencode"):], ["opencode", "--standalone", "--prompt", "pick up"])
+
+    def test_other_agents_run_as_given(self):
+        for argv in (["claude", "--model", "m", "x"], ["codex", "--no-daemon", "-m", "m", "x"]):
+            self.assertEqual(self.launch.runnable(list(argv)), argv)
+
+    def test_launch_runs_the_runnable_form(self):
+        s = Store([])
+        t = {"id": 1, "title": "T", "agents": []}
+        argv = ["opencode", "--model", "opencode-go/glm-5.3"]
+        ran = {}
+
+        def run(cmd, **kw):
+            ran["cmd"] = cmd
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"address": "t9"}', stderr="")
+        with mock.patch.object(self.launch, "run", run), \
+             mock.patch("herdr_task.restart.active_run", return_value=None), \
+             mock.patch.object(self.launch, "coordinator_tab", return_value=None), \
+             mock.patch.object(self.launch, "folder_for", return_value="/f"), \
+             mock.patch.object(self.launch, "track"), \
+             mock.patch.object(self.launch, "low_on", return_value=False):
+            a = self.launch.launch(s, t, argv, "sp1", "the brief")
+        self.assertEqual(a["agent"], "opencode")
+        self.assertEqual(a["argv"], argv)
+        cmd = ran["cmd"]
+        self.assertIn("herdr.agent=opencode", cmd)
+        tail = cmd[cmd.index("opencode", cmd.index("--")):]
+        self.assertEqual(tail[:4], ["opencode", "--standalone", "--prompt", "the brief"])
+        self.assertIn('OPENCODE_CONFIG_CONTENT={"model": "opencode-go/glm-5.3"}', cmd)
+
+
 @unittest.skipUnless(os.path.exists("/proc/self/oom_score_adj") and os.path.exists("/bin/bash"), "Linux with bash")
 class LowPriorityOomScore(unittest.TestCase):
     """GENE-216: a low-priority worker's agent (and its children) gets OOM score 500; the pane's

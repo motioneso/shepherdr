@@ -153,8 +153,17 @@ def argv_for(pick):
             a += ["--model", pick["model"]]
         return a
     if agent == "opencode":
-        return ["opencode"]
+        a = ["opencode"]
+        if pick.get("model"):
+            a += ["--model", opencode_model(pick["model"])]
+        return a
     return [agent] if agent else None
+
+
+def opencode_model(model):
+    """OpenCode's provider/model id. The chat picker's OpenCode models are OpenCode Go's bare ids."""
+    model = str(model)
+    return model if "/" in model else "opencode-go/" + model
 
 
 def worker_pick(s, task, space=None, agent=None):

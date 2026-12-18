@@ -570,6 +570,8 @@ def resume_argv(rec: dict) -> list[str]:
     bare = {"--continue", "-c", "--fork-session"} if agent == "claude-code" else {"--last", "--all"}
     if agent == "opencode":
         bare = {"--continue", "-c"}
+    # OpenCode's --prompt holds the brief it started with; the resume sends its own message.
+    dropped = {"--prompt"} if agent == "opencode" else set()
     out = [argv[0]]
     index = 1
     while index < len(argv):
@@ -578,6 +580,10 @@ def resume_argv(rec: dict) -> list[str]:
         if arg in session_flags:
             if index < len(argv) and not argv[index].startswith("-"):
                 index += 1
+        elif arg in dropped:
+            index += 1
+        elif any(arg.startswith(flag + "=") for flag in dropped):
+            continue
         elif arg in bare or any(arg.startswith(flag + "=") for flag in session_flags):
             continue
         elif agent == "claude-code" and arg == "--channels" and (index >= len(argv) or argv[index].startswith("-")):
