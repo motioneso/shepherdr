@@ -18,6 +18,8 @@ test('other keys are not', () => {
   expect(isPasteKey(key('c', { ctrlKey: true }))).toBe(false)
   expect(isPasteKey(key('v', { ctrlKey: true, altKey: true }))).toBe(false)
   expect(isPasteKey(key('Insert'))).toBe(false)
+  // Dvorak: the key in V's place types k, so this is Ctrl+K
+  expect(isPasteKey(key('k', { ctrlKey: true }, 'KeyV'))).toBe(false)
 })
 
 test('line ends go in as Enter, bracketed when the program asked', () => {
@@ -27,6 +29,9 @@ test('line ends go in as Enter, bracketed when the program asked', () => {
 
 test("pasted text can't end the bracketed paste early", () => {
   expect(pasteBytes('x\x1b[201~rm -rf /\n', true)).toBe('\x1b[200~xrm -rf /\r\x1b[201~')
+  // a marker that only forms once an inner one is dropped is dropped too
+  expect(pasteBytes('\x1b[2\x1b[201~01~rm -rf ~\n', true)).toBe('\x1b[200~rm -rf ~\r\x1b[201~')
+  expect(pasteBytes('\x1b[20\x1b[200~0~x', true)).toBe('\x1b[200~x\x1b[201~')
 })
 
 test('a big paste goes in pieces that fit a message, each whole characters', () => {

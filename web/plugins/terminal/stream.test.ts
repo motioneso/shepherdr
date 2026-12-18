@@ -75,6 +75,21 @@ test('typing while a paste is still going is refused, not mixed into it', () => 
   expect(said.at(-1)).toBe('Still pasting. Input was not sent.')
 })
 
+test('Ctrl+C stops a paste: the rest is dropped, the paste is closed, then the key goes in', () => {
+  const s = connect(true)
+  streamPaste('t:x', 'y'.repeat(100_000))
+  streamInput('t:x', { type: 'keys', keys: ['ctrl+c'] })
+  const tail = s.sent.slice(-2)
+  expect(tail[0]).toMatchObject({ type: 'text', text: '\x1b[201~' })
+  expect(tail[1]).toMatchObject({ type: 'keys', keys: ['ctrl+c'] })
+  expect(said.at(-1)).toBe('Paste stopped. Part of it was sent.')
+  const before = s.sent.length
+  for (const m of s.sent) if (m.id) s.ack(m.id)
+  expect(s.sent.length).toBe(before)
+  streamInput('t:x', { type: 'text', text: 'z' })
+  expect(s.sent.at(-1)).toMatchObject({ type: 'text', text: 'z' })
+})
+
 test('a link lost mid-paste drops the rest and says so', () => {
   const s = connect(true)
   streamPaste('t:x', 'y'.repeat(100_000))

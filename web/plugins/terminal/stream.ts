@@ -1,4 +1,4 @@
-import { chunks, MAX_PASTE, pasteBytes } from './paste.ts'
+import { chunks, MAX_PASTE, PASTE_END, pasteBytes } from './paste.ts'
 
 /** Only mounted visible panels own a socket. Typed input is never buffered or replayed; a paste is sent in pieces,
  *  each once the one before is acknowledged, and what is left of it is dropped if the link goes. */
@@ -17,10 +17,22 @@ export function connectTerminal(chat: string, output: (bytes: Uint8Array, done: 
   let attempt = 0, queued = 0, serial = 0, acknowledged = 0, painting = 0, uncertain = false
   /** the paste's pieces still to send */
   let pasting: string[] = []
+  /** what closes the paste being sent, if it is cut short: the bracketed-paste end marker, or nothing */
+  let closing = ''
   const open = () => socket?.readyState === WebSocket.OPEN
   const send = (message: object) => {
     if (!open()) { status('Reconnecting… Input was not sent.'); return }
-    if (pasting.length) { status('Still pasting. Input was not sent.'); return }
+    if (pasting.length) {
+      const stop = (message as Input).type === 'keys' && (message as { keys: string[] }).keys.includes('ctrl+c')
+      if (!stop) { status('Still pasting. Input was not sent.'); return }
+
+      // Ctrl+C stops the paste: the rest is dropped, and a bracketed paste is closed first so the program sees the key
+      pasting = []
+      if (closing) socket!.send(JSON.stringify({ type: 'text', text: closing, id: ++serial }))
+      socket!.send(JSON.stringify({ ...message, id: ++serial }))
+      status('Paste stopped. Part of it was sent.')
+      return
+    }
     if (socket!.bufferedAmount > 64 * 1024 || serial - acknowledged >= 64) { status('Terminal is catching up. Input was not sent.'); return }
     socket!.send(JSON.stringify({ ...message, id: ++serial }))
   }
@@ -34,7 +46,8 @@ export function connectTerminal(chat: string, output: (bytes: Uint8Array, done: 
     if (pasting.length) { status('Still pasting. Paste was not sent.'); return }
     if (text.length > MAX_PASTE) { status('Too much to paste at once (over 1 MB). Paste was not sent.'); return }
     if (serial - acknowledged >= 64) { status('Terminal is catching up. Paste was not sent.'); return }
-    pasting = chunks(pasteBytes(text, bracketed()))
+    closing = bracketed() ? PASTE_END : ''
+    pasting = chunks(pasteBytes(text, closing !== ''))
     pump()
   }
   const entry = { input: (message: Input) => send(message), paste }

@@ -8,21 +8,29 @@ export const MAX_PASTE = 1024 * 1024
 const CHUNK = 16_000
 
 const START = '\x1b[200~'
-const END = '\x1b[201~'
+export const PASTE_END = '\x1b[201~'
+const END = PASTE_END
 
 /** Ctrl+V, Ctrl+Shift+V, Cmd+V or Shift+Insert: left to the browser, which then fires paste */
 export function isPasteKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>) {
   if (e.altKey) return false
   if (e.key === 'Insert') return e.shiftKey && !e.ctrlKey && !e.metaKey
-  const v = e.key === 'v' || e.key === 'V' || e.code === 'KeyV'
+
+  // the V key by place only when it types no Latin letter (Cyrillic and the like); Dvorak's Ctrl+K stays Ctrl+K
+  const v = e.key === 'v' || e.key === 'V' || (e.code === 'KeyV' && !/^[a-z]$/i.test(e.key))
   return v && (e.ctrlKey || e.metaKey)
 }
 
 /** The bytes a terminal gets for pasted text, as xterm.js sends them: line ends as Enter (\r), and wrapped in
- *  bracketed-paste markers when the program asked for them. Markers inside the text are dropped, so it can't end
- *  the paste early and have the rest run as typed. */
+ *  bracketed-paste markers when the program asked for them. Markers inside the text are dropped until none is left,
+ *  so it can't end the paste early and have the rest run as typed. */
 export function pasteBytes(text: string, bracketed: boolean) {
-  const body = text.replaceAll(START, '').replaceAll(END, '').replace(/\r?\n/g, '\r')
+  let body = text
+  for (let last = ''; last !== body;) {
+    last = body
+    body = body.replaceAll(START, '').replaceAll(END, '')
+  }
+  body = body.replace(/\r?\n/g, '\r')
   return bracketed ? START + body + END : body
 }
 

@@ -152,13 +152,15 @@ function Screen({ screen, stream, chat, editable, className, ...p }: { screen: T
     if (!editable) return
     // xterm moves its box under a right-click on its rows; on the blank screen below them this does, fixed to the
     // pointer since the rows' frame clips it
+    const back = () => {
+      if (ta.style.position === 'fixed') Object.assign(ta.style, { position: '', left: '', top: '', width: '', height: '', zIndex: '' })
+    }
     const under = (e: MouseEvent) => {
       if (e.type === 'mousedown' && e.button !== 2) return
-      if (term.element?.contains(e.target as Node)) return void (ta.style.position = '')
+      if (term.element?.contains(e.target as Node)) return back()
       Object.assign(ta.style, { position: 'fixed', left: `${e.clientX - 10}px`, top: `${e.clientY - 10}px`, width: '20px', height: '20px', zIndex: '1000' })
       ta.focus()
     }
-    const back = () => (ta.style.position = '')
     el.addEventListener('mousedown', under, true)
     el.addEventListener('contextmenu', under, true)
     ta.addEventListener('blur', back)
@@ -312,10 +314,11 @@ function TerminalView({ chatKey, panel }: { chatKey: string; panel?: boolean }) 
             autoCorrect="off"
             className="pointer-events-none absolute size-px opacity-0"
             value=""
-            // a keyboard's clipboard suggestion comes as typed text: with a line break it goes in as a paste
+            // a keyboard's clipboard suggestion comes as typed text: with a line break it goes in as a paste. A lone
+            // line break is Enter from a keyboard that sends no key code, so it stays typing.
             onChange={(e) => {
               const text = e.target.value
-              if (text.includes('\n')) terminalPaste(chatKey, text)
+              if (text.length > 1 && text.includes('\n')) terminalPaste(chatKey, text)
               else if (text) terminalInput(chatKey, { type: 'text', text })
             }}
             onPaste={(e) => {
