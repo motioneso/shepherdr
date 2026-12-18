@@ -886,8 +886,12 @@ def tasks_check(st, name, r):
             # the message names only the spaces, so changing task counts don't send it again; the counts go to the log
             say(f"{name}: Tasks panel check:\n" + "\n".join(r.get("tail") or []))
             spaces = sorted(set((m[1] for m in re.findall(r"""in space (['"])(.*?)\1 \(""", "\n".join(r.get("tail") or [])))))
-            card(st, key, f"Tasks panel and web app disagree on {name}",
-                 f"Spaces: {', '.join(spaces) or 'see the log'}. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
+            if spaces or not any("open web pages won't update" in x for x in r.get("tail") or []):
+                card(st, key, f"Tasks panel and web app disagree on {name}",
+                     f"Spaces: {', '.join(spaces) or 'see the log'}. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
+            else:
+                card(st, key, f"Open web pages won't update on {name}",
+                     f"Browsers keep the old web app after a deploy until refreshed. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
         else:
             tail = "; ".join(r.get("tail") or [])
             say(f"{name}: Tasks panel check skipped: " + tail)

@@ -650,6 +650,12 @@ class TasksCheckTest(unittest.TestCase):
         deploy.tasks_check(self.st, "server", self.bad(150))
         self.assertEqual(len(self.sent), 2)
 
+    def test_pages_not_updating_get_their_own_card(self):
+        deploy.tasks_check(self.st, "server", {"code": 1, "tail": ["  ✓ Tasks panel matches the web app in all 7 spaces",
+            "  ✗ open web pages won't update after an install: the Shepherdr service doesn't tell them which page it serves"]})
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("Open web pages won't update on server", self.sent[0])
+
     def test_couldnt_check_or_a_broken_result_only_logs(self):
         deploy.tasks_check(self.st, "mac", {"code": 2, "tail": ["  ? couldn't check: is the window open?"]})
         deploy.tasks_check(self.st, "mac", {"code": 1, "tail": None})

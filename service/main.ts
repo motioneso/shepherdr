@@ -56,6 +56,7 @@ const { SCAN, scanned, commandList, MENU } = SL as any;
 import * as HCORE from "../core/host.js";
 const { serveChoice } = HCORE as any;
 import * as NF from "../core/notify.js";
+import { screenBuild } from "./build.ts";
 const { withEverywhere, withSpace } = NF as any;
 
 const ROOT = join(import.meta.dir, "..");
@@ -84,6 +85,7 @@ const compat = new Compat();
 const model = new Model(hub, live);
 live.chats = new Chats(hub);
 live.compat = compat;
+live.screen = () => screenBuild(WEB);
 compat.reader = (a) => live.chats?.reader(a) ?? null;
 // the chat scrolled to its top: the page before (as the window's loadEarlier)
 (compat as any).earlier = (a: string) => live.chats?.earlier(a);
@@ -346,7 +348,7 @@ const server = Bun.serve<{ who: string }>({
     const url = new URL(req.url);
     const path = pathOf(url);
     // the window asks this (lib/service.js): while jobs is true it leaves its background work to the service
-    if (path === "/api/health") return json({ ok: true, version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
+    if (path === "/api/health") return json({ ok: true, version: VERSION, screen: screenBuild(WEB), core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
       ticks: jobs.on ? host.tickOn() : [] });
     // the Web add-on switched off: nothing for the tailnet (this machine's own callers still get the API)

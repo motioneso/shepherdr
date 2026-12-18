@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { buildId as pageBuild } from "../web/shared/build.ts";
 
 export function buildId(root = join(import.meta.dir, "..")) {
   const h = createHash("sha256");
@@ -14,4 +15,10 @@ export function buildId(root = join(import.meta.dir, "..")) {
   }
   try { h.update(readFileSync(join(root, "web", "dist", "index.html"))); } catch {}
   return h.digest("hex").slice(0, 16);
+}
+
+// Which build of the screen the service serves: the hashed files its index.html loads (web/shared/build.ts), as an
+// open page works out its own. Empty when the page isn't built.
+export function screenBuild(web: string) {
+  try { return pageBuild(readFileSync(join(web, "index.html"), "utf8")); } catch { return ""; }
 }

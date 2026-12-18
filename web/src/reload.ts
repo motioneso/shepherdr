@@ -10,6 +10,12 @@ export function mayReload(ui: UI, o: { holds: number; sinceTyped: number; focuse
   return !box || box.hasAttribute('data-kept')
 }
 
+/** whether a page on build `mine` reloads for the server's `served`: once per served build (`tried`: the build it
+ *  last reloaded for), so a page whose files still differ after reloading stays put */
+export function reloadsFor(mine: string, served: string | undefined, tried: string | null) {
+  return !!mine && !!served && served !== mine && served !== tried
+}
+
 /** what comes back after a reload: what of the screen was open, the half-typed texts (kept apart from it), and what it
  *  showed (drawn at once, until the server sends it again) */
 export type Kept = Partial<UI> & { text?: Record<string, string>; snap?: Snapshot; chats?: Record<string, Chat> }

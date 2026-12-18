@@ -43,11 +43,13 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 VERSION = "3.1.2"
 HERDR_APP_MIN = "0.1.12"
@@ -1039,7 +1041,49 @@ def update_hint(rec):
 
 
 def cmd_tasks_check(root):
-    """doctor --tasks: each open space's Tasks panel shows the tasks the web app puts in it (bin/tasks-check.js).
+    """doctor --tasks: the Tasks panels match the web app, and open web pages update to the installed page.
+    0: all good, 1: a mismatch, 2: couldn't check."""
+    codes = (tasks_panel_check(root), screen_check(root))
+    return 1 if 1 in codes else 2 if 2 in codes else 0
+
+
+def page_build(html):
+    """A built page's files (assets/<name>.js|css), as web/shared/build.ts names them: a page on other files reloads."""
+    return " ".join(sorted(set(re.findall(r"assets/[\w.-]+\.(?:js|css)", html, re.ASCII))))
+
+
+def screen_check(root, wait=15):
+    """doctor --tasks: the running service tells open web pages the installed page's build, so they reload to it.
+    0: it does (or no web app here), 1: it says none or another, 2: couldn't ask it. Waits for a restarting service."""
+    try:
+        with open(os.path.join(root, SHARE, "web", "dist", "index.html"), encoding="utf-8") as f:
+            want = page_build(f.read())
+    except OSError:
+        return 0
+    url = f"http://127.0.0.1:{os.environ.get('SHEPHERDR_PORT') or 7788}/api/health"
+    got, reached, end = None, False, time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                got, reached = json.loads(r.read().decode()).get("screen"), True
+        except (OSError, ValueError):
+            pass
+        if got == want or time.monotonic() >= end:
+            break
+        time.sleep(1)
+    if got == want:
+        say("  ✓ open web pages update to the installed page")
+        return 0
+    if not reached:
+        say(f"  ? couldn't ask the Shepherdr service ({url}) which page it serves")
+        return 2
+    say("  ✗ open web pages won't update after an install: the Shepherdr service "
+        + ("doesn't tell them which page it serves" if not got else "tells them an older page than the one installed"))
+    return 1
+
+
+def tasks_panel_check(root):
+    """Each open space's Tasks panel shows the tasks the web app puts in it (bin/tasks-check.js).
     0: they match, 1: a mismatch, 2: couldn't check (no Bun, no window, no lists)."""
     script = os.path.join(root, APP, "bin", "tasks-check.js")
     bun = bun_path()

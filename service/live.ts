@@ -22,6 +22,8 @@ export class Live {
   onVisible: ((endpoints: Set<string>) => void) | null = null;
   compat: Compat | null = null;
   private snap: string | null = null;
+  /** the screen build this service serves (service/build.ts screenBuild): a page on another reloads itself */
+  screen: () => string = () => "";
 
   constructor(private hub: Hub, private store: Store, private me: () => Me | null, private version: string) {
     hub.on((e) => {
@@ -36,6 +38,8 @@ export class Live {
     this.pages.add(ws);
     const me = this.me();
     ws.send(JSON.stringify({ type: "hello", version: this.version, login: ws.data.who, machine: me?.host ?? null, link: me ? `https://${me.dns}/shepherdr/` : null }));
+    const build = this.screen();
+    if (build) ws.send(JSON.stringify({ type: "build", id: build }));
     for (const [name, text] of this.views) ws.send(`{"type":"view","name":${JSON.stringify(name)},"value":${text}}`);
     if (this.snap) ws.send(this.snap);
     if (!this.views.has("state")) void this.store.load().then((d) => this.put("state", d));
