@@ -20,7 +20,7 @@ class Socket {
   ack(id: number) { this.onmessage?.({ data: JSON.stringify({ type: 'ack', id }) }) }
 }
 
-const saved = { WebSocket: globalThis.WebSocket, location: globalThis.location }
+const saved = new Map(['WebSocket', 'location'].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
 let said: string[]
 let close: () => void
 const connect = (bracketed: boolean) => {
@@ -37,7 +37,10 @@ beforeEach(() => {
 })
 afterEach(() => {
   close?.()
-  Object.assign(globalThis, saved)
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
 })
 
 test('a short paste goes in as one bracketed message when the program asked for it', () => {
