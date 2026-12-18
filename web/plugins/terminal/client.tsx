@@ -2,6 +2,8 @@
 // a sheet from the task header's ⋯ on a phone); a coordinator's flips its chat, from the Terminal row of its top-right
 // menu. Ctrl+` opens either on a desktop. Every key goes in, Esc too: in a coordinator's while it shows, in a task's
 // while its screen has the focus (a click puts it there); Ctrl+` goes back to the chat. A phone gets a key row.
+// Ctrl+V, Ctrl+Shift+V, Cmd+V and a right-click's Paste paste through the browser's paste event (plain http too); a
+// phone has a Paste key.
 import clsx from 'clsx'
 import { useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react'
 import type { Terminal } from '@xterm/xterm'
@@ -9,7 +11,8 @@ import '@xterm/xterm/css/xterm.css'
 import { act, agentChat, definePlugin, getState, openItem, placeOf, setUI, terminalShown, useStore, useUI } from '@client/kernel.ts'
 import { CTRL, ic, MenuItem, MenuSeparator, MenuSetting, ModelIcon, shortcut, Small, Tab, Tabs, TermIcon } from '@client/ui.tsx'
 import type { Place, TermScreen } from '@shared/types.ts'
-import { connectTerminal, streamInput } from './stream.ts'
+import { connectTerminal, streamInput, streamPaste } from './stream.ts'
+import { isPasteKey, pasteBytes } from './paste.ts'
 import { colsOf, fitFont, foldShown, frame, LINE, MAX, MIN, PAD, ZOOM } from './screen.ts'
 
 const KEYMAP: Record<string, string> = {
@@ -42,6 +45,18 @@ function terminalInput(chat: string, message: Parameters<typeof streamInput>[1])
   else act({ ...message, chat })
 }
 
+function terminalPaste(chat: string, text: string) {
+  if (getState().snap?.terminalTransport === 'core') streamPaste(chat, text)
+  else if (text) act({ type: 'text', text: pasteBytes(text, false), chat })
+}
+
+/** A paste key leaves the browser to paste, into the terminal's own input box: a page with no editable focus gets
+ *  no paste event in some browsers (Safari). */
+function catchPaste(chat: string) {
+  const box = document.querySelector<HTMLTextAreaElement>(`[data-term-chat="${CSS.escape(chat)}"] .xterm-helper-textarea`)
+  if (box && document.activeElement !== box) box.focus()
+}
+
 /** the task terminal's screen in the side panel: focused, every key goes into it */
 const SCREEN = '[data-term-screen]'
 
@@ -61,7 +76,7 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
  *  fits the terminal, never the other way round: the agent draws for its own size whoever watches, so opening or
  *  resizing a view disturbs nobody. The font scales so the width fits; too small, it stops at MIN and the screen pans
  *  sideways. A pinch (or Ctrl and the wheel) zooms. */
-function Screen({ screen, stream, className, ...p }: { screen: TermScreen | undefined; stream?: string } & HTMLAttributes<HTMLDivElement>) {
+function Screen({ screen, stream, chat, editable, className, ...p }: { screen: TermScreen | undefined; stream?: string; chat: string; editable: boolean } & HTMLAttributes<HTMLDivElement>) {
   const box = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const [term, setTerm] = useState<Terminal | null>(null)
@@ -119,11 +134,7 @@ function Screen({ screen, stream, className, ...p }: { screen: TermScreen | unde
       // and the wheel scrolls (or, with Ctrl, zooms) the box around it: left to xterm, it would turn into arrow keys
       made.attachCustomWheelEventHandler(() => false)
       made.open(host.current)
-      // its own input box never takes the keyboard: a tap on a phone types through the key row's box
-      if (made.textarea) {
-        made.textarea.readOnly = true
-        made.textarea.tabIndex = -1
-      }
+      if (made.textarea) made.textarea.tabIndex = -1
       setTerm(made)
     })
     return () => {
@@ -131,6 +142,35 @@ function Screen({ screen, stream, className, ...p }: { screen: TermScreen | unde
       made?.dispose()
     }
   }, [family, stream])
+
+  // its own input box takes pastes on a desktop (a right-click moves it under the pointer, so the menu has Paste);
+  // never the keyboard on a phone, which types through the key row's box
+  useEffect(() => {
+    const ta = term?.textarea, el = box.current
+    if (!ta || !el) return
+    ta.readOnly = !editable
+    if (!editable) return
+    // xterm moves its box under a right-click on its rows; on the blank screen below them this does, fixed to the
+    // pointer since the rows' frame clips it
+    const back = () => {
+      if (ta.style.position === 'fixed') Object.assign(ta.style, { position: '', left: '', top: '', width: '', height: '', zIndex: '' })
+    }
+    const under = (e: MouseEvent) => {
+      if (e.type === 'mousedown' && e.button !== 2) return
+      if (term.element?.contains(e.target as Node)) return back()
+      Object.assign(ta.style, { position: 'fixed', left: `${e.clientX - 10}px`, top: `${e.clientY - 10}px`, width: '20px', height: '20px', zIndex: '1000' })
+      ta.focus()
+    }
+    el.addEventListener('mousedown', under, true)
+    el.addEventListener('contextmenu', under, true)
+    ta.addEventListener('blur', back)
+    return () => {
+      el.removeEventListener('mousedown', under, true)
+      el.removeEventListener('contextmenu', under, true)
+      ta.removeEventListener('blur', back)
+      back()
+    }
+  }, [term, editable])
 
   useEffect(() => {
     const el = box.current
@@ -202,7 +242,7 @@ function Screen({ screen, stream, className, ...p }: { screen: TermScreen | unde
     const connection = connectTerminal(stream, (bytes, done) => term.write(bytes, done), () => term.reset(), (cols, rows) => {
       // in turn with what was written before it: a first paint at this size comes next
       term.write('', () => { term.reset(); term.resize(cols, rows); setStreamCols(cols) })
-    }, setStreamStatus)
+    }, setStreamStatus, () => term.modes.bracketedPasteMode)
     return () => { drawn.dispose(); connection.close() }
   }, [term, stream])
 
@@ -212,6 +252,13 @@ function Screen({ screen, stream, className, ...p }: { screen: TermScreen | unde
       {...p}
       data-cols={cols}
       data-font={font}
+      data-term-chat={chat}
+      onPasteCapture={(e) => {
+        // ahead of xterm's own handler, which only types into a terminal that takes input
+        e.preventDefault()
+        e.stopPropagation()
+        terminalPaste(chat, e.clipboardData.getData('text/plain'))
+      }}
       className={clsx('term-screen min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto bg-term', className)}
       style={{ padding: PAD }}
     >
@@ -231,12 +278,25 @@ function TerminalView({ chatKey, panel }: { chatKey: string; panel?: boolean }) 
   const typed = panel && ui.device === 'desktop'
   const touch = ui.device !== 'desktop'
   const keys = (keys: string[]) => terminalInput(chatKey, { type: 'keys', keys })
+  /** the phone's paste field, for a long-press Paste where the clipboard can't be read (plain http) */
+  const [pasteField, setPasteField] = useState(false)
+  const pasteKey = async () => {
+    try {
+      const text = await navigator.clipboard?.readText?.()
+      if (text) return terminalPaste(chatKey, text)
+    } catch {
+      /* not allowed here: the field takes a long-press Paste */
+    }
+    setPasteField(true)
+  }
   return (
     <>
       <Screen
         key={chatKey}
         screen={screen}
         stream={streaming ? chatKey : undefined}
+        chat={chatKey}
+        editable={!touch}
         role="log"
         aria-label="Terminal"
         tabIndex={typed ? 0 : undefined}
@@ -254,8 +314,19 @@ function TerminalView({ chatKey, panel }: { chatKey: string; panel?: boolean }) 
             autoCorrect="off"
             className="pointer-events-none absolute size-px opacity-0"
             value=""
-            onChange={(e) => e.target.value && terminalInput(chatKey, { type: 'text', text: e.target.value })}
+            // a keyboard's clipboard suggestion comes as typed text: with a line break it goes in as a paste. A lone
+            // line break is Enter from a keyboard that sends no key code, so it stays typing.
+            onChange={(e) => {
+              const text = e.target.value
+              if (text.length > 1 && text.includes('\n')) terminalPaste(chatKey, text)
+              else if (text) terminalInput(chatKey, { type: 'text', text })
+            }}
+            onPaste={(e) => {
+              e.preventDefault()
+              terminalPaste(chatKey, e.clipboardData.getData('text/plain'))
+            }}
             onKeyDown={(e) => {
+              if (isPasteKey(e.nativeEvent)) return
               // a tablet's keyboard: Ctrl keys go in as on a desktop (Alt alone, or AltGr's Ctrl+Alt, types its character)
               if (e.ctrlKey && !e.altKey) {
                 const t = toKey(e.nativeEvent)
@@ -288,7 +359,37 @@ function TerminalView({ chatKey, panel }: { chatKey: string; panel?: boolean }) 
                 {l}
               </button>
             ))}
+            <button type="button" onClick={pasteKey} className="press-dim h-11 min-w-12 rounded-full bg-bubble px-3 text-[0.875rem] font-medium">
+              Paste
+            </button>
           </div>
+          {pasteField ? (
+            <div className="flex items-center gap-2 px-3 pb-2">
+              <textarea
+                name="terminal-paste"
+                aria-label="Paste into the terminal"
+                placeholder="Long-press here and pick Paste"
+                autoCapitalize="off"
+                autoCorrect="off"
+                rows={1}
+                value=""
+                className="h-11 min-w-0 flex-1 resize-none rounded-xl border border-line bg-bg px-3 py-2.5 text-[0.875rem]"
+                onPaste={(e) => {
+                  e.preventDefault()
+                  terminalPaste(chatKey, e.clipboardData.getData('text/plain'))
+                  setPasteField(false)
+                }}
+                onChange={(e) => {
+                  if (!e.target.value) return
+                  terminalPaste(chatKey, e.target.value)
+                  setPasteField(false)
+                }}
+              />
+              <button type="button" onClick={() => setPasteField(false)} className="press-dim h-11 rounded-full px-3 text-[0.875rem] font-medium text-fg2">
+                Cancel
+              </button>
+            </div>
+          ) : null}
         </>
       ) : null}
       <Small className={clsx('truncate px-4 pb-3 text-fg3', touch ? 'pt-0.5' : 'pt-2')}>
@@ -404,6 +505,7 @@ export default definePlugin({
           return true
         }
         if (focused && terminalShown(getState().ui, snap)) {
+          if (isPasteKey(e)) return catchPaste(focused), true
           const k = toKey(e)
           if (!k) return true
           e.preventDefault()
@@ -412,6 +514,7 @@ export default definePlugin({
           return true
         }
         if (!ui.term) return false
+        if (isPasteKey(e)) return catchPaste(ui.term), true
         const k = toKey(e)
         if (!k) return true
         e.preventDefault()
