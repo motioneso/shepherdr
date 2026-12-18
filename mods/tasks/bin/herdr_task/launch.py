@@ -166,30 +166,44 @@ def with_message(cmd, message):
     return cmd + [message]
 
 
-def in_shell(argv):
+def in_shell(argv, low=False):
     """Runs the agent in the person's interactive shell, as Herdr does: their functions and
-    aliases apply (claude() adding flags), and the shell stays when the agent exits."""
+    aliases apply (claude() adding flags), and the shell stays when the agent exits. low gives the
+    agent alone the raised OOM score (RAISE); the shell that stays keeps its own."""
     sh = os.environ.get("SHELL") or "/bin/sh"
     name = os.path.basename(sh)
     flag = "-lic" if sys.platform == "darwin" else "-ic"
+
+    # No OOM score to raise without /proc (a Mac): the command stays exactly as without low.
+    low = low and os.path.exists("/proc/self/oom_score_adj")
     if name in ("bash", "zsh", "sh", "ksh", "dash"):
-        return [sh, flag, '"$@"; exec "$0" -i', sh] + argv
+        return [sh, flag, (RAISED if low else '"$@"') + '; exec "$0" -i', sh] + argv
     if name == "fish":
-        return [sh, flag, " ".join(shlex.quote(a) for a in argv) + "; exec fish -i"]
-    return argv
+        cmd = " ".join(shlex.quote(a) for a in argv)
+        if low:
+            cmd = " ".join(["sh", "-c", shlex.quote(RAISE + '; exec "$@"'), "herdr-oom", "fish", "-c", shlex.quote(cmd)])
+        return [sh, flag, cmd + "; exec fish -i"]
+    return ["sh", "-c", RAISE + '; exec "$@"', "herdr-oom", *argv] if low else argv
 
 
 # ---- workers run at low priority (HERD-61) ---------------------------------------------------
 # So agents never take the machine down: a task's worker and reviewer start below everything else
 # (Settings > Machines "Workers run at low priority", on unless turned off): CPU nice 10, IO
-# best-effort 7, and an OOM score of +500, so under memory pressure the kernel ends a worker
-# first, never herdr-core's holder or a Coordinator. Where systemd's user manager runs, each worker
-# also gets its own scope (with the optional per-worker memory cap as MemoryHigh), so oomd, which
-# ends whole cgroups, ends that worker rather than the holder that keeps every terminal. On a Mac:
-# nice 10 and the utility QoS clamp (taskpolicy). Anything missing is skipped, never fatal.
+# best-effort 7, and an OOM score of +500 on the agent, so under memory pressure the kernel ends a
+# worker first, never herdr-core's holder or a Coordinator. Where systemd's user manager runs, each
+# worker also gets its own scope (with the optional per-worker memory cap as MemoryHigh), so oomd,
+# which ends whole cgroups, ends that worker rather than the holder that keeps every terminal. On a
+# Mac: nice 10 and the utility QoS clamp (taskpolicy). Anything missing is skipped, never fatal.
+#
+# The +500 goes on the agent only, never on the pane's shell: that shell outlives the agent, and an
+# OOM killer that takes it closes the whole pane (GENE-214). RAISED runs the agent in a subshell
+# that raises itself first. A function agent (claude() adding flags) runs there under job control,
+# so the agent, not the subshell, holds the terminal and Herdr still sees it as the foreground.
 
-LOW = ('echo 500 > /proc/self/oom_score_adj 2>/dev/null; '
-       'command -v ionice >/dev/null 2>&1 && ionice -c2 -n7 -p $$ >/dev/null 2>&1; '
+RAISE = '[ -w /proc/self/oom_score_adj ] && echo 500 > /proc/self/oom_score_adj'
+RAISED = ('(' + RAISE + '; case "$(command -v -- "$1")" in /*) exec "$@";; esac; '
+          'set -m 2>/dev/null; "$@")')
+LOW = ('command -v ionice >/dev/null 2>&1 && ionice -c2 -n7 -p $$ >/dev/null 2>&1; '
        'command -v taskpolicy >/dev/null 2>&1 && exec nice -n 10 taskpolicy -c utility "$@"; '
        'exec nice -n 10 "$@"')
 _scope = {}
@@ -215,11 +229,17 @@ def scope_argv():
     return _scope["argv"]
 
 
+def low_on():
+    """Whether workers start at low priority: on unless the person turned it off; never on Windows."""
+    from .settings import machine_option
+    return machine_option("low_priority", True) is not False and not sys.platform.startswith("win")
+
+
 def low_priority(argv, name):
     """argv started low (LOW), in a scope of its own where there is one; as is when the person
-    turned it off."""
+    turned it off. The OOM score is in_shell's (low=True)."""
     from .settings import machine_option
-    if machine_option("low_priority", True) is False or sys.platform.startswith("win"):
+    if not low_on():
         return argv
     out = ["sh", "-c", LOW, "herdr-low", *argv]
     scope = scope_argv()
@@ -470,7 +490,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     name = agent_name(s, task, "review" if role else None)
     # HERDR_BROWSER_TASK: which task's browser herdr-browser drives (HERD-57), for it and its children.
     r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name,
-             *labels, *rel, "--", *low_priority(["env", f"HERDR_BROWSER_TASK={key}", *in_shell(cmd)], name)])
+             *labels, *rel, "--", *low_priority(["env", f"HERDR_BROWSER_TASK={key}", *in_shell(cmd, low_on())], name)])
     try:
         out = json.loads(r.stdout)
     except ValueError:
