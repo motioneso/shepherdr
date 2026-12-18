@@ -877,20 +877,26 @@ def tasks_check(st, name, r):
     try:
         if not r:
             return
-        key, broken = f"tasks-check:{name}", f"tasks-check-broken:{name}"
+        key, broken, pages = f"tasks-check:{name}", f"tasks-check-broken:{name}", f"pages-update:{name}"
+        tail = r.get("tail") or []
+        stale = any("open web pages won't update" in x for x in tail)
         if r.get("code") in (0, 1):
             clear(st, broken)
+        if r.get("code") == 0 or (r.get("code") == 1 and not stale):
+            clear(st, pages)
         if r.get("code") == 0:
             clear(st, key)
         elif r.get("code") == 1:
             # the message names only the spaces, so changing task counts don't send it again; the counts go to the log
             say(f"{name}: Tasks panel check:\n" + "\n".join(r.get("tail") or []))
             spaces = sorted(set((m[1] for m in re.findall(r"""in space (['"])(.*?)\1 \(""", "\n".join(r.get("tail") or [])))))
-            if spaces or not any("open web pages won't update" in x for x in r.get("tail") or []):
+            if spaces or not stale:
                 card(st, key, f"Tasks panel and web app disagree on {name}",
                      f"Spaces: {', '.join(spaces) or 'see the log'}. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
             else:
-                card(st, key, f"Open web pages won't update on {name}",
+                clear(st, key)
+            if stale:
+                card(st, pages, f"Open web pages won't update on {name}",
                      f"Browsers keep the old web app after a deploy until refreshed. Details: `shepherdr doctor --tasks` on {name}, or the deploy log.")
         else:
             tail = "; ".join(r.get("tail") or [])

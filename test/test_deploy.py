@@ -656,6 +656,16 @@ class TasksCheckTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn("Open web pages won't update on server", self.sent[0])
 
+    def test_pages_card_and_tasks_card_dont_silence_each_other(self):
+        stale = "  ✗ open web pages won't update after an install: the Shepherdr service doesn't tell them which page it serves"
+        deploy.tasks_check(self.st, "server", {"code": 1, "tail": [stale]})
+        deploy.tasks_check(self.st, "server", {"code": 1, "tail": [self.bad(150)["tail"][0], stale]})
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("Tasks panel and web app disagree on server", self.sent[1])
+        deploy.tasks_check(self.st, "server", self.bad(150))
+        deploy.tasks_check(self.st, "server", {"code": 1, "tail": [self.bad(150)["tail"][0], stale]})
+        self.assertEqual(len(self.sent), 3, "the pages card comes back once it cleared")
+
     def test_couldnt_check_or_a_broken_result_only_logs(self):
         deploy.tasks_check(self.st, "mac", {"code": 2, "tail": ["  ? couldn't check: is the window open?"]})
         deploy.tasks_check(self.st, "mac", {"code": 1, "tail": None})
