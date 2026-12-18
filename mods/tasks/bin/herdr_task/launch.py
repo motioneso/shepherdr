@@ -160,10 +160,36 @@ def resume_argv(argv, session):
 
 def with_message(cmd, message):
     """cmd with the starting message added. agy reads one only after -i; a saved command that
-    already ends in -i keeps its single flag."""
-    if agent_key(cmd) == "agy" and cmd[-1] not in ("-i", "--prompt-interactive"):
+    already ends in -i keeps its single flag. OpenCode reads a bare word as its folder, so its
+    message goes after --prompt."""
+    k = agent_key(cmd)
+    if k == "agy" and cmd[-1] not in ("-i", "--prompt-interactive"):
         return cmd + ["-i", message]
+    if k == "opencode":
+        return cmd + ["--prompt", message]
     return cmd + [message]
+
+
+def runnable(cmd):
+    """cmd as it can run. OpenCode's full-screen client refuses --model, and its shared background
+    server ignores per-run config. So a model runs on a private server (--standalone) that reads
+    it from OPENCODE_CONFIG_CONTENT."""
+    if agent_key(cmd) != "opencode" or not any(a == "--model" or a.startswith("--model=") for a in cmd):
+        return cmd
+    out, model, i = [], None, 0
+    while i < len(cmd):
+        a = cmd[i]
+        if a == "--model" and i + 1 < len(cmd):
+            model, i = cmd[i + 1], i + 2
+            continue
+        if a.startswith("--model="):
+            model = a.split("=", 1)[1]
+        else:
+            out.append(a)
+        i += 1
+    if "--standalone" not in out:
+        out.insert(1, "--standalone")
+    return ["env", "OPENCODE_CONFIG_CONTENT=" + json.dumps({"model": model}), *out]
 
 
 def in_shell(argv, low=False):
@@ -479,6 +505,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
         cmd = own_argv(cmd)
     if message:
         cmd = with_message(cmd, message)
+    cmd = runnable(cmd)
     labels = ["--label", f"herdr.task={key}", "--label", f"herdr.task.space={bare(space)}",
               "--label", f"herdr.agent={agent_key(argv)}"]
     ctab = coordinator_tab(parent)

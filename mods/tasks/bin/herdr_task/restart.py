@@ -131,12 +131,33 @@ def record_for(term: dict, get: dict) -> dict:
     pid = foreground.get("pid")
     agent = term["agent"]
     session = session_of(agent, pid, cwd, started_ms) if pid and (agent == "claude-code" or started_ms) else None
-    return {
+    rec = {
         "address": term["address"], "where": term.get("where") or labels.get("where"), "agent": agent,
         "argv": list(foreground.get("argv") or []), "cwd": cwd, "pid": pid, "started_ms": started_ms,
         "labels": labels, "session": session, "task": labels.get("herdr.task"),
         "status": "asked", "note": str(RESTART_DIR / run["id"] / "notes" / f"{term['address']}.md"),
     }
+    config = opencode_config(pid) if agent == "opencode" and pid else None
+    if config:
+        rec["opencode_config"] = config
+    return rec
+
+
+def opencode_config(pid: int) -> str | None:
+    """The model an OpenCode agent's inline config names (herdr-task puts it there), as a config
+    of that model alone. Anything else in it stays out of restart records and typed commands."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = f.read().split(b"\0")
+    except OSError:
+        return None
+    key = b"OPENCODE_CONFIG_CONTENT="
+    raw = next((e[len(key):] for e in env if e.startswith(key)), None)
+    try:
+        model = json.loads(raw).get("model") if raw else None
+    except (ValueError, AttributeError):
+        return None
+    return json.dumps({"model": model}) if isinstance(model, str) and model else None
 
 
 def session_of(agent: str, pid: int, cwd: str, started_ms: int) -> str | None:
@@ -570,6 +591,8 @@ def resume_argv(rec: dict) -> list[str]:
     bare = {"--continue", "-c", "--fork-session"} if agent == "claude-code" else {"--last", "--all"}
     if agent == "opencode":
         bare = {"--continue", "-c"}
+    # OpenCode's --prompt holds the brief it started with; the resume sends its own message.
+    dropped = {"--prompt"} if agent == "opencode" else set()
     out = [argv[0]]
     index = 1
     while index < len(argv):
@@ -578,6 +601,10 @@ def resume_argv(rec: dict) -> list[str]:
         if arg in session_flags:
             if index < len(argv) and not argv[index].startswith("-"):
                 index += 1
+        elif arg in dropped:
+            index += 1
+        elif any(arg.startswith(flag + "=") for flag in dropped):
+            continue
         elif arg in bare or any(arg.startswith(flag + "=") for flag in session_flags):
             continue
         elif agent == "claude-code" and arg == "--channels" and (index >= len(argv) or argv[index].startswith("-")):
@@ -601,6 +628,11 @@ def resume_argv(rec: dict) -> list[str]:
             out = [out[0], "resume", *out[1:], session]
         else:
             out += ["--resume" if agent == "claude-code" else "--session", session]
+    if rec.get("opencode_config"):
+        # Its model came from the environment, which the live argv doesn't show.
+        if "--standalone" not in out:
+            out.insert(1, "--standalone")
+        out = ["env", "OPENCODE_CONFIG_CONTENT=" + rec["opencode_config"], *out]
     if rec.get("labels", {}).get("herdr.role") == "coordinator":
         out = [str(HOME_DIR / ".local/bin/herdr-deafen"), "run", "--", *out]
     return out

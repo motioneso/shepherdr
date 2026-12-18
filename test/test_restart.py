@@ -642,6 +642,10 @@ class Restart(unittest.TestCase):
              ["muse", "--model", "m1"]),
             ("opencode", ["opencode", "--session", "old", "--model=m1", "Do the task X"],
              ["opencode", "--model=m1"]),
+            ("opencode", ["opencode", "--standalone", "--prompt", "Your task, X-1:\n- do it"],
+             ["opencode", "--standalone"]),
+            ("opencode", ["opencode", "--prompt=Your task", "--agent", "build"],
+             ["opencode", "--agent", "build"]),
         ]
         for agent, argv, expected in cases:
             with self.subTest(agent=agent):
@@ -1448,6 +1452,32 @@ invalid row
         self.assertFalse(Path(rec["note"]).exists())
         get["labels"]["herdr.task"] = "changed"
         self.assertEqual(rec["labels"]["herdr.task"], "task-3")
+
+    def test_opencode_model_from_its_environment_survives_restart(self):
+        restart.new_run(1)
+        cfg = '{"model": "opencode-go/glm-5.3"}'
+        term = {"address": "t7", "agent": "opencode"}
+        get = {"cwd": "/w", "created_ms": 5, "foreground": {"argv": ["opencode", "--standalone", "--prompt", "brief"], "pid": 7}}
+        env = b"HOME=/h\0OPENCODE_CONFIG_CONTENT=" + cfg.encode() + b"\0"
+        with mock.patch.object(restart, "session_of", return_value="ses_1"), \
+             mock.patch("builtins.open", mock.mock_open(read_data=env)):
+            rec = restart.record_for(term, get)
+        self.assertEqual(rec["opencode_config"], cfg)
+        self.assertEqual(restart.resume_argv(rec), ["env", "OPENCODE_CONFIG_CONTENT=" + cfg, "opencode",
+                                                    "--standalone", "--session", "ses_1"])
+
+    def test_opencode_restart_keeps_only_the_model(self):
+        env = b'OPENCODE_CONFIG_CONTENT={"model": "p/m", "provider": {"x": {"options": {"apiKey": "k"}}}}\0'
+        with mock.patch("builtins.open", mock.mock_open(read_data=env)):
+            self.assertEqual(restart.opencode_config(7), '{"model": "p/m"}')
+        for bad in (b"OPENCODE_CONFIG_CONTENT=not json\0", b'OPENCODE_CONFIG_CONTENT={"theme": "x"}\0', b"HOME=/h\0"):
+            with mock.patch("builtins.open", mock.mock_open(read_data=bad)):
+                self.assertIsNone(restart.opencode_config(7))
+
+    def test_opencode_without_inline_config_resumes_plain(self):
+        self.assertIsNone(restart.opencode_config(-1))
+        rec = {"agent": "opencode", "argv": ["opencode", "--prompt", "brief"], "session": "ses_1"}
+        self.assertEqual(restart.resume_argv(rec), ["opencode", "--session", "ses_1"])
 
     def test_record_for_without_foreground_or_task(self):
         restart.new_run(1)
