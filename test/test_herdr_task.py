@@ -1907,7 +1907,8 @@ class OpenCodeStart(unittest.TestCase):
              mock.patch.object(self.launch, "coordinator_tab", return_value=None), \
              mock.patch.object(self.launch, "folder_for", return_value="/f"), \
              mock.patch.object(self.launch, "track"), \
-             mock.patch.object(self.launch, "low_on", return_value=False):
+             mock.patch.object(self.launch, "low_on", return_value=False), \
+             mock.patch.object(self.launch, "in_shell", lambda cmd, low=False: cmd):
             a = self.launch.launch(s, t, argv, "sp1", "the brief")
         self.assertEqual(a["agent"], "opencode")
         self.assertEqual(a["argv"], argv)

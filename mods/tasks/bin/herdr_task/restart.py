@@ -144,14 +144,20 @@ def record_for(term: dict, get: dict) -> dict:
 
 
 def opencode_config(pid: int) -> str | None:
-    """The inline config an OpenCode agent started with (herdr-task puts its model there)."""
+    """The model an OpenCode agent's inline config names (herdr-task puts it there), as a config
+    of that model alone. Anything else in it stays out of restart records and typed commands."""
     try:
         with open(f"/proc/{pid}/environ", "rb") as f:
             env = f.read().split(b"\0")
     except OSError:
         return None
     key = b"OPENCODE_CONFIG_CONTENT="
-    return next((e[len(key):].decode(errors="replace") for e in env if e.startswith(key)), None)
+    raw = next((e[len(key):] for e in env if e.startswith(key)), None)
+    try:
+        model = json.loads(raw).get("model") if raw else None
+    except (ValueError, AttributeError):
+        return None
+    return json.dumps({"model": model}) if isinstance(model, str) and model else None
 
 
 def session_of(agent: str, pid: int, cwd: str, started_ms: int) -> str | None:

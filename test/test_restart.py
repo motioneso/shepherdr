@@ -1466,6 +1466,14 @@ invalid row
         self.assertEqual(restart.resume_argv(rec), ["env", "OPENCODE_CONFIG_CONTENT=" + cfg, "opencode",
                                                     "--standalone", "--session", "ses_1"])
 
+    def test_opencode_restart_keeps_only_the_model(self):
+        env = b'OPENCODE_CONFIG_CONTENT={"model": "p/m", "provider": {"x": {"options": {"apiKey": "k"}}}}\0'
+        with mock.patch("builtins.open", mock.mock_open(read_data=env)):
+            self.assertEqual(restart.opencode_config(7), '{"model": "p/m"}')
+        for bad in (b"OPENCODE_CONFIG_CONTENT=not json\0", b'OPENCODE_CONFIG_CONTENT={"theme": "x"}\0', b"HOME=/h\0"):
+            with mock.patch("builtins.open", mock.mock_open(read_data=bad)):
+                self.assertIsNone(restart.opencode_config(7))
+
     def test_opencode_without_inline_config_resumes_plain(self):
         self.assertIsNone(restart.opencode_config(-1))
         rec = {"agent": "opencode", "argv": ["opencode", "--prompt", "brief"], "session": "ses_1"}
