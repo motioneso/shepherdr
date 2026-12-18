@@ -22,8 +22,8 @@ export function isPasteKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | '
 }
 
 /** The bytes a terminal gets for pasted text, as xterm.js sends them: line ends as Enter (\r), and wrapped in
- *  bracketed-paste markers when the program asked for them. Markers inside the text are dropped until none is left,
- *  so it can't end the paste early and have the rest run as typed. */
+ *  bracketed-paste markers when the program asked for them. Markers inside the text are cut as they form, so it
+ *  can't end the paste early and have the rest run as typed. */
 export function pasteBytes(text: string, bracketed: boolean) {
   // one pass: a marker is cut the moment the output ends in one, so none can form from the pieces around it
   const out: string[] = []
