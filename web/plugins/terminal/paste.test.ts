@@ -32,6 +32,11 @@ test("pasted text can't end the bracketed paste early", () => {
   // a marker that only forms once an inner one is dropped is dropped too
   expect(pasteBytes('\x1b[2\x1b[201~01~rm -rf ~\n', true)).toBe('\x1b[200~rm -rf ~\r\x1b[201~')
   expect(pasteBytes('\x1b[20\x1b[200~0~x', true)).toBe('\x1b[200~x\x1b[201~')
+  // deep nesting stays quick
+  const deep = '\x1b[2'.repeat(150_000) + '\x1b[201~' + '01~'.repeat(150_000)
+  const t = performance.now()
+  expect(pasteBytes(deep, false)).toBe('')
+  expect(performance.now() - t).toBeLessThan(2000)
 })
 
 test('a big paste goes in pieces that fit a message, each whole characters', () => {

@@ -25,12 +25,16 @@ export function isPasteKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | '
  *  bracketed-paste markers when the program asked for them. Markers inside the text are dropped until none is left,
  *  so it can't end the paste early and have the rest run as typed. */
 export function pasteBytes(text: string, bracketed: boolean) {
-  let body = text
-  for (let last = ''; last !== body;) {
-    last = body
-    body = body.replaceAll(START, '').replaceAll(END, '')
+  // one pass: a marker is cut the moment the output ends in one, so none can form from the pieces around it
+  const out: string[] = []
+  for (const ch of text) {
+    out.push(ch)
+    if (ch === '~' && out.length >= START.length) {
+      const tail = out.slice(-START.length).join('')
+      if (tail === START || tail === END) out.length -= START.length
+    }
   }
-  body = body.replace(/\r?\n/g, '\r')
+  const body = out.join('').replace(/\r?\n/g, '\r')
   return bracketed ? START + body + END : body
 }
 
