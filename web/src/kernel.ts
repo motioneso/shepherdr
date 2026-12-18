@@ -3,7 +3,7 @@ import { actionable, attentionCounts } from './attention.ts'
 import { useSyncExternalStore, type FC, type ReactNode } from 'react'
 import { buildId } from '@shared/build.ts'
 import { expire, loadOutbox, prune, saveOutbox, settle, type Outgoing } from './outbox.ts'
-import { keptOf, mayReload, type Kept } from './reload.ts'
+import { keptOf, mayReload, reloadsFor, type Kept } from './reload.ts'
 import { OPEN_WITHIN, PONG_WITHIN, retryIn, SAY_LOST_AFTER } from './link.ts'
 import { groupFor, groupTasks, loadAllDone, loadGroups, loadShut, namesFor, saveAllDone, saveGroups, saveShut, shownGroup, type GroupBy, type Groups, type TaskGroup } from './groups.ts'
 import { canDock, CHAT_READ, fit as fitSidebars, focused, loadSidebars, RIGHT, saveSidebars, showPanel, toggleFocus as focusTo, type Sidebars } from './sidebars.ts'
@@ -838,7 +838,7 @@ export function connect() {
     }
     else if (msg.type === 'terminal') state = { ...state, terms: { ...state.terms, [msg.chat]: { ansi: msg.ansi, cols: msg.cols, rows: msg.rows } } }
     else if (msg.type === 'update') state = { ...state, update: msg.update }
-    else if (msg.type === 'build' && BUILD && msg.id && msg.id !== BUILD) reloadSoon()
+    else if (msg.type === 'build' && reloadsFor(BUILD, msg.id, triedBuild())) reloadSoon(msg.id)
     if (msg.type === 'snapshot') watchVisible()
     emit()
   }
@@ -945,10 +945,17 @@ export function holdReload() {
   }
 }
 
-function reloadSoon() {
+// the server build this page last reloaded for (this tab only)
+const TRIED = 'shepherdr.reloadedFor'
+function triedBuild() {
+  try { return sessionStorage.getItem(TRIED) } catch { return null }
+}
+
+function reloadSoon(build: string) {
   if (reloading) return
   const tryNow = () => {
     if (!mayReload(state.ui, { holds, sinceTyped: Date.now() - typed, focused: document.activeElement })) return
+    try { sessionStorage.setItem(TRIED, build) } catch {}
     keep(state, drafts)
     // what of itself each part keeps (a chat, how far up it was read)
     dispatchEvent(new Event('shepherdr:reloading'))
