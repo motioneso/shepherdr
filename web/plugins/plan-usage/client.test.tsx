@@ -247,3 +247,30 @@ test('a plan with a spent window reads as used up, in red, in the status bar and
     FEED = before
   }
 })
+
+test('the Gemini card lists the hidden Claude & GPT pool under its own heading, and the status bar does not', async () => {
+  const saved = FEED
+  const w = (label: string, used: number, group: string) => ({ label, used_pct: used, window_secs: WEEK, reset_at: iso(300000), group })
+  FEED = JSON.stringify({
+    written_at: iso(-30),
+    rows: [
+      row({ name: 'Google AI Pro', provider_id: 'antigravity', plan_label: 'Gemini', used_pct: 43, windows: [w('Gemini · Weekly', 43, 'Gemini')] }),
+      row({ name: 'Antigravity Claude', provider_id: 'antigravity', hidden: true, used_pct: 79, windows: [w('Claude & GPT · Weekly', 79, 'Claude & GPT')] }),
+      row({ name: 'Meta Muse', provider_id: 'muse', kind: 'nodata', hidden: true, windows: [] }),
+    ],
+  })
+  try {
+    await show('desktop')
+    await act(async () => (host.querySelector('footer button') as HTMLElement).click())
+    await settle()
+    expect(host.querySelector('footer')!.textContent).toContain('Gemini')
+    expect(host.querySelector('footer')!.textContent).not.toContain('79%')
+    const sheet = host.querySelector('[role=dialog]')!.textContent!
+    expect(sheet).toContain('Claude & GPT')
+    expect(sheet).toContain('79%')
+    expect(sheet).toContain('43%')
+    expect(sheet).not.toContain('Meta Muse')
+  } finally {
+    FEED = saved
+  }
+})
