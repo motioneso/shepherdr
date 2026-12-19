@@ -166,7 +166,7 @@ function Card({ c }: { c: any }) {
           {c.windows.map((w: any, j: number) => {
             const pace = w.pace?.right ?? ''
             return (
-              <div key={`${w.pool ?? ''}${w.label}`} className="flex flex-col gap-0.5">
+              <div key={`${w.pool ?? ''}${w.label}`} className={w.stale ? 'flex flex-col gap-0.5 opacity-55' : 'flex flex-col gap-0.5'}>
                 {w.pool && w.pool !== c.windows[j - 1]?.pool ? <p className="pt-1 text-[0.75rem] font-medium text-fg2">{w.pool}</p> : null}
                 <div className="flex items-center gap-2 text-[0.75rem]">
                   <span className="w-[90px] shrink-0 text-fg2">{w.label}</span>

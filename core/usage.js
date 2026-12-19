@@ -338,12 +338,17 @@ export function parseFeed(text, now = Date.now()) {
   const rows = raw.rows.filter((r) => r && typeof r === "object");
   const cards = rows.filter((r) => r.hidden !== true).map((r) => cardOf(r, now, age));
   const gemini = cards.find((c) => c.provider === "antigravity" && c.short !== "agy Claude");
-  if (gemini) {
+  if (gemini && gemini.kind !== "nodata" && !gemini.windows.some((w) => w.label.startsWith("Claude & GPT"))) {
     for (const r of rows) {
       if (r.hidden !== true) continue;
       const pool = cardOf(r, now, age);
       if (pool.provider !== "antigravity" || pool.short !== "agy Claude") continue;
-      for (const w of pool.windows) gemini.windows.push({ ...w, label: w.label.replace(/^Claude & GPT · /, ""), pool: "Claude & GPT", primary: false });
+      // A stale pool (or a stale Gemini card) shows no pace, and the window dims on its own.
+      const old = pool.stale || gemini.stale;
+      for (const w of pool.windows) {
+        gemini.windows.push({ ...w, label: w.label.replace(/^Claude & GPT · /, ""), pool: "Claude & GPT", primary: false,
+          ...(old ? { pace: null, expected: null, over: null, stale: true } : {}) });
+      }
     }
   }
   const byGap = (c) => (c.windows.find((w) => w.primary)?.pace?.delta ?? 0);

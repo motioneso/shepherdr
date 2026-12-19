@@ -313,6 +313,23 @@ describe("which plan feeds each compact reading", () => {
     expect(geminiCard([pro(), agyClaude()]).windows.some((w) => w.pool)).toBe(false);
   });
 
+  test("a stale pool, or a stale Gemini card, shows its pool windows without pace and dimmed", () => {
+    for (const rows of [[pro(), agyClaude({ hidden: true, stale_secs: 120 })], [{ ...pro(), stale_secs: 120 }, agyClaude({ hidden: true })]]) {
+      const w = geminiCard(rows).windows.filter((x) => x.pool);
+      expect(w.length).toBe(1);
+      expect(w[0].pace).toBeNull();
+      expect(w[0].stale).toBe(true);
+    }
+    expect(geminiCard([pro(), agyClaude({ hidden: true })]).windows.find((x) => x.pool).stale).toBeUndefined();
+  });
+
+  test("a no-data Gemini card, or one that already carries the pool, gets no second copy", () => {
+    expect(geminiCard([row({ name: "Google AI Pro", provider_id: "antigravity", kind: "nodata", windows: [] }), agyClaude({ hidden: true })]).windows).toEqual([]);
+    const mixed = pro();
+    mixed.windows.push({ label: "Claude & GPT · 5h", used_pct: 90, window_secs: 18000, reset_at: iso(500), group: "Claude & GPT" });
+    expect(geminiCard([mixed, agyClaude({ hidden: true })]).windows.filter((x) => x.pool)).toEqual([]);
+  });
+
   test("other hidden plans never reach the Gemini detail", () => {
     const codex = row({ name: "ChatGPT Pro", provider_id: "codex", hidden: true, windows: [{ label: "Weekly", used_pct: 16, window_secs: WEEK, reset_at: iso(1000), group: "" }] });
     const cards = parseFeed(feed([pro(), codex, agyClaude({ hidden: true })]), NOW).cards;
