@@ -333,8 +333,19 @@ export function parseFeed(text, now = Date.now()) {
     return { state: "broken", cards: [], writtenAt: null, age: null };
   }
   const age = Math.max(0, (now - written) / 1000);
-  // Rows the usage window marked hidden stay in the feed for the model picker but are never shown.
-  const cards = raw.rows.filter((r) => r && typeof r === "object" && r.hidden !== true).map((r) => cardOf(r, now, age));
+  // Rows the usage window marked hidden stay in the feed for the model picker and never get a card. The one
+  // exception is the Claude & GPT pool: its windows ride along inside the Gemini card's detail (never its chip).
+  const rows = raw.rows.filter((r) => r && typeof r === "object");
+  const cards = rows.filter((r) => r.hidden !== true).map((r) => cardOf(r, now, age));
+  const gemini = cards.find((c) => c.provider === "antigravity" && c.short !== "agy Claude");
+  if (gemini) {
+    for (const r of rows) {
+      if (r.hidden !== true) continue;
+      const pool = cardOf(r, now, age);
+      if (pool.provider !== "antigravity" || pool.short !== "agy Claude") continue;
+      for (const w of pool.windows) gemini.windows.push({ ...w, label: w.label.replace(/^Claude & GPT · /, ""), pool: "Claude & GPT", primary: false });
+    }
+  }
   const byGap = (c) => (c.windows.find((w) => w.primary)?.pace?.delta ?? 0);
   cards.sort((a, b) => group(a) - group(b) || byGap(a) - byGap(b) || a.name.localeCompare(b.name));
   return { state: age > FEED_STALE_SECS ? "stale" : "fresh", cards, writtenAt: written, age };

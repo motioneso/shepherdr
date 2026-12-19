@@ -107,7 +107,10 @@ export default class PlanUsage extends View {
         .child(div().flex_1())
         .child(badge))
       .when(c.windows.length > 0, (el) => el.child(v_flex().gap(8).when(c.stale, (el) => el.opacity(0.55))
-        .children(c.windows.map((w, j) => this.windowRow(c, w, `${i}-${j}`)))))
+        .children(c.windows.flatMap((w, j) => [
+          ...(w.pool && w.pool !== c.windows[j - 1]?.pool ? [div().id(`pu-pool-${i}-${j}`).pt(4).text_size(TEXT.id).font_medium().text_color(theme().muted).child(w.pool)] : []),
+          this.windowRow(c, w, `${i}-${j}`),
+        ]))))
       .when(c.footer.length > 0, (el) => el.child(v_flex().gap(2).children(c.footer.map((l) =>
         div().text_size(TEXT.id).text_color(l.warn ? amber() : t.dim).child(l.text)))));
   }
