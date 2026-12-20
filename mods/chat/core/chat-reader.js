@@ -11,10 +11,11 @@ export const PAGE = 200;
 export const KEEP = 2000;
 // Most records a search may load from earlier pages (find asks for pages until the log's start or this).
 export const SEARCH_KEEP = 20000;
-export const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex" };
+export const KINDS = { "claude-code": "claude", claude: "claude", codex: "codex", antigravity: "agy", agy: "agy", opencode: "opencode" };
 
-// The CLI a terminal runs, as the chat knows them ("claude", "codex"), else null.
-export const kindOf = (t) => KINDS[t?.status?.app] ?? KINDS[t?.foreground?.name] ?? null;
+// The CLI a terminal runs, as the chat knows them ("claude", "codex", "agy", "opencode"), else null. The label
+// comes last because herdr-deafen's wrapper makes the foreground program "python3".
+export const kindOf = (t) => KINDS[t?.status?.app] ?? KINDS[t?.foreground?.name] ?? KINDS[t?.labels?.["herdr.agent"]] ?? null;
 
 export class ChatReader {
   constructor(io, addr) {
