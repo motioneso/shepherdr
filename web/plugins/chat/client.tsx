@@ -1253,7 +1253,7 @@ export function CardShell({ title, plan, icon, action, source, head, dismiss, ch
   // the topmost row leaves room at its right for the x (8px clear of the links beside it)
   const room = dismiss ? 'pr-9' : ''
   return (
-    <div data-card className="group/card relative mt-2 w-[440px] max-w-full cursor-default overflow-hidden rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line2)]">
+    <div data-card className="group/card relative mt-2 scroll-mt-14 w-[440px] max-w-full cursor-default overflow-hidden rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line2)]">
       {dismiss ? <DismissX onClick={dismiss} className="absolute top-1.5 right-1.5 z-10" /> : null}
       {/* the window's card header: a red dot, "Claude asks", quiet links at the right */}
       {head ? (

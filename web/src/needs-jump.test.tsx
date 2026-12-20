@@ -6,13 +6,14 @@ const page = new Window({ url: 'http://localhost/', width: 1280, height: 800 })
 const globals = {
   window: page, document: page.document, navigator: page.navigator, location: page.location,
   history: page.history, localStorage: page.localStorage, HTMLElement: page.HTMLElement, Element: page.Element, Node: page.Node,
-  Event: page.Event, innerWidth: 1280, innerHeight: 800,
-  addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page),
+  Event: page.Event, CustomEvent: page.CustomEvent, innerWidth: 1280, innerHeight: 800,
+  CSS: { escape: (x: string) => x }, addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page),
   dispatchEvent: page.dispatchEvent.bind(page), matchMedia: page.matchMedia.bind(page),
 }
 const saved = new Map<string, PropertyDescriptor | undefined>()
 let agentNeeds: (typeof import('../plugins/tasks/client.tsx'))['agentNeeds']
 let jumpMsg: (typeof import('../plugins/chat/reply.ts'))['jumpMsg']
+let jumpTo: (typeof import('../plugins/chat/reply.ts'))['jumpTo']
 let kernel: typeof import('./kernel.ts')
 
 beforeAll(async () => {
@@ -21,7 +22,7 @@ beforeAll(async () => {
     Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true })
   }
   ;({ agentNeeds } = await import('../plugins/tasks/client.tsx'))
-  ;({ jumpMsg } = await import('../plugins/chat/reply.ts'))
+  ;({ jumpMsg, jumpTo } = await import('../plugins/chat/reply.ts'))
   kernel = await import('./kernel.ts')
 })
 
@@ -77,4 +78,36 @@ test('opening a card\'s chat asks that chat alone to show the card', () => {
   // a plain open leaves an earlier jump alone (it times out); a new card replaces it
   kernel.showCard('GENE-5/worker', 'tw1.1797480000.101')
   expect([kernel.getState().ui.jump, kernel.getState().ui.jumpChat]).toEqual(['tw1.1797480000.101', 'GENE-5/worker'])
+})
+
+// The card of a question is shown from its top edge when it fills most of the chat, never from its bottom.
+const cardIn = (chat: string, id: string, height: number, room: number) => {
+  document.body.innerHTML = `<div id="scroller"><div data-kb><div data-msg="${id}" data-chat="${chat}"><div data-whole="${id}" data-chat="${chat}"><div data-card></div></div></div></div></div>`
+  const scroller = document.getElementById('scroller') as any
+  const card = document.querySelector('[data-card]') as any
+  Object.defineProperty(scroller, 'clientHeight', { value: room, configurable: true })
+  Object.defineProperty(card, 'offsetHeight', { value: height, configurable: true })
+  const calls: any[] = []
+  card.scrollIntoView = (o: any) => calls.push(o)
+  return calls
+}
+
+test('a card taller than most of the chat is scrolled to by its top edge', () => {
+  const calls = cardIn('c', 'ask:q1', 650, 700)
+  expect(jumpTo('c', 'ask:q1', { card: true })).toBe(true)
+  expect(calls.map((c) => c.block)).toEqual(['start'])
+})
+
+test('a card that fits is centred', () => {
+  const calls = cardIn('c', 'ask:q2', 300, 700)
+  expect(jumpTo('c', 'ask:q2', { card: true })).toBe(true)
+  expect(calls.map((c) => c.block)).toEqual(['center'])
+})
+
+test('a card is never scrolled to by its bottom edge', () => {
+  for (const h of [100, 400, 560, 700, 2000]) {
+    const calls = cardIn('c', 'ask:q3', h, 700)
+    jumpTo('c', 'ask:q3', { card: true })
+    expect(calls[0].block).not.toBe('end')
+  }
 })

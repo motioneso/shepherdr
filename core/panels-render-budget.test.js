@@ -1308,7 +1308,7 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     return { panel, ask };
   };
 
-  test("its card's first row is scrolled into the middle and every row of the card lights up", () => {
+  test("its card's first row is scrolled to the top edge and every row of the card lights up", () => {
     const { panel, ask } = makeChat();
     state.shared["chat.jumpreq"] = { terminal: "t0", ask, at: Date.now() };
     scrollCalls = [];
@@ -1320,28 +1320,27 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     expect(first).toBeGreaterThan(0);
     expect(rows.length - first).toBeGreaterThan(20);
     for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
-    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "center" });
+    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "top" });
     expect(panel.pinned).toBe(false);
     expect(panel.anchor?.id).toBe(rows[first].id);
-    // a row measured afterwards re-aims at the card in the middle too: "top" is the near edge,
-    // the bottom for a card below the view
+    // a row measured afterwards re-aims at the card's top edge too
     scrollCalls = [];
     panel.reanchor = true;
     panel.follow_bottom(rows);
-    expect(scrollCalls).toEqual([{ kind: "item", index: first, align: "center" }]);
+    expect(scrollCalls).toEqual([{ kind: "item", index: first, align: "top" }]);
     expect(panel.flash).toEqual({ id: `cs:card:${ask}`, on: true });
     const lit = rows.filter((r) => r.id === panel.flash.id || String(r.id).startsWith(`${panel.flash.id}:`));
     expect(lit.length).toBe(rows.filter((r) => r.kind === "cardstrip").length);
-    // taken once: the next render, with the card landed mid-view, leaves the scroll alone
+    // taken once: the next render, with the card landed at the top, leaves the scroll alone
     scrollCalls = [];
     timers = [];
-    vlistRange = { start: first - 5, end: first + 5 };
+    vlistRange = { start: first, end: first + 10 };
     panel.render(fakeCx);
     for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
     expect(scrollCalls.filter((c) => c.kind === "item")).toEqual([]);
     expect(panel.anchor?.jump).toBe(true);
     // a scrollbar drag then lets go of the card
-    vlistRange = { start: first - 3, end: first + 7 };
+    vlistRange = { start: first + 2, end: first + 12 };
     panel.render(fakeCx);
     expect(panel.anchor).toBeNull();
     vlistRange = null;
@@ -1365,7 +1364,7 @@ describe("Needs you opens the window's chat at its card (GENE-203)", () => {
     panel.render(fakeCx);
     for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
     const first = panel.rowsMemo.rows.findIndex((r) => r.kind === "cardstrip" && r.first);
-    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "center" });
+    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "top" });
   });
 
   test("another agent's card, or an old request, moves nothing", () => {

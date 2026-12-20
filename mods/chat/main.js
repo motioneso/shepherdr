@@ -4405,13 +4405,13 @@ export default class Chat extends View {
     const rows = this.rows();
     const meta = this.rowsMemo?.rows === rows ? this.rowsMemo : null;
     // Needs you opened this agent's chat at a card: shared "chat.jumpreq" = { terminal, ask, at }.
-    // Taken once the card's row is drawn (a chat just opened loads first), then scrolled to and lit.
+    // Taken once the card's row is drawn (a chat just opened loads first), then its top edge is scrolled to the top and lit.
     const jq = shared("chat.jumpreq");
     if (jq && jq.at !== this.jumpReqAt && jq.terminal === this.addr && Date.now() - jq.at < 10000) {
       const i = cardRowAt(rows, jq.ask);
       if (i >= 0) {
         this.jumpReqAt = jq.at;
-        cx.timer.after(0, (cx) => this.jumpToRow(i, rows[i].id, cx, `cs:card:${jq.ask}`, "center"));
+        cx.timer.after(0, (cx) => this.jumpToRow(i, rows[i].id, cx, `cs:card:${jq.ask}`, "top"));
       } else if (!this.jumpTick) {
         this.jumpTick = true;
         cx.timer.after(250, (cx) => { this.jumpTick = false; cx.notify(); });
@@ -4547,9 +4547,8 @@ export default class Chat extends View {
               if (!this.pinnedSync) { this.pinnedSync = true; cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); }); }
             }
           }
-          // A jump has landed once its row is first on screen, or anywhere on screen for a "center" jump.
-          const ai = this.anchor?.jump && this.anchor.at === "center" ? rows.findIndex((r) => r.id === this.anchor.id) : -1;
-          const anchored = Boolean(this.anchor?.jump && (ai >= 0 ? ai >= range.start && ai < range.end : rows[range.start]?.id === this.anchor.id));
+          // A jump has landed once its row is first on screen.
+          const anchored = Boolean(this.anchor?.jump && rows[range.start]?.id === this.anchor.id);
           this.lastScrollCheck = { rows, sizes, listH: this.listH, atBottom, start: range.start, anchored };
           // The first row on screen bounds the scroll position: keep the estimate inside it.
           const top = sizes.slice(0, range.start).reduce((a, b) => a + b, 0);
@@ -4594,7 +4593,7 @@ export default class Chat extends View {
               .bg(t.popover).border_1().border_color(t.border).shadow_md().text_size(12).text_color(t.muted)
               .hover((s) => s.text_color(t.foreground))
               .on_click((_e, cx) => {
-                if (below.length) this.scroll.scroll_to_item(below[0], "center");
+                if (below.length) this.scroll.scroll_to_item(below[0], "top");
                 else { this.pinned = true; this.stick = true; }
                 cx.notify();
               })

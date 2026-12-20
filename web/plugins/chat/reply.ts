@@ -60,6 +60,10 @@ export function jumpMsg<M extends { id: string; question?: { id: string }; secre
   return m ? { m, card: (!!m.question && m.question.id === jump) || (!!m.secret && m.id === jump) } : null
 }
 
+/** a card taller than this share of the chat's height is shown from its top edge, never centred or ended (its top would be cut) */
+const TALL = 0.7
+export const cardIsTall = (card: number, room: number) => card > room * TALL
+
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 const lit = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 
@@ -73,10 +77,11 @@ export function jumpTo(chat: string, id: string, { card = false, block = 'center
   const box = card ? document.querySelector<HTMLElement>(`[data-whole="${CSS.escape(id)}"]${at} [data-card]`) : null
   const anchor = box ?? el?.querySelector<HTMLElement>('[data-anchor]') ?? el
   if (!anchor) return false
-  const tall = !!box && box.offsetHeight > innerHeight * 0.7
+  const scroller = (box ?? el ?? anchor).closest('[data-kb]')?.parentElement
+  const tall = !!box && cardIsTall(box.offsetHeight, scroller?.clientHeight || innerHeight)
   // the chat lets go of its bottom and leaves the scroll alone while it glides there: setting it would stop the glide
   anchor.dispatchEvent(new Event('chat-jump', { bubbles: true }))
-  ;(box ?? el ?? anchor).scrollIntoView({ block: tall ? 'end' : block, behavior: still() ? 'auto' : 'smooth' })
+  ;(box ?? el ?? anchor).scrollIntoView({ block: tall ? 'start' : block, behavior: still() ? 'auto' : 'smooth' })
   anchor.removeAttribute('data-flash')
   // read layout once, so the light starts over when it is tapped again
   void anchor.offsetWidth
