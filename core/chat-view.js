@@ -73,6 +73,8 @@ export const sessionFailed = (why) => `Earlier session was gone, and a new one d
 
 // "1 image", "3 images": images sent with a message whose files the chat can't show.
 export const imagesLine = (n) => (n === 1 ? "1 image" : `${n} images`);
+// The row a waiting card starts at (its first strip), or -1 while the chat doesn't draw it.
+export const cardRowAt = (rows, ask) => rows.findIndex((r) => r.kind === "cardstrip" && r.first && r.blk === `card:${ask}`);
 // Scrolled up: cards waiting below what shows ("1 question below"), else Latest.
 export const questionsBelow = (n) => (n === 1 ? "1 question below" : n ? `${n} questions below` : WORDS.latest);
 // A message that didn't go: why, and that a press sends it again.
@@ -393,6 +395,8 @@ export function pinnedUserRow(index, rows, range, { pinned = false } = {}) {
   if (pinned || !range || !index?.length || !(range.end > range.start)) return null;
   const start = range.start;
   if (start <= 0) return null;
+  // A card's top edge at the list's top (a jump to it) stays clear of the bar.
+  if (rows[start]?.kind === "cardstrip" && rows[start].first) return null;
   let lo = 0, hi = index.length - 1, pos = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;

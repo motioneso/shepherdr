@@ -224,6 +224,13 @@ describe("pinned user message bar (scrolled-up context)", () => {
     expect(pinnedUserRow(index, rows, { start: 2, end: 6 }, { pinned: false })).toBe(null);
     expect(pinnedUserRow(index, rows, { start: 3, end: 8 }, { pinned: false })).toBe(null);
 
+    // A card's first strip at the top of the view (a jump to its question): the bar leaves its head clear.
+    const withCard = rows.slice();
+    withCard[8] = { kind: "cardstrip", id: "cs:card:x:head", first: true, last: false, blk: "card:x" };
+    withCard[9] = { kind: "cardstrip", id: "cs:card:x:q", first: false, last: true, blk: "card:x" };
+    expect(pinnedUserRow(index, withCard, { start: 8, end: 12 }, { pinned: false })).toBe(null);
+    expect(pinnedUserRow(index, withCard, { start: 9, end: 12 }, { pinned: false })?.id).toBe("u1");
+
     // Scrolled into Reply 1 (u1 is above the view): shows u1 collapsed to one line.
     expect(pinnedUserRow(index, rows, { start: 6, end: 11 }, { pinned: false })).toEqual({
       index: 3, id: "u1", text: "First prompt with details",
