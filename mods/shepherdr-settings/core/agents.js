@@ -28,6 +28,7 @@ const AUTO_MODELS = [
 const AGY_MODELS = [
   { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", fast: false },
   { id: "gemini-4-carbon", name: "Gemini 4 Carbon", efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false },
+  { id: "gemini-helium", name: "Gemini Helium", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "high", fast: false },
   { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", fast: false },
   { id: "gemini-4-argon", name: "Gemini 4 Argon", efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false },
 ];
