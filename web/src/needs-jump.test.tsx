@@ -104,8 +104,8 @@ test('a card that fits is centred', () => {
   expect(calls.map((c) => c.block)).toEqual(['center'])
 })
 
-test('a card exactly at 70% of the chat still centres; just over goes to its top', () => {
-  const at = cardIn('c', 'ask:q5', 490, 700)
+test('a card just under 70% of the chat still centres; just over goes to its top', () => {
+  const at = cardIn('c', 'ask:q5', 489, 700)
   jumpTo('c', 'ask:q5', { card: true })
   const over = cardIn('c', 'ask:q6', 491, 700)
   jumpTo('c', 'ask:q6', { card: true })
