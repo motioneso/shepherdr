@@ -9,6 +9,9 @@ import { sh } from "./model.ts";
 import * as AG from "../core/agents.js";
 import { kindOf } from "../core/chat-reader.js";
 
+// the CLIs whose model menu and restart the web app offers (Gemini and OpenCode chats open, but not these)
+const MENU_KINDS = new Set(["claude", "codex"]);
+const NO_MENU = "Changing the model from the web isn't available for Gemini or OpenCode chats yet.";
 const { DEFAULTS, parseDefaults, current, menuFor, rowFor, argvFor, sessionOf, NAMES, line } = AG as any;
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
 
@@ -22,6 +25,7 @@ export class Agents {
   constructor(private hub: Hub) {}
 
   private async defaults(kind: string, machine: string | null) {
+    if (kind !== "claude" && kind !== "codex") return {};
     const r = await sh(this.hub, DEFAULTS, ["defaults", kind], machine).catch(() => null);
     return parseDefaults(kind, r?.stdout ?? "");
   }
@@ -45,6 +49,7 @@ export class Agents {
     if (!t) throw new Error("That agent isn't here any more.");
     const machine = addr.includes("/") ? addr.split("/")[0] : null;
     const kind = kindOf(t) ?? reader?.kind ?? "claude";
+    if (!MENU_KINDS.has(kind)) throw new Error(NO_MENU);
     const [claude, codex, have] = await Promise.all([this.defaults("claude", machine), this.defaults("codex", machine),
       sh(this.hub, 'for c in "$@"; do command -v "$c" >/dev/null 2>&1 && echo "$c"; done', ["agents", "claude", "codex"], machine).then((r: any) => new Set(String(r?.stdout ?? "").split("\n").filter(Boolean)), () => null)]);
     const dflts: any = { claude, codex };
@@ -53,7 +58,7 @@ export class Agents {
     if (t.created_ms && meta.at && meta.at < t.created_ms) meta = { used: meta.used, window: meta.window };
     const c = current(kind, t.foreground?.argv ?? t.argv ?? [], meta, dflts[kind]);
     const row = rowFor(kind, c);
-    const menus = Object.fromEntries([...new Set(["claude", "codex", kind])].filter((k) => k === kind || !have || have.has(k)).map((k) => [k, menuFor(k, dflts[k], k === kind ? row : null)]));
+    const menus = Object.fromEntries(["claude", "codex"].filter((k) => k === kind || !have || have.has(k)).map((k) => [k, menuFor(k, dflts[k], k === kind ? row : null)]));
     return { current: { agent: kind, model: row, effort: c.effort ?? null, fast: !!c.fast, perm: c.perm ?? null }, menus,
       permDefault: { claude: claude?.mode ?? "manual", codex: "auto" }, remote: machine && !t.labels?.["herdr.task"] ? "This computer only" : null };
   }
@@ -92,10 +97,11 @@ export class Agents {
     if (!t) throw new Error("That agent isn't here any more.");
     const machine = addr.includes("/") ? addr.split("/")[0] : null;
     const kind = kindOf(t) ?? "claude";
+    if (!MENU_KINDS.has(kind)) throw new Error(NO_MENU);
     const [claude, codex] = await Promise.all([this.defaults("claude", machine), this.defaults("codex", machine)]);
     const dflt: any = { claude, codex };
     const c = current(kind, t.foreground?.argv ?? t.argv ?? [], reader?.conv?.meta ?? {}, dflt[kind]);
-    const clis = [...new Set(["claude", "codex", kind])].map((k) => {
+    const clis = ["claude", "codex"].map((k) => {
       const m = menuFor(k, dflt[k], k === kind ? c.model : null);
       return { kind: k, name: NAMES[k], models: m.models.map((x: any) => ({ id: x.id, label: x.name, efforts: x.efforts, ...(x.defaultEffort ? { defaultEffort: x.defaultEffort } : {}) })),
         speeds: m.models.some((x: any) => x.fast) ? ["normal", "fast"] : ["normal"] };
@@ -109,6 +115,7 @@ export class Agents {
     const t: any = this.hub.terminals.get(addr);
     if (!t || t.state !== "live") throw new Error("That agent isn't running.");
     const kind = kindOf(t) ?? "claude";
+    if (!MENU_KINDS.has(kind)) throw new Error(NO_MENU);
     const old = { agent: kind, argv: t.foreground?.argv ?? t.argv ?? [], session: sessionOf(kind, reader?.path ?? null) };
     const built = argvFor({ agent: pick.kind, model: pick.model, effort: pick.effort, fast: pick.speed === "fast", perm: pick.perm ?? current(kind, old.argv, {}, {}).perm }, old);
     const pane = t.labels?.["herdr.chat"] ?? "";

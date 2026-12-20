@@ -145,6 +145,10 @@ export function current(kind, argv, meta, dflt) {
     return { agent: "claude", model: meta.model ?? alias, alias, effort: meta.effort ?? flag(argv, "--effort") ?? per ?? dflt.effort,
       fast: Boolean(fast), perm: perm === "default" ? "manual" : perm, used: meta.used ?? null, window: meta.window ?? (big ? 1000000 : 200000) };
   }
+  if (kind === "agy" || kind === "opencode") {
+    return { agent: kind, model: meta.model ?? flag(argv, "-m", "--model") ?? null, perm: null, effort: meta.effort ?? flag(argv, "--effort") ?? null,
+      fast: false, used: meta.used ?? null, window: meta.window ?? null };
+  }
   const o = overrides(argv);
   const tier = o.service_tier;
   const model = meta.model ?? flag(argv, "-m", "--model") ?? o.model ?? dflt.model;

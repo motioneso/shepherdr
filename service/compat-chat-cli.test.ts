@@ -30,3 +30,14 @@ describe("Compat.chat for Gemini and OpenCode terminals", () => {
     expect(c.chat("t:t1", reader("claude"), term({ status: { app: "claude-code", state: "idle" } })).cli).toBe("claude");
   });
 });
+
+import { current, line } from "../core/agents.js";
+describe("what a Gemini or OpenCode chat runs on", () => {
+  test("current() names the CLI itself, not Codex, and reads the log's model", () => {
+    const c = current("agy", ["--model", "gemini-x"], { model: "gemini-helium-high" }, {});
+    expect(c.agent).toBe("agy");
+    expect(c.model).toBe("gemini-helium-high");
+    expect(line(c)).toContain("Antigravity");
+    expect(current("opencode", ["-m", "glm"], {}, {}).agent).toBe("opencode");
+  });
+});
