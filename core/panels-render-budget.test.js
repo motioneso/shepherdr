@@ -1287,3 +1287,97 @@ describe("Chat question card clicks (GENE-209)", () => {
     expect(c.sent.map((d) => d.hookSpecificOutput.decision.updatedInput.answers)).toEqual([{ "Which ones?": "Green, Blue" }]);
   });
 });
+
+describe("Needs you opens the window's chat at its card (GENE-203)", () => {
+  // A chat with its agent's question far above the newest message, as Needs you finds it.
+  const makeChat = () => {
+    const t0 = Math.floor(Date.now() / 1000) - 3600;
+    state.props = { terminal: "t0" };
+    state.spaces = [{ id: "sp-0", active: true, folder: "/work/general", tabs: [{ id: "tb-0" }] }];
+    state.panes = [{ pane: "p-0", tab: "tb-0", mod: "chat", terminal: null }];
+    state.terminals = [{ address: "t0", name: "coord-0", state: "live", status: "done", turn: 1, labels: { "herdr.chat": "p-0", "herdr.role": "coordinator", "herdr.coordinator.space": "sp-0" } }];
+    state.agents = [{ address: "t0", status: "done", program: { name: "Claude Code" } }];
+    const ask = `t0.${t0 + 10}.101`;
+    const items = [{ id: "u-0", kind: "user", at: t0 * 1000, text: "Start" }];
+    for (let i = 1; i <= 30; i++) items.push({ id: `a-${i}`, kind: "agent", at: (t0 + 20 + i) * 1000, text: `TEST answer ${i}` });
+    const panel = new Chat();
+    panel.init({ terminal: "t0", role: "coordinator" }, fakeCx);
+    Object.assign(panel, { phase: "ready", kind: "claude", start: 0, folder: "/work/general", t: state.terminals[0],
+      conv: { items, reactions: new Map(), queued: () => [] }, width: 760, height: 800, listH: 700 });
+    panel.asks = [{ id: ask, terminal: "t0", words: { kind: "questions", questions: [{ text: "TEST Which colour?", options: [{ name: "Red" }, { name: "Blue" }] }] } }];
+    return { panel, ask };
+  };
+
+  test("its card's first row is scrolled into the middle and every row of the card lights up", () => {
+    const { panel, ask } = makeChat();
+    state.shared["chat.jumpreq"] = { terminal: "t0", ask, at: Date.now() };
+    scrollCalls = [];
+    timers = [];
+    panel.render(fakeCx);
+    const rows = panel.rowsMemo.rows;
+    const first = rows.findIndex((r) => r.kind === "cardstrip" && r.first);
+    // the card sits far above the newest message
+    expect(first).toBeGreaterThan(0);
+    expect(rows.length - first).toBeGreaterThan(20);
+    for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
+    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "center" });
+    expect(panel.pinned).toBe(false);
+    expect(panel.anchor?.id).toBe(rows[first].id);
+    // a row measured afterwards re-aims at the card in the middle too: "top" is the near edge,
+    // the bottom for a card below the view
+    scrollCalls = [];
+    panel.reanchor = true;
+    panel.follow_bottom(rows);
+    expect(scrollCalls).toEqual([{ kind: "item", index: first, align: "center" }]);
+    expect(panel.flash).toEqual({ id: `cs:card:${ask}`, on: true });
+    const lit = rows.filter((r) => r.id === panel.flash.id || String(r.id).startsWith(`${panel.flash.id}:`));
+    expect(lit.length).toBe(rows.filter((r) => r.kind === "cardstrip").length);
+    // taken once: the next render, with the card landed mid-view, leaves the scroll alone
+    scrollCalls = [];
+    timers = [];
+    vlistRange = { start: first - 5, end: first + 5 };
+    panel.render(fakeCx);
+    for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
+    expect(scrollCalls.filter((c) => c.kind === "item")).toEqual([]);
+    expect(panel.anchor?.jump).toBe(true);
+    // a scrollbar drag then lets go of the card
+    vlistRange = { start: first - 3, end: first + 7 };
+    panel.render(fakeCx);
+    expect(panel.anchor).toBeNull();
+    vlistRange = null;
+  });
+
+  test("a chat that opens before its card is read waits for the card, then goes to it", () => {
+    const { panel, ask } = makeChat();
+    const card = panel.asks;
+    panel.asks = [];
+    state.shared["chat.jumpreq"] = { terminal: "t0", ask, at: Date.now() };
+    scrollCalls = [];
+    timers = [];
+    panel.render(fakeCx);
+    for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
+    expect(scrollCalls.filter((c) => c.kind === "item")).toEqual([]);
+    // it looks again shortly
+    expect(timers.some((t) => t.ms === 250)).toBe(true);
+    panel.asks = card;
+    panel.rowsVer = (panel.rowsVer ?? 0) + 1;
+    timers = [];
+    panel.render(fakeCx);
+    for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
+    const first = panel.rowsMemo.rows.findIndex((r) => r.kind === "cardstrip" && r.first);
+    expect(scrollCalls).toContainEqual({ kind: "item", index: first, align: "center" });
+  });
+
+  test("another agent's card, or an old request, moves nothing", () => {
+    const { panel, ask } = makeChat();
+    for (const req of [{ terminal: "t9", ask, at: Date.now() }, { terminal: "t0", ask, at: Date.now() - 60_000 }]) {
+      state.shared["chat.jumpreq"] = req;
+      scrollCalls = [];
+      timers = [];
+      panel.render(fakeCx);
+      for (const t of timers.filter((t) => t.ms === 0)) t.fn(fakeCx);
+      expect(scrollCalls.filter((c) => c.kind === "item")).toEqual([]);
+      expect(panel.flash ?? null).toBeNull();
+    }
+  });
+});

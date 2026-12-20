@@ -371,7 +371,7 @@ function scopedAutos(snap: Snapshot, chips: string[]): Automation[] {
 /** what needs you beside the tasks that do: every waiting card (a question, permission, plan or secret, a task
  *  worker's too, from every space: its task can be Working), an agent waiting with no card, or an automation that
  *  didn't run or didn't start its task (the window's inbox items) */
-type AgentNeed = { id: string; chat?: string; task?: string; ref?: string; held?: boolean; who: string; why: string; where?: string; auto?: Automation }
+type AgentNeed = { id: string; chat?: string; card?: string; task?: string; ref?: string; held?: boolean; who: string; why: string; where?: string; auto?: Automation }
 /** A task whose agent has a card shows as its card rows alone (the window's inNeeds), never twice: these say which
  *  tasks still need you as themselves, and take the carded ones out of a Needs you group. */
 export function needTaskOf(asks: AgentNeed[]) {
@@ -392,6 +392,8 @@ export function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
     const m = machine && machine !== snap.host ? snap.machines?.find((x) => x.machine === machine)?.name ?? machine : undefined
     return [m, name].filter(Boolean).join(' · ') || undefined
   }
+  // a card's row opens its chat at the card: a question by its id, a secret by its message's (the same id)
+  const card = (n: Snapshot['needs'][number]) => (n.question || n.secret ? { card: n.id } : {})
   const asks = shownNeeds(snap.needs.filter((n) => n.chat), {
     isCard: (n) => !!(n.question || n.secret),
     inScope: (n) => !n.task && (!chips.length || inList(snap, chips, n.place)),
@@ -405,9 +407,9 @@ export function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
       // a task worker's card: its task's id and title; an agent's: its name (a space's agent is its Coordinator, or
       // its tab's name); where it is: its machine and space
       const task = n.task ? snap.tasks.find((t) => t.id === n.task) : undefined
-      if (n.task) return { id: `${n.chat}:${n.id}`, chat: n.chat, task: n.task, ref: refOf(n.task), ...(n.held ? { held: true } : {}), who: task?.name ?? refOf(n.task), why, where: where(p?.machine, p?.name) }
+      if (n.task) return { id: `${n.chat}:${n.id}`, chat: n.chat, ...card(n), task: n.task, ref: refOf(n.task), ...(n.held ? { held: true } : {}), who: task?.name ?? refOf(n.task), why, where: where(p?.machine, p?.name) }
       const tab = p?.tabs?.find((tb) => tb.term === n.chat)
-      return { id: `${n.chat}:${n.id}`, chat: n.chat, who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
+      return { id: `${n.chat}:${n.id}`, chat: n.chat, ...card(n), who: tab?.name ?? 'Coordinator', why, where: where(p?.machine, p?.name) }
     })
   // an automation goes by its name, with no id: "Didn't run" or "Didn't start its task"
   const autos = scopedAutos(snap, chips)
@@ -416,7 +418,7 @@ export function agentNeeds(snap: Snapshot, chips: string[]): AgentNeed[] {
   return [...asks, ...autos]
 }
 
-/** a Needs you row of no task: an agent's opens its chat; a failed automation's opens the Automations group */
+/** a Needs you row of no task: an agent's opens its chat (at its card); a failed automation's opens the Automations group */
 function AgentNeedRow({ n, listKey, keepWhere }: { n: AgentNeed; listKey: string; keepWhere?: boolean }) {
   const shut = useUI((u) => u.shut.includes(`${listKey}|automations`))
   return (
@@ -428,7 +430,7 @@ function AgentNeedRow({ n, listKey, keepWhere }: { n: AgentNeed; listKey: string
       where={n.where}
       keepWhere={keepWhere}
       tip={n.auto?.error}
-      onOpen={() => (n.chat ? goChat(n.chat) : shut && toggleShut(listKey, 'automations'))}
+      onOpen={() => (n.chat ? goChat(n.chat, n.card) : shut && toggleShut(listKey, 'automations'))}
     />
   )
 }

@@ -1173,7 +1173,7 @@ export default class Tasks extends View {
       case "ask": {
         const w = this.asks.get(x.id);
         const why = w?.reason ?? reasonOf(x);
-        return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal), x.held ? `On hold · ${why}` : why);
+        return v(needDot(), who(x.terminal), () => this.toCard(x), null, this.taskRef(x.terminal), x.held ? `On hold · ${why}` : why);
       }
       case "blocked": return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal));
       case "provider": return v(needDot(), who(x.terminal), () => this.toWorker(x.terminal), null, this.taskRef(x.terminal));
@@ -1211,6 +1211,12 @@ export default class Tasks extends View {
         key: list ? { machine: m, folder: list.folder, slug, id: Number(id) } : null });
     }
     toAgent(address);
+  }
+
+  // A waiting card's agent, its chat scrolled to the card and lit (mods/chat: shared "chat.jumpreq").
+  toCard(x) {
+    setShared("chat.jumpreq", { terminal: x.terminal, ask: x.id, at: Date.now() });
+    this.toWorker(x.terminal);
   }
 
   // The task an agent works on (its herdr.task label), as its id, when its list is loaded.

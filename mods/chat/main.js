@@ -32,7 +32,7 @@ import { BgJobs } from "./core/bg-jobs.js";
 import { words, howAnswered, GONE, QUESTION, askText, matchQuestionItems } from "./core/asks.js";
 // The rows' words and rules the web app's chat draws by too (core/chat-view.js).
 import { zoomOf, layoutPx, layoutPoint, layoutSize } from "./core/zoom.js";
-import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, buildUserRowIndex, pinnedUserRow } from "./core/chat-view.js";
+import { BAND, columnEdges, bandLayout, bandHit, WORDS, clock, senderName, briefLabel, newsWords, resolveArtifacts, unsigned, fitThumbs, bandActs, imagesLine, questionsBelow, notSent, published, artifactLine, elapsed, reportMsg, doingWords, LOST, lostMessage, shellWord, sessionStarted, sessionFailed, localAddress, lookupError, buildUserRowIndex, pinnedUserRow, cardRowAt } from "./core/chat-view.js";
 import { paneOf, loadSelf, learnSelf } from "./own-pane.js";
 // Sending the person's words, as the web app does (core/send.js), with no caller (core/person-send.js).
 import { refusal, taskTag, messageBody, replyInstead, reactionLine, mentionMemo, sendTyped } from "./core/send.js";
@@ -2156,15 +2156,16 @@ export default class Chat extends View {
 
   // Scrolls a specific row (e.g. from the pinned user-message bar) to the top of the view and
   // highlights it briefly, using the same native fade as reply-reference jumps.
-  jumpToRow(index, id, cx) {
+  // light: the rows lit (a card's strips share their card's id as a prefix); the row itself by default.
+  jumpToRow(index, id, cx, light = id, at = "top") {
     const liveRows = this.rowsMemo?.rows ?? [];
     const targetIdx = liveRows[index]?.id === id ? index : liveRows.findIndex((r) => r.id === id);
     if (targetIdx < 0) return;
     this.pinned = false;
-    this.anchor = { id, until: Date.now() + 1200, jump: true };
-    this.scroll.scroll_to_item(targetIdx, "top");
+    this.anchor = { id, until: Date.now() + 1200, jump: true, at };
+    this.scroll.scroll_to_item(targetIdx, at);
     const gen = (this.flashGen = (this.flashGen ?? 0) + 1);
-    this.flash = { id, on: true };
+    this.flash = { id: light, on: true };
     cx.timer.after(80, (cx) => { if (this.flashGen === gen && this.flash) { this.flash.on = false; cx.notify(); } });
     cx.timer.after(1400, (cx) => { if (this.flashGen === gen) { this.flash = null; cx.notify(); } });
     cx.notify();
@@ -2759,7 +2760,7 @@ export default class Chat extends View {
     if (this.reanchor) {
       this.reanchor = false;
       const i = this.anchor && Date.now() < this.anchor.until ? rows.findIndex((r) => r.id === this.anchor.id) : -1;
-      if (i >= 0) this.scroll.scroll_to_item(i, "top");
+      if (i >= 0) this.scroll.scroll_to_item(i, this.anchor.at ?? "top");
     }
     if (!this.stick) return;
     this.stick = false;
@@ -4403,6 +4404,19 @@ export default class Chat extends View {
     }
     const rows = this.rows();
     const meta = this.rowsMemo?.rows === rows ? this.rowsMemo : null;
+    // Needs you opened this agent's chat at a card: shared "chat.jumpreq" = { terminal, ask, at }.
+    // Taken once the card's row is drawn (a chat just opened loads first), then scrolled to and lit.
+    const jq = shared("chat.jumpreq");
+    if (jq && jq.at !== this.jumpReqAt && jq.terminal === this.addr && Date.now() - jq.at < 10000) {
+      const i = cardRowAt(rows, jq.ask);
+      if (i >= 0) {
+        this.jumpReqAt = jq.at;
+        cx.timer.after(0, (cx) => this.jumpToRow(i, rows[i].id, cx, `cs:card:${jq.ask}`, "center"));
+      } else if (!this.jumpTick) {
+        this.jumpTick = true;
+        cx.timer.after(250, (cx) => { this.jumpTick = false; cx.notify(); });
+      }
+    }
     // First-seen times this render found (seenAt()), shared once it's done; the newest 60 kept.
     if (this.seenNew && !this.seenFlush) {
       this.seenFlush = true;
@@ -4533,7 +4547,9 @@ export default class Chat extends View {
               if (!this.pinnedSync) { this.pinnedSync = true; cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); }); }
             }
           }
-          const anchored = Boolean(this.anchor?.jump && rows[range.start]?.id === this.anchor.id);
+          // A jump has landed once its row is first on screen, or anywhere on screen for a "center" jump.
+          const ai = this.anchor?.jump && this.anchor.at === "center" ? rows.findIndex((r) => r.id === this.anchor.id) : -1;
+          const anchored = Boolean(this.anchor?.jump && (ai >= 0 ? ai >= range.start && ai < range.end : rows[range.start]?.id === this.anchor.id));
           this.lastScrollCheck = { rows, sizes, listH: this.listH, atBottom, start: range.start, anchored };
           // The first row on screen bounds the scroll position: keep the estimate inside it.
           const top = sizes.slice(0, range.start).reduce((a, b) => a + b, 0);

@@ -2,7 +2,7 @@
 // is the agent's own, answered here as in its chat (src/needs.ts keeps the list still under the thumb). The chats keep
 // their cards; a coordinator's only says a task needs you and leads here.
 import { useLayoutEffect, useRef, useState } from 'react'
-import { definePlugin, goChat, openTask, useSnap } from '@client/kernel.ts'
+import { definePlugin, goChat, openTask, showCard, useSnap } from '@client/kernel.ts'
 import { holdNeeds, needKey, type HeldNeed } from '@client/needs.ts'
 import { Empty, LinkButton } from '@client/ui.tsx'
 import { CardShell, QuestionCard, ReplyOnCard, SecretCard } from '@plugins/chat/client.tsx'
@@ -38,11 +38,17 @@ function Slot({ held, snap }: { held: HeldNeed; snap: Snapshot }) {
   const place = snap.places.find((p) => p.id === need.place)
   const machine = place ? machineName(snap.machines, place.machine) : ''
   const off = place?.status === 'off'
+  // its chat, at its card
+  const open = () => {
+    if (need.task) openTask(need.task)
+    else goChat(need.chat)
+    if (need.question || need.secret) showCard(need.chat, need.id)
+  }
   return (
     <div ref={box} data-need={need.id} data-need-gone={gone ? '' : undefined} onClickCapture={() => setFloor(box.current?.offsetHeight ?? 0)} style={{ minHeight: gone ? height.current : floor }} className="min-w-0">
       <div className="flex items-baseline justify-between gap-2 px-1 text-[0.8125rem] text-fg2 phone:text-[0.9375rem]">
         <span data-need-where className="min-w-0 truncate">{[machine, place?.name].filter(Boolean).join(' · ')}{off ? " · can't reach it now" : ''}</span>
-        <LinkButton onClick={() => (need.task ? openTask(need.task) : goChat(need.chat))}>Open chat</LinkButton>
+        <LinkButton onClick={open}>Open chat</LinkButton>
       </div>
       {gone ? <CardShell title={need.question?.title ?? (need.secret ? `Secret: ${need.secret.name}` : `${need.task ?? 'Agent'} waited for a reply`)}><span className="text-fg2">No longer waiting</span></CardShell> : <NeedCard need={need} snap={snap} />}
     </div>

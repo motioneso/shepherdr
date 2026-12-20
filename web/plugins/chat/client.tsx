@@ -22,7 +22,7 @@ import { dayLabel } from './days.ts'
 import { FindBar, openFind } from './find.tsx'
 import { Fold } from './fold.tsx'
 import { Markdown } from './markdown.tsx'
-import { answeredBy, cancelReply, canReply, isArtifact, jumpTo, startReply } from './reply.ts'
+import { answeredBy, cancelReply, canReply, isArtifact, jumpMsg, jumpTo, startReply } from './reply.ts'
 import { typing, working } from './typing.ts'
 import { JobsSheet, JobsTag, NeedsYou, TurnLine, WorkingLine } from './activity.tsx'
 import { ClockIcon, PaperClipIcon } from '@heroicons/react/16/solid'
@@ -2555,7 +2555,7 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
     }
   }, [])
   // an alert's link: once this chat shows its card, the card comes into view, lit up, its buttons ready
-  const jump = useStore((s) => s.ui.jump)
+  const jump = useStore((s) => (!s.ui.jumpChat || s.ui.jumpChat === chatKey ? s.ui.jump : null))
   const msgs = useStore((s) => s.chats[chatKey]?.messages)
   // Only re-index the person's own messages when their own message ids/lengths change, not on every streamed agent token.
   const ownSig = useStore((s) =>
@@ -2622,11 +2622,11 @@ function StickToBottom({ chatKey, children }: { chatKey: string; children: React
     syncPinnedUser()
   }, [away])
   useEffect(() => {
-    const m = jump ? msgs?.find((x) => x.id === jump || x.question?.id === jump) : undefined
-    if (!m) return
+    const hit = jumpMsg(msgs, jump)
+    if (!hit) return
     // after the chat has settled at its newest message
     const t = setTimeout(() => {
-      if (jumpTo(chatKey, m.id, { card: !!m.question && m.question.id === jump })) setUI({ jump: null })
+      if (jumpTo(chatKey, hit.m.id, { card: hit.card })) setUI({ jump: null, jumpChat: null })
     }, 120)
     return () => clearTimeout(t)
   }, [jump, msgs])

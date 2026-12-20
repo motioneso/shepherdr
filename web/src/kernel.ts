@@ -283,6 +283,8 @@ export interface UI {
   /** an alert's link: the message or card (its id, or its question's) to bring into view and light up once its chat
    *  shows it */
   jump: string | null
+  /** the chat that jump is for; null: any chat showing it (a worker's card is in its coordinator's chat too) */
+  jumpChat: string | null
   /** the on-screen keyboard is up */
   keyboard: boolean
   /** keyboard cursor in lists */
@@ -476,6 +478,7 @@ let state: State = {
     selecting: null,
     focus: null,
     jump: params.get('focus'),
+    jumpChat: null,
     keyboard: false,
     kb: false,
     cur: 0,
@@ -695,7 +698,7 @@ export function openLink(href: string) {
   const closed = { settings: null, inboxCard: null, drawer: false, search: false, adding: false, menu: false, pick: null, pickAll: false, viewer: null, photo: null, cur: 0 }
   // a task elsewhere comes with its place as a step before it, so Back from it goes to its place
   if (task && (state.ui.place !== place || state.ui.task)) setUI({ ...closed, place, task: null, tab: 'chat' })
-  setUI({ ...closed, place, task, tab: 'chat', jump: q.get('focus') })
+  setUI({ ...closed, place, task, tab: 'chat', jump: q.get('focus'), jumpChat: null })
   forgetJump()
 }
 
@@ -705,7 +708,7 @@ function forgetJump() {
   if (new URLSearchParams(location.search).has('focus')) syncUrl(true)
   // a card its chat no longer has (answered meanwhile) is let go
   if (jumpTimer) clearTimeout(jumpTimer)
-  jumpTimer = setTimeout(() => state.ui.jump && setUI({ jump: null }), 15_000)
+  jumpTimer = setTimeout(() => state.ui.jump && setUI({ jump: null, jumpChat: null }), 15_000)
 }
 if (state.ui.jump) forgetJump()
 
@@ -1532,13 +1535,21 @@ export function openTask(id: string) {
   }))
 }
 
-export function goChat(key: string) {
+/** a chat opened; card: a waiting card in it (its question's id, or its message's) to bring into view and light up */
+export function goChat(key: string, card?: string) {
   if (key.includes('/')) openTask(taskChatId(key)!)
   else {
     // a space's chat key (p:<id>) is not its place id: find the place that owns the chat
     const owner = state.snap?.places.find((p) => p.chat === key)
     setUI({ place: owner?.id ?? key, task: null, inboxCard: null, tab: 'chat', drawer: false })
   }
+  if (card) showCard(key, card)
+}
+
+/** once this chat shows it, a waiting card (its question's id, or its message's) comes into view and lights up */
+export function showCard(chat: string, card: string) {
+  setUI({ jump: card, jumpChat: chat })
+  forgetJump()
 }
 
 export type Children = { children?: ReactNode }

@@ -427,6 +427,26 @@ describe("Needs you lists every waiting question card", () => {
     expect(subs.some((s) => String(s).startsWith("On hold"))).toBe(true);
   });
 
+  test("clicking a card's row opens its agent's chat at that card", async () => {
+    const { default: Tasks } = await import("../mods/tasks/main.js");
+    mockSpaces = [{ id: "sp-general", name: "general", folder: "/work/general", machine: null, active: true }];
+    mockMachines = [{ name: null, layout: "ready" }];
+    mockTerminals = [{ address: "tw1", state: "live", status: "working", labels: { "herdr.task": "general#5" } }];
+    sharedState = { "inbox.asks": [{ id: "tw1.1797480000.101", terminal: "tw1" }, { id: "tw1.1797480060.102", terminal: "tw1" }] };
+    lastOpenedThread = null;
+    const panel = panelOf(Tasks);
+    const go = new Map();
+    const line = panel.line.bind(panel);
+    panel.line = (id, p, t) => { if (id.startsWith("need-")) go.set(id, p.go); return line(id, p, t); };
+    panel.render(cx);
+    go.get("need-ask:tw1.1797480060.102")();
+    // the request names the card clicked, the second of its agent's two
+    expect(sharedState["chat.jumpreq"]).toMatchObject({ terminal: "tw1", ask: "tw1.1797480060.102" });
+    expect(Date.now() - sharedState["chat.jumpreq"].at).toBeLessThan(5000);
+    // and the agent's chat opens, as before
+    expect(lastOpenedThread?.terminal).toBe("tw1");
+  });
+
   test("an item that is no card still keeps to the space in view", async () => {
     const { shownNeeds } = await import("./needs.js");
     const list = [{ kind: "ask", here: false }, { kind: "check", here: false }, { kind: "check", here: true }];
