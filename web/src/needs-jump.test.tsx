@@ -104,10 +104,10 @@ test('a card that fits is centred', () => {
   expect(calls.map((c) => c.block)).toEqual(['center'])
 })
 
-test('a card is never scrolled to by its bottom edge', () => {
-  for (const h of [100, 400, 560, 700, 2000]) {
-    const calls = cardIn('c', 'ask:q3', h, 700)
-    jumpTo('c', 'ask:q3', { card: true })
-    expect(calls[0].block).not.toBe('end')
-  }
+test('a card exactly at 70% of the chat still centres; just over goes to its top', () => {
+  const at = cardIn('c', 'ask:q5', 490, 700)
+  jumpTo('c', 'ask:q5', { card: true })
+  const over = cardIn('c', 'ask:q6', 491, 700)
+  jumpTo('c', 'ask:q6', { card: true })
+  expect([at[0].block, over[0].block]).toEqual(['center', 'start'])
 })

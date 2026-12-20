@@ -4547,8 +4547,9 @@ export default class Chat extends View {
               if (!this.pinnedSync) { this.pinnedSync = true; cx.timer.after(0, (cx) => { this.pinnedSync = false; cx.notify(); }); }
             }
           }
-          // A jump has landed once its row is first on screen.
-          const anchored = Boolean(this.anchor?.jump && rows[range.start]?.id === this.anchor.id);
+          // A jump has landed once its row is first on screen, or on screen with the list at its end (it can't scroll further).
+          const ai = this.anchor?.jump && atBottom ? rows.findIndex((r) => r.id === this.anchor.id) : -1;
+          const anchored = Boolean(this.anchor?.jump && (rows[range.start]?.id === this.anchor.id || (ai >= range.start && ai < range.end)));
           this.lastScrollCheck = { rows, sizes, listH: this.listH, atBottom, start: range.start, anchored };
           // The first row on screen bounds the scroll position: keep the estimate inside it.
           const top = sizes.slice(0, range.start).reduce((a, b) => a + b, 0);
