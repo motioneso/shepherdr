@@ -81,6 +81,13 @@ HOOKS = [  # (file under home, event, entry): the question and permission cards 
      {"hooks": [{"type": "command", "command": "sh '{app}/mods/chat/session-note.sh'", "timeout": 10}]}),
 ]
 
+# Antigravity CLI (agy) keeps its hooks as named groups in one file. Ours is one group of its own: the
+# question card, for its ask_question tool. Any other group in the file is never touched.
+AGY_HOOKS = ".gemini/antigravity-cli/hooks.json"
+AGY_NAME = "shepherdr-asks"
+AGY_ENTRY = {AGY_NAME: {"PreToolUse": [{"matcher": "ask_question", "hooks": [
+    {"type": "command", "command": "sh '{app}/mods/chat/ask-hook.sh'", "timeout": 30}]}]}}
+
 
 class Stop(Exception):
     pass
@@ -747,6 +754,32 @@ def add_hooks(r, rec):
     return done
 
 
+def add_agy_hook(r, rec):
+    """Adds our group to agy's hooks.json when agy is installed here. -> [file, event, command] or []."""
+    path = r.p(AGY_HOOKS)
+    if not os.path.isdir(os.path.dirname(path)):
+        return []  # agy isn't installed here
+    text = read(path)
+    try:
+        d = json.loads(text) if text else {}
+    except ValueError:
+        r.notes.append(f"hooks: {path} isn't valid JSON, left alone; add the agy question hook by hand (docs/install.md)")
+        return []
+    if not isinstance(d, dict):
+        r.notes.append(f"hooks: {path} isn't a JSON object, left alone")
+        return []
+    want = json.loads(json.dumps(AGY_ENTRY).replace("{app}", r.p(APP)))
+    cmd = want[AGY_NAME]["PreToolUse"][0]["hooks"][0]["command"]
+    if d.get(AGY_NAME) != want[AGY_NAME] and not r.dry:
+        if text is not None:
+            r.backup(AGY_HOOKS)
+        else:
+            rec.setdefault("created", []).append(AGY_HOOKS)
+        d[AGY_NAME] = want[AGY_NAME]
+        atomic_write(path, (json.dumps(d, indent=2) + "\n").encode())
+    return [AGY_HOOKS, "PreToolUse", cmd]
+
+
 def check_tools(root_is_home):
     """Herdr's versions (when it's here) and the programs Shepherdr needs. -> (problems, notes)."""
     bad, notes = [], []
@@ -861,6 +894,9 @@ def cmd_install(a, update=False):
         install_guard(r, src, rec)
     if not a.no_hooks:
         rec["hooks"] = add_hooks(r, rec)
+        agy = add_agy_hook(r, rec)
+        if agy:
+            rec["hooks"].append(agy)
     rec.update({"version": VERSION, "source": src, "at": r.stamp, "root": root})
     if a.dry_run:
         say("  keys.json: " + ("would change" if keys_changed else "nothing to add"))
@@ -1273,6 +1309,16 @@ def cmd_uninstall(a):
         try:
             d = json.loads(read(p) or b"{}")
         except ValueError:
+            continue
+        if f == AGY_HOOKS:
+            # agy's file: only our own group goes
+            if AGY_NAME in d and not a.dry_run:
+                del d[AGY_NAME]
+                r.backup(f)
+                if not d and f in rec.get("created", []):
+                    os.remove(p)
+                else:
+                    atomic_write(p, (json.dumps(d, indent=2) + "\n").encode())
             continue
         for event, lst in list(d.get("hooks", {}).items()):
             d["hooks"][event] = [e for e in lst if not any(f"{r.p(APP)}/mods/chat/" in h.get("command", "") for h in e.get("hooks", []))]
