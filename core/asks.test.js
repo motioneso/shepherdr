@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QUESTION, words, askText, matchQuestionItems } from "./asks.js";
+import { QUESTION, words, askText, matchQuestionItems, dismissed, howAnswered } from "./asks.js";
 
 const dir = mkdtempSync(join(tmpdir(), "shep-question-"));
 const grep = (body) => {
@@ -110,4 +110,10 @@ test("matchQuestionItems matches log lines that append bullet options under the 
   const card = qAsk("t1.2.1", "Pick a branch?", 2005);
   const matched = matchQuestionItems(items, [{ card, text: askText(card), at: card.at }]);
   expect([...matched.entries()].map(([i, c]) => [i, c.id])).toEqual([[0, "t1.2.1"]]);
+});
+
+test("the x on a card answers with a short 'Question closed.' deny, still shown as dismissed", () => {
+  const d = JSON.parse(dismissed()).hookSpecificOutput.decision;
+  expect(d).toEqual({ behavior: "deny", message: "Question closed." });
+  expect(howAnswered({ words: { kind: "questions" } }, dismissed(), "on the web")).toBe("Dismissed on the web");
 });

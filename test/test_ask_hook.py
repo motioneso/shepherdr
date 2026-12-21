@@ -132,8 +132,8 @@ class AskHook(unittest.TestCase):
     def test_dismissal_reaches_the_agent(self):
         _, rid = self.ask()
         self.close(rid, "Dismissed in its chat")
-        self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
-        self.assertIn("Ben dismissed: Fruit", self.sent())
+        self.answer(rid, self.decision("deny", message="Question closed."))
+        self.assertIn("Question closed: Fruit", self.sent())
 
     def test_chat_about_this_tells_the_agent_to_repeat_the_question(self):
         _, rid = self.ask()
@@ -149,14 +149,14 @@ class AskHook(unittest.TestCase):
     def test_a_card_closed_by_an_agent_or_script_does_not_say_ben(self):
         _, rid = self.ask()
         self.close(rid, "Replaced by the Phone test card")
-        self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
+        self.answer(rid, self.decision("deny", message="Question closed."))
         text = self.sent()
         self.assertIn("Closed: Fruit (Replaced by the Phone test card)", text)
         self.assertNotIn("Ben dismissed", text)
 
     def test_a_dismissal_with_no_end_note_is_not_the_persons(self):
         _, rid = self.ask()
-        self.answer(rid, self.decision("deny", message="The person dismissed this card: it is no longer needed."))
+        self.answer(rid, self.decision("deny", message="Question closed."))
         text = self.sent()
         self.assertIn("Closed: Fruit (no reason given)", text)
         self.assertNotIn("Ben dismissed", text)

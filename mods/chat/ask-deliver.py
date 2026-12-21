@@ -9,7 +9,7 @@ import json, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-DISMISSED = "The person dismissed this card"
+DISMISSED = "Question closed."
 TALK = "The person wants to talk about these questions"
 
 
@@ -86,7 +86,7 @@ def message(req, text, how=None):
     if note.startswith(DISMISSED):
         if not by_person(how):
             return closed(name, how)
-        return f"Ben dismissed: {name}. It is no longer needed; go on without it and don't ask again unless it comes up anew."
+        return f"Question closed: {name}."
     if note.startswith(TALK):
         # The tag keeps this out of the chat as words in Ben's voice; the chat shows only the line.
         return (f"<herdr-card line=\"Left to talk over: {attr(name)}\">"

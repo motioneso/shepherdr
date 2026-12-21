@@ -20,7 +20,7 @@ test("the x on a secret card clears its label and tells the agent it was dismiss
   expect(readFileSync(log, "utf8")).toContain("label t9 herdr.secret.ask.LASTFM_KEY=");
   expect(h.sent.length).toBe(1);
   expect(h.sent[0][0]).toBe("t9");
-  expect(h.sent[0][1]).toContain("Dismissed: LASTFM_KEY");
+  expect(h.sent[0][1]).toContain("Question closed: LASTFM_KEY");
   expect(h.sent[0][1]).not.toContain("Declined");
 });
 

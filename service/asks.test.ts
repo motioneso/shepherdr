@@ -137,7 +137,7 @@ test("the card's x closes the ask with a note and answers nothing, for a permiss
     await asks.answer(id, { dismiss: true });
     const out = JSON.parse(readFileSync(join(dir, "ans", `${id}.json`), "utf8")).hookSpecificOutput.decision;
     expect(out.behavior).toBe("deny");
-    expect(out.message).toContain("dismissed");
+    expect(out.message).toBe("Question closed.");
     expect(out.updatedInput).toBeUndefined();
     expect(readFileSync(join(dir, "end", id), "utf8")).toBe("Dismissed on the web\n");
   }
