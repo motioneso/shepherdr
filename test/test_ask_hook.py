@@ -320,5 +320,96 @@ class AskHook(unittest.TestCase):
         self.assertIn("- Which fruit?: Pear", self.sent(wait=2))
 
 
+CORE_ASKS = os.path.join(ROOT, "core", "asks.js")
+
+
+def card(call, *args):
+    """What the card's answer would be, from core/asks.js itself: call is a function of its exports and the request."""
+    code = f'import {{ answers, dismissed, chatAbout }} from "{CORE_ASKS}"; const req = JSON.parse(process.argv[1]); process.stdout.write({call});'
+    return subprocess.run(["bun", "-e", code, json.dumps(args[0])], capture_output=True, text=True, check=True).stdout
+
+
+AGY = {"toolCall": {"id": "call_1", "name": "ask_question", "args": {"questions": [
+    {"question": "Pick a colour", "is_multi_select": False, "options": ["(Recommended) Red", "Blue"]},
+    {"question": "Pick toppings", "is_multi_select": True, "options": ["Ham", "Egg"]}]}},
+    "hookEventName": "PreToolUse", "cwd": "/work/here", "conversationId": "c-1", "stepIdx": 3, "transcriptPath": "/x/t.jsonl"}
+
+
+class AgyAskHook(AskHook):
+    """Antigravity CLI's PreToolUse for ask_question, through the same hook, queue and keeper."""
+
+    def filed_req(self, rid):
+        return json.load(open(os.path.join(self.asks, "req", f"{rid}.json")))
+
+    def test_ask_question_is_filed_as_the_claude_card_request_and_agy_is_told_to_carry_on(self):
+        out, rid = self.ask(AGY)
+        o = json.loads(out)
+        self.assertEqual(sorted(o), ["decision", "reason"], "agy rejects other keys")
+        self.assertEqual(o["decision"], "deny")
+        self.assertIn("Your question \"Pick a colour\" is on Ben's card. It does not block you.", o["reason"])
+        self.assertTrue(rid.startswith("t99."), "named by the terminal, so a remote machine's poll addresses it as <machine>/t99")
+        r = self.filed_req(rid)
+        self.assertEqual(r["tool_name"], "AskUserQuestion")
+        self.assertEqual(r["cwd"], "/work/here")
+        qs = r["tool_input"]["questions"]
+        self.assertEqual([q["question"] for q in qs], ["Pick a colour", "Pick toppings"])
+        self.assertEqual([q["multiSelect"] for q in qs], [False, True])
+        self.assertEqual([o["label"] for o in qs[0]["options"]], ["Red (Recommended)", "Blue"])
+        time.sleep(0.5)
+        os.kill(int(rid.split(".")[-1]), 0)
+
+    def test_args_sent_as_json_text_work_too(self):
+        req = json.loads(json.dumps(AGY))
+        req["toolCall"]["args"] = json.dumps({"questions": json.dumps(AGY["toolCall"]["args"]["questions"])})
+        out, rid = self.ask(req)
+        self.assertIn("is on Ben's card", json.loads(out)["reason"])
+        self.assertEqual(len(self.filed_req(rid)["tool_input"]["questions"]), 2)
+
+    def test_single_and_multi_select_answers_reach_agy_as_one_message(self):
+        _, rid = self.ask(AGY)
+        req = self.filed_req(rid)
+        self.answer(rid, card('answers(req, { "Pick a colour": "Red", "Pick toppings": "Ham, Egg" })', req))
+        text = self.sent()
+        self.assertIn("Ben answered your question \\\"Pick a colour\\\"", text)
+        self.assertIn("- Pick a colour: Red", text)
+        self.assertIn("- Pick toppings: Ham, Egg", text)
+
+    def test_other_text_is_passed_as_written(self):
+        _, rid = self.ask(AGY)
+        req = self.filed_req(rid)
+        self.answer(rid, card('answers(req, { "Pick a colour": "Teal, but darker", "Pick toppings": "Egg" })', req))
+        self.assertIn("- Pick a colour: Teal, but darker", self.sent())
+
+    def test_dismiss_and_chat_about_reach_agy(self):
+        _, rid = self.ask(AGY)
+        req = self.filed_req(rid)
+        self.close(rid, "Dismissed in its chat")
+        self.answer(rid, card("dismissed()", req))
+        self.assertIn("Ben dismissed: Pick a colour", self.sent())
+
+    def test_chat_about_this(self):
+        _, rid = self.ask(AGY)
+        self.answer(rid, card("chatAbout()", self.filed_req(rid)))
+        self.assertIn("Ben wants to talk over your question", self.sent())
+
+    def test_any_other_agy_tool_gets_no_decision_and_no_card(self):
+        req = {**AGY, "toolCall": {"id": "c", "name": "run_command", "args": {"CommandLine": "ls"}}}
+        out, rid = self.ask(req)
+        self.assertEqual(out.strip(), "")
+        self.assertIsNone(rid)
+
+    def test_an_empty_question_gets_no_decision_so_agy_shows_its_own_prompt(self):
+        req = {**AGY, "toolCall": {"id": "c", "name": "ask_question", "args": {"questions": []}}}
+        out, rid = self.ask(req)
+        self.assertEqual(out.strip(), "")
+        self.assertIsNone(rid)
+
+
+# Only the agy tests above run in this class; the Claude ones run in AskHook.
+for _n in dir(AskHook):
+    if _n.startswith("test_") and _n not in AgyAskHook.__dict__:
+        setattr(AgyAskHook, _n, None)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,9 @@
 # Claude Code's PermissionRequest hook (in ~/.claude/settings.json): lets the person answer a
 # permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the agent's chat card.
 #
+# Antigravity CLI (agy) calls this same script as a PreToolUse hook for ask_question; agy-ask.py turns its
+# payload into the request below and its refusal into agy's own format. Nothing after that differs.
+#
 # A question (AskUserQuestion) never blocks the agent. The hook files it for a card (chat open or
 # not), starts a keeper that outlives it (this script with --keep) and at once refuses the tool
 # call with a note that the question is on the card, so the agent goes on. The keeper holds the
@@ -109,12 +112,20 @@ watch=0
 command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 q=0
 grep -q '"tool_name" *: *"AskUserQuestion"' "$req.tmp" 2>/dev/null && q=1
+# Antigravity (agy) PreToolUse for ask_question: filed as the same request and answered in agy's own words.
+# Any other agy call, or no python3, is no decision (agy goes on and shows its own prompt).
+agy=0
+if grep -q '"hookEventName" *: *"PreToolUse"' "$req.tmp" 2>/dev/null && grep -q '"toolCall"' "$req.tmp" 2>/dev/null; then
+  { command -v python3 >/dev/null 2>&1 && python3 "$here/agy-ask.py" convert "$req.tmp" 2>/dev/null; } || done_
+  agy=1; q=1
+fi
 
 # A question does not wait: the keeper holds its card, and the agent hears so at once.
 if [ "$q" = 1 ] && command -v python3 >/dev/null 2>&1; then
   n="$d/new/$$.json"
   mv "$req.tmp" "$n" 2>/dev/null || done_
-  note=$(python3 "$here/ask-deliver.py" notice "$n" 2>/dev/null)
+  if [ "$agy" = 1 ]; then note=$(python3 "$here/agy-ask.py" notice "$n" 2>/dev/null)
+  else note=$(python3 "$here/ask-deliver.py" notice "$n" 2>/dev/null); fi
   [ -n "$note" ] || { rm -f "$n"; exit 0; }
   if command -v setsid >/dev/null 2>&1; then
     setsid sh "$here/ask-hook.sh" --keep "$n" >/dev/null 2>&1 </dev/null &

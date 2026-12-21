@@ -118,6 +118,34 @@ class Install(unittest.TestCase):
                 self.assertEqual(after[k], v, k)
         self.assertFalse(os.path.lexists(self.p(".local/bin/herdr-task")))
 
+    def test_agy_question_hook_keeps_other_groups(self):
+        """agy's hooks.json: our own group is added and removed; another tool's group stays byte for byte."""
+        other = {"munder-hive": {"PreToolUse": [{"matcher": "*", "command": "node /x/agy-hook.cjs PreToolUse", "timeout": 30, "type": "command"}],
+                                 "Stop": [{"command": "node /x/agy-hook.cjs Stop", "timeout": 30, "type": "command"}]}}
+        f = self.p(".gemini/antigravity-cli/hooks.json")
+        os.makedirs(os.path.dirname(f))
+        with open(f, "w") as fh:
+            json.dump(other, fh)
+        run("install", "--root", self.root, "--yes")
+        d = json.load(open(f))
+        self.assertEqual(d["munder-hive"], other["munder-hive"])
+        g = d["shepherdr-asks"]["PreToolUse"][0]
+        self.assertEqual(g["matcher"], "ask_question")
+        self.assertIn(f"{self.p(APP)}/mods/chat/ask-hook.sh", g["hooks"][0]["command"])
+        self.assertTrue(os.path.isfile(self.p(APP, "mods/chat/agy-ask.py")))
+        self.assertNotIn("hooks", d, "no claude-style root key")
+        # again: nothing changes
+        before = open(f).read()
+        run("install", "--root", self.root, "--yes")
+        self.assertEqual(open(f).read(), before)
+        self.assertNotIn("hook missing", run("doctor", "--root", self.root).stdout)
+        run("uninstall", "--root", self.root)
+        self.assertEqual(json.load(open(f)), other)
+
+    def test_agy_hook_skipped_without_agy(self):
+        run("install", "--root", self.root, "--yes")
+        self.assertFalse(os.path.exists(self.p(".gemini")))
+
     def test_service_unit_and_files(self):
         """The service and the shared core land in .local/share/shepherdr; a scratch root gets the unit file only
         (nothing is started), and uninstall takes both away."""

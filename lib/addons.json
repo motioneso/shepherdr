@@ -37,7 +37,7 @@
       "mods": ["chat", "chat-models", "chat-image"], "blocks": ["tasks-thread-chat"],
       "keys": ["mod:chat ctrl-f"] },
     { "id": "needs", "title": "Questions and permissions", "switch": false, "needs": ["chat"],
-      "about": "An agent's question or permission prompt comes to the chat as a card (Claude Code and Codex hooks).",
+      "about": "An agent's question or permission prompt comes to the chat as a card (Claude Code, Codex and Antigravity hooks).",
       "hooks": ["mods/chat/ask-hook.sh", "mods/chat/session-note.sh"] },
     { "id": "secrets", "title": "Secrets", "switch": false,
       "about": "Agents ask for a key by name; you type it into a masked card and it goes straight to a private vault.",
