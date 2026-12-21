@@ -8,7 +8,6 @@ It replaces ElevenLabs for the Call button. Every call is direct. The person's w
 | Hearing | faster-whisper large-v3-turbo, int8_float16, on the 5060 Ti |
 | End of speech | Silero VAD on the CPU. After `VOICE_TURN_MIN_MS` (500) of quiet, Pipecat Smart Turn v3 (CPU, 8 MB) judges whether the person has finished, and asks again every 200 ms; if it keeps saying not yet, the wait ends at `VOICE_END_MS` (1300, keep it well above 500). The model needs the `onnxruntime` and `transformers` packages and is skipped, with a log line, if either is missing. Without the model file it is the fixed `VOICE_END_MS` wait. |
 | Tidy | Claude Haiku 5.5 fixes transcription slips, filler words and punctuation in what was said, nothing else. If it fails or takes over 3 s, the raw words go. Replies never pass through it. |
-| Waiting | a synthesised keyboard typing sound plays while the agent works; talking over it stops it |
 | Voice | Kokoro-82M on the 5060 Ti, the Ming clone voice or Qwen3-TTS (see below) |
 
 ## Run
