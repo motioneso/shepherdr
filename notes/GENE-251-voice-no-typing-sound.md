@@ -4,4 +4,4 @@
 - Removed the keyboard typing loop from voice-service/server.py, the typing() generator from voice-service/speech.py, the README Waiting row, and its old test.
 - The waiting state message and the reply/interrupt flow are unchanged.
 - Not deployed. The live herdr-voice.service was not touched; it needs Ben's approval to restart.
-- Tests: python3 -m unittest discover -s test -p "test_*voice*.py" (61 pass).
+- Tests: python3 -m unittest discover -s test -p "test_*voice*.py" (62 pass).
