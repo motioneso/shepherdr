@@ -230,6 +230,8 @@ BEGIN { pos = base; first = base; msgs = 0 }
     next
   }
   if (index(head, "\"type\":\"GENERIC\"")) {
+    # A question the hook refused so its card could hold it (ask-hook.sh): read whole, before the call closes (agy()).
+    if (!count && length(line) <= 262144 && index(line, "card. It does not block you")) print off "\tJ\t" line
     if (!count) print off "\tR\tAGY_DONE"
     next
   }
@@ -1044,6 +1046,12 @@ export class Conversation {
 
   agy(l, off) {
     const at = time(l.created_at);
+    if (l.type === "GENERIC") {
+      // The hook refused the agent's question so its card could hold it: the card keeps it open (AGY_DONE then closes the call).
+      const q = this.questions.get(this.open.keys().next().value);
+      if (q && q.closed == null && PARKED.test(String(l.error ?? l.content ?? ""))) { q.closed = "parked"; this.editGen++; }
+      return;
+    }
     if (l.type === "USER_INPUT" && l.source === "USER_EXPLICIT") {
       let raw = String(l.content ?? "");
       const req = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(raw);
