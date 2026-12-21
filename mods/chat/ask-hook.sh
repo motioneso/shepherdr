@@ -2,6 +2,9 @@
 # Claude Code's PermissionRequest hook (in ~/.claude/settings.json): lets the person answer a
 # permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the agent's chat card.
 #
+# Antigravity CLI (agy) calls this same script as a PreToolUse hook for ask_question; agy-ask.py turns its
+# payload into the request below and its refusal into agy's own format. Nothing after that differs.
+#
 # A question (AskUserQuestion) never blocks the agent. The hook files it for a card (chat open or
 # not), starts a keeper that outlives it (this script with --keep) and at once refuses the tool
 # call with a note that the question is on the card, so the agent goes on. The keeper holds the
