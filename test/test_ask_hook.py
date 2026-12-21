@@ -385,7 +385,7 @@ class AgyAskHook(AskHook):
         req = self.filed_req(rid)
         self.close(rid, "Dismissed in its chat")
         self.answer(rid, card("dismissed()", req))
-        self.assertIn("Ben dismissed: Pick a colour", self.sent())
+        self.assertIn("Question closed: Pick a colour.", self.sent())
 
     def test_chat_about_this(self):
         _, rid = self.ask(AGY)
