@@ -115,7 +115,7 @@ grep -q '"tool_name" *: *"AskUserQuestion"' "$req.tmp" 2>/dev/null && q=1
 # Antigravity (agy) PreToolUse for ask_question: filed as the same request and answered in agy's own words.
 # Any other agy call, or no python3, is no decision (agy goes on and shows its own prompt).
 agy=0
-if grep -q '"toolCall"' "$req.tmp" 2>/dev/null; then
+if grep -q '"hookEventName" *: *"PreToolUse"' "$req.tmp" 2>/dev/null && grep -q '"toolCall"' "$req.tmp" 2>/dev/null; then
   { command -v python3 >/dev/null 2>&1 && python3 "$here/agy-ask.py" convert "$req.tmp" 2>/dev/null; } || done_
   agy=1; q=1
 fi

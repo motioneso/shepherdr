@@ -13,7 +13,7 @@ LEAD = "(recommended)"
 
 def label(opt):
     """agy writes "(Recommended)" first; the card looks for it last."""
-    s = str(opt.get("label") if isinstance(opt, dict) else opt).strip()
+    s = str((opt.get("label") if isinstance(opt, dict) else opt) or "").strip()
     if s.lower().startswith(LEAD):
         s = s[len(LEAD):].strip() + " (Recommended)"
     return s

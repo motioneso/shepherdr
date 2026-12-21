@@ -763,7 +763,7 @@ def add_agy_hook(r, rec):
     try:
         d = json.loads(text) if text else {}
     except ValueError:
-        r.notes.append(f"hooks: {path} isn't valid JSON, left alone; add the agy question hook by hand (docs/install.md)")
+        r.notes.append(f"hooks: {path} isn't valid JSON, left alone; add the shepherdr-asks group by hand (docs/install.md)")
         return []
     if not isinstance(d, dict):
         r.notes.append(f"hooks: {path} isn't a JSON object, left alone")
@@ -776,7 +776,7 @@ def add_agy_hook(r, rec):
         else:
             rec.setdefault("created", []).append(AGY_HOOKS)
         d[AGY_NAME] = want[AGY_NAME]
-        atomic_write(path, (json.dumps(d, indent=2) + "\n").encode())
+        atomic_write(path, (json.dumps(d, indent=2, ensure_ascii=False) + "\n").encode(), os.stat(path).st_mode & 0o777 if text is not None else 0o644)
     return [AGY_HOOKS, "PreToolUse", cmd]
 
 
@@ -1318,7 +1318,7 @@ def cmd_uninstall(a):
                 if not d and f in rec.get("created", []):
                     os.remove(p)
                 else:
-                    atomic_write(p, (json.dumps(d, indent=2) + "\n").encode())
+                    atomic_write(p, (json.dumps(d, indent=2, ensure_ascii=False) + "\n").encode(), os.stat(p).st_mode & 0o777)
             continue
         for event, lst in list(d.get("hooks", {}).items()):
             d["hooks"][event] = [e for e in lst if not any(f"{r.p(APP)}/mods/chat/" in h.get("command", "") for h in e.get("hooks", []))]
