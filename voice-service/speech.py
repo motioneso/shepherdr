@@ -1,10 +1,7 @@
-"""Plain-text and sound helpers for the voice service (no GPU or model imports, so tests can load it)."""
+"""Plain-text helpers for the voice service (no GPU or model imports, so tests can load it)."""
 
 import difflib
-import math
-import random
 import re
-import struct
 
 MAX_SPOKEN = 6000
 
@@ -55,40 +52,6 @@ def speakable(text):
     if len(out) > MAX_SPOKEN:
         out = out[:MAX_SPOKEN].rsplit(" ", 1)[0] + ". The rest is on screen."
     return out
-
-
-def typing(n=0, rate=16000, seconds=2.5):
-    """Synthesised keyboard typing as 16-bit mono PCM: short bursts of keystrokes with uneven gaps."""
-    rng = random.Random(1000 + n)
-    total = int(rate * seconds)
-    buf = [0.0] * total
-    t = 0.05
-    while t < seconds - 0.12:
-        for _ in range(rng.randint(3, 8)):
-            if t >= seconds - 0.12:
-                break
-            _key(buf, int(t * rate), rate, rng)
-            t += rng.uniform(0.07, 0.19)
-        t += rng.uniform(0.25, 0.6)
-    peak = max(abs(v) for v in buf) or 1.0
-    scale = 0.3 / peak
-    return b"".join(struct.pack("<h", int(v * scale * 32767)) for v in buf)
-
-
-def _key(buf, start, rate, rng):
-    """One keystroke: a bright click over a short low thock."""
-    amp = rng.uniform(0.6, 1.0)
-    f = rng.uniform(90, 150)
-    last = 0.0
-    for i in range(int(rate * 0.045)):
-        if start + i >= len(buf):
-            break
-        t = i / rate
-        noise = rng.uniform(-1, 1)
-        click = (noise - last) * math.exp(-t * 700)
-        last = noise
-        thock = 0.5 * math.sin(2 * math.pi * f * t) * math.exp(-t * 90)
-        buf[start + i] += amp * (click * 0.6 + thock)
 
 
 # ---- the service hearing its own voice -----------------------------------------------------

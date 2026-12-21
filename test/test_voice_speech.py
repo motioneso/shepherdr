@@ -4,7 +4,7 @@ import asyncio
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "voice-service"))
-from speech import speakable, typing  # noqa: E402
+from speech import speakable  # noqa: E402
 from tidy import tidy  # noqa: E402
 
 
@@ -42,14 +42,15 @@ class Speakable(unittest.TestCase):
         self.assertEqual(speakable(None), "")
 
 
-class Typing(unittest.TestCase):
-    def test_typing_is_quiet_sized_and_varies(self):
-        t = typing(0)
-        self.assertEqual(len(t), int(16000 * 2.5) * 2)
-        peak = max(abs(int.from_bytes(t[i:i + 2], "little", signed=True)) for i in range(0, len(t), 2))
-        self.assertLess(peak, 32767 * 0.35)
-        self.assertGreater(peak, 32767 * 0.1)
-        self.assertNotEqual(t, typing(1))
+class NoTypingSound(unittest.TestCase):
+    def test_typing_sound_is_gone(self):
+        import speech
+        self.assertFalse(hasattr(speech, "typing"))
+        server = os.path.join(os.path.dirname(__file__), "..", "voice-service", "server.py")
+        with open(server) as f:
+            src = f.read()
+        self.assertNotIn("typing_loop", src)
+        self.assertNotIn("typing_task", src)
 
 
 class Tidy(unittest.TestCase):

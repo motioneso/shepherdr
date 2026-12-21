@@ -14,7 +14,7 @@ Wire format (caller <-> service)
     text   {"type":"ready"} {"type":"state","state":"listening|thinking|waiting"} {"type":"interrupt"}
            {"type":"tool_call","id","name":"send_to_agent","input":{"text"}} {"type":"user_transcript","text"}
            {"type":"agent_response","text"} {"type":"metric",...} {"type":"error","message"}
-    binary 16 kHz mono PCM16 (the voice, and the typing sound while the agent works)
+    binary 16 kHz mono PCM16 (the voice)
 
 Haiku only tidies the person's words (tidy.py) before they are sent; replies are read out as written.
 
@@ -97,7 +97,7 @@ import faster_whisper  # noqa: E402
 from scipy.signal import resample_poly  # noqa: E402
 from voices import ALLOWED, choose, lang  # noqa: E402
 import listen  # noqa: E402
-from speech import has_words, is_own_voice, speakable, typing, without_own_voice  # noqa: E402
+from speech import has_words, is_own_voice, speakable, without_own_voice  # noqa: E402
 from tidy import tidy  # noqa: E402
 from ming_client import MingClient, MingDown, ready_to_play  # noqa: E402
 from ha_client import HaClient, HaDown  # noqa: E402
@@ -257,7 +257,6 @@ class Call:
         self.cur = None
         self.cur_kind = None
         self.tasks = set()
-        self.typing_s = 2.5
         self.voice, self.speed = VOICE, SPEED
         self.own_voice_pick = False  # the caller asked for a voice, so the Ming clone voice is skipped
         self.waiters = {}
@@ -268,7 +267,6 @@ class Call:
         self.first_audio_at = None
         self.cpu0 = time.process_time()
         self.waiting = False
-        self.typing_task = None
         self.sends = 0
         self.checking = False
         self.next_check = 0.0
@@ -498,12 +496,8 @@ class Call:
                     await self.speak_text("I couldn't send that.")
                 else:
                     self.waiting = True
-                    if not self.typing_task or self.typing_task.done():
-                        self.typing_task = asyncio.create_task(self.typing_loop())
             elif kind == "reply":
                 self.waiting = False
-                if self.typing_task:
-                    self.typing_task.cancel()
                 words = speakable(text)
                 if words:
                     await self.say({"type": "agent_response", "text": words})
@@ -591,17 +585,6 @@ class Call:
         finally:
             stop.set()
 
-    async def typing_loop(self):
-        """Keyboard typing while the agent works, never over the person or the voice."""
-        n = 0
-        await asyncio.sleep(1.0)
-        end = time.monotonic() + 600
-        while self.waiting and not self.closed and time.monotonic() < end:
-            if not self.in_speech and not self.speaking() and not (self.cur and not self.cur.done()):
-                await self.audio(typing(n, seconds=self.typing_s), metric=False)
-                n += 1
-            await asyncio.sleep(self.typing_s + 1.0)
-
     async def client_tool(self, c):
         fut = asyncio.get_running_loop().create_future()
         self.waiters[c["id"]] = fut
@@ -618,8 +601,6 @@ class Call:
         t = m.get("type")
         if t == "start":
             greet = clean_for_speech(str(m.get("greeting", "")))
-            # a caller without echo cancellation mutes its mic while sound plays, so it asks for short clips
-            self.typing_s = 2.5 if m.get("echo", True) else 0.8
             self.own_voice_pick = m.get("voice") in ALLOWED
             self.voice, self.speed = choose(m.get("voice"), m.get("speed"), VOICE, SPEED)
             log("call voice %s at speed %.2f" % (self.voice, self.speed))
