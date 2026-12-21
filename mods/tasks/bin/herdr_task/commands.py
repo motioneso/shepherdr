@@ -12,7 +12,7 @@ import time
 
 from .base import Fail, git, guard, now, run, STORE, VERSION
 from .settings import (
-    agent_argv, agent_key, bare, merge_policy, review_limits, set_opts, settings_block, settings_for, space_base,
+    agent_argv, agent_key, argv_model, bare, merge_policy, review_limits, set_opts, settings_block, settings_for, space_base,
     task_settings, worker_argv, worktrees_on,
 )
 from .agents import (
@@ -262,8 +262,8 @@ def cmd_start(args):
             t["mode"] = "worktree"
         q = t.get("queue") or {}
         space = bare(args.space) if args.space else (q.get("space") or default_space())
-        argv = agent_argv(None, args.argv) if args.argv else worker_argv(s, t, space, args.agent) if args.agent else \
-            (q.get("argv") or worker_argv(s, t, space))
+        argv = agent_argv(None, args.argv) if args.argv else worker_argv(s, t, space, args.agent, launch=True) if args.agent else \
+            (q.get("argv") or worker_argv(s, t, space, launch=True))
         parent = args.parent or q.get("parent")
         # A queued task started again goes now; otherwise it waits its turn.
         reason = None if (t["state"] == "queued" or args.now) else queue_reason(s, t)
@@ -364,11 +364,6 @@ def cmd_ready(args):
             say(args, v, f"{s.ref(t)}: nothing to merge (no commits beyond its base); done.")
             return
         msg = finalize(s, t)
-        pk = t.get("picker") or {}
-        if pk.get("model"):
-            from . import picker
-            picker.report_outcome(t.get("task_type") or "build", pk["model"], result="ok",
-                                  attempts=max(1, len(t.get("agents") or [])))
         if proof:
             msg += f" Proof: {proof['title']}."
         elif asked:
@@ -828,7 +823,7 @@ def cmd_edit(args):
             t["pick_at"] = now()
             q = t.get("queue") or {}
             if q.get("argv") and not q.get("custom"):
-                q["argv"] = worker_argv(s, t, q.get("space"))
+                q["argv"] = worker_argv(s, t, q.get("space"), launch=True)
         set_base(s, t, args.base)
         set_notes(t, args)
         if args.after is not None:
@@ -903,6 +898,18 @@ def last_agent(t):
     return t["agents"][-1] if t["agents"] else None
 
 
+def tell_escalated(t, old, new):
+    """A fresh pick replaced an unfinished agent and the new one started: the old pick is told."""
+    if not old:
+        return
+    from . import picker
+    m, e = argv_model(old.get("argv") or [])
+    if picker.report_outcome(t.get("task_type") or "build", old.get("picker_model") or m, result="escalated",
+                             decision_id=old["decision_id"], effort=e, route=old.get("agent"),
+                             parent_decision=new.get("decision_id")):
+        old["outcome_reported"] = now()
+
+
 def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None):
     """Starts an agent for the task: the last agent's own session when it's the same kind of agent
     and the session is known; else a fresh one with a handoff. `message` goes after either."""
@@ -911,9 +918,11 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     parent = parent_for(parent or (prev or {}).get("parent"), space)
     # The last agent's argv again, unless the task's agent, model or effort changed since (edit).
     keep = prev and prev.get("argv") and (t.get("pick_at") or 0) <= (prev.get("at") or 0)
-    argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key) if key else \
-        (prev["argv"] if keep else worker_argv(s, t, space))
+    argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key, launch=True) if key else \
+        (prev["argv"] if keep else worker_argv(s, t, space, launch=True))
     same = prev and agent_key(argv) == prev.get("agent")
+    escalate = prev if prev and prev.get("decision_id") and not prev.get("outcome_reported") \
+        and (t.get("picker") or {}).get("decision_id") != prev["decision_id"] else None
     wh = t.get("warm_handoff") or {}
     wh_sids = {wh.get("session"), wh.get("cleared_session")} - {None}
     has_warm = bool(wh.get("path") and os.path.isfile(wh["path"]) and not wh.get("consumed_at")
@@ -933,13 +942,17 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
                 has_warm = False  # old session woke and ran real work after the warm handoff
     res = None if has_warm else (resume_argv(argv, prev["session"]) if same and prev.get("session") else None)
     if res:
-        return launch(s, t, argv, space, message, parent=parent, resume=res), True
+        a = launch(s, t, argv, space, message, parent=parent, resume=res)
+        tell_escalated(t, escalate, a)
+        return a, True
     text = handoff(s, t, prev, parent, argv, use_warm=has_warm) + (("\n\n" + message) if message else "")
     if has_warm:
         t["warm_handoff"]["consumed_at"] = now()
         s.dirty = True
     t["review_gate"] = True
-    return launch(s, t, argv, space, text, parent=parent), False
+    a = launch(s, t, argv, space, text, parent=parent)
+    tell_escalated(t, escalate, a)
+    return a, False
 
 
 def cmd_resume(args):
@@ -1109,6 +1122,36 @@ def ff_merge(s, t):
     return git(main, "fetch", ".", f"{br}:{base}")[0]
 
 
+def picker_outcome(s, t):
+    """Tells llm-pick how the picked model did, once, when the person accepts: accepted, or
+    accepted_with_fixes when it took review rounds or more than one agent. Joined by the launch's
+    decision_id when it has one; tokens come from the agents' session logs, none when unknown."""
+    pk = t.get("picker") or {}
+    if t.get("outcome_reported") or not pk.get("model"):
+        return
+    from . import picker
+    from .warm_context import find_session_log
+    agents = t.get("agents") or []
+    last = agents[-1] if agents else {}
+    model, effort = argv_model(last.get("argv") or [])
+    model = last.get("picker_model") or pk.get("model") or model
+    effort = effort or pk.get("effort")
+    fixed = len([r for r in t.get("reviews") or [] if r.get("result") in REVIEWED]) > 1 or len(agents) > 1
+    tokens, known = [0, 0], bool(agents)
+    for a in agents:
+        got = picker.log_tokens(a.get("log") or find_session_log(a.get("session"))) if a.get("agent") == "claude" else None
+        if not got:
+            known = False
+            break
+        tokens = [tokens[0] + got[0], tokens[1] + got[1]]
+    if picker.report_outcome(t.get("task_type") or "build", model, result="accepted_with_fixes" if fixed else "accepted",
+                             attempts=max(1, len(agents)), tokens=tuple(tokens) if known else None,
+                             decision_id=last.get("decision_id") or pk.get("decision_id"), effort=effort,
+                             route=last.get("agent")):
+        t["outcome_reported"] = now()
+        s.dirty = True
+
+
 def cmd_accept(args):
     """The person's Accept on a Ready task (the one thing they do in the Tasks panel): Done at
     once when there is nothing to merge, else merged first, as the merge settings say how: a pull
@@ -1165,6 +1208,7 @@ def cmd_accept(args):
             t["merge_requested"] = now()
             sent, started = tell(s, t, local_merge_msg(s, t), args)
         if not error:
+            picker_outcome(s, t)
             keep_comment(s, t, "Accepted with comment", comment, args)
         v = view(s, t)
     if error:

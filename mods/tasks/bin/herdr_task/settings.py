@@ -166,10 +166,12 @@ def opencode_model(model):
     return model if "/" in model else "opencode-go/" + model
 
 
-def worker_pick(s, task, space=None, agent=None):
+def worker_pick(s, task, space=None, agent=None, launch=False):
     """What a task's agent runs on, {agent, model, effort, fast, perm}: Settings' worker, then the
     task's own --agent / --model / --effort, then `agent` (start --agent). When Settings' worker is
-    unset or set to `auto`, queries `llm-pick` with the task's type, failed count, and effort."""
+    unset or set to `auto`, queries `llm-pick` with the task's type, failed count, and effort.
+    launch=True is for an agent about to start (logged, uncached, keeps the decision id); anything
+    else is a read-only preview that logs nothing and leaves a launched pick's record alone."""
     cfg_worker = dict(settings_for(s, space)["worker"] or {})
     pick = dict(cfg_worker)
     explicit_agent = agent or task.get("agent")
@@ -177,23 +179,29 @@ def worker_pick(s, task, space=None, agent=None):
     if use_picker:
         failed = sum(1 for a in (task.get("agents") or []) if a.get("result") in ("failed", "stopped"))
         eff = task.get("effort") or pick.get("effort")
-        picked = picker.pick_for_task(
-            task_type=task.get("task_type") or "build",
-            failed=failed,
-            named=task.get("model"),
-            effort=eff,
-        )
+        kw = dict(task_type=task.get("task_type") or "build", failed=failed, named=task.get("model"), effort=eff)
+        if launch:
+            prior = next((a.get("decision_id") for a in reversed(task.get("agents") or []) if a.get("decision_id")), None)
+            picked = picker.pick_for_launch(parent_decision=prior if failed else None, **kw)
+        else:
+            picked = picker.pick_for_preview(**kw)
         if picked:
             pick = dict(picked)
+            pick.pop("decision_id", None)
             if pick["agent"] == "claude" and cfg_worker.get("perm"):
                 pick["perm"] = cfg_worker["perm"]
-            if task is not None:
-                task["picker"] = {
-                    "model": picked.get("picker_model") or picked.get("model"),
-                    "plan": picked.get("picker_plan"),
-                    "effort": picked.get("effort"),
-                    "reason": picked.get("picker_reason"),
-                }
+            record = {
+                "model": picked.get("picker_model") or picked.get("model"),
+                "plan": picked.get("picker_plan"),
+                "effort": picked.get("effort"),
+                "reason": picked.get("picker_reason"),
+            }
+            if launch:
+                if picked.get("decision_id"):
+                    record["decision_id"] = picked["decision_id"]
+                task["picker"] = record
+            elif not (task.get("picker") or {}).get("decision_id"):
+                task["picker"] = record
             return pick
     for key in (task.get("agent"), agent):
         if key and key != pick.get("agent"):
@@ -207,9 +215,9 @@ def worker_pick(s, task, space=None, agent=None):
     return pick
 
 
-def worker_argv(s, task, space=None, agent=None):
+def worker_argv(s, task, space=None, agent=None, launch=False):
     """A task's agent when nobody gave an argv: worker_pick's."""
-    pick = worker_pick(s, task, space, agent)
+    pick = worker_pick(s, task, space, agent, launch)
     if pick.get("argv") and not (task.get("model") or task.get("effort")):
         return argv_for(pick)
     pick.pop("argv", None)
@@ -369,7 +377,7 @@ def task_settings(s, t, space=None, argv=None):
             if t.get(f"reviewer_{f}"):
                 rv[f] = t[f"reviewer_{f}"]
         if not rv.get("agent") or rv.get("agent") == "auto":
-            picked_rv = picker.pick_for_task(task_type="review", effort=rv.get("effort"))
+            picked_rv = picker.pick_for_preview(task_type="review", effort=rv.get("effort"))
             if picked_rv:
                 rv["agent"] = picked_rv["agent"]
                 rv["model"] = rv.get("model") or picked_rv.get("model")

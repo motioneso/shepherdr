@@ -308,7 +308,7 @@ def fire(s, a, why):
     try:
         if not space:
             raise Fail("It has no space to start in.")
-        argv = worker_argv(s, t, space)
+        argv = worker_argv(s, t, space, launch=True)
         parent = a.get("parent")
         reason = queue_reason(s, t)
         if reason:

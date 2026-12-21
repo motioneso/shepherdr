@@ -531,6 +531,10 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     if role:
         task.setdefault("reviewers", []).append(a)
         return a
+    did = (task.get("picker") or {}).get("decision_id")
+    if did:
+        a["decision_id"] = did
+        a["picker_model"] = (task.get("picker") or {}).get("model")
     task["agents"].append(a)
     # A tab from before tasks had none stays with its old agent, not the task.
     task["space"] = bare(space)
